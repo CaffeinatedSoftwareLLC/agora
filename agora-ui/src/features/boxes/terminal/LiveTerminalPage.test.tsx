@@ -5,24 +5,50 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { api, ApiError } from '../../../lib/api';
 import type { LiveInfo } from './liveRules';
 
-const { terms, sockets, FakeTerm, FakeFit, FakeSocket } = vi.hoisted(() => {
+const { terms, sockets, layout, FakeTerm, FakeFit, FakeSocket } = vi.hoisted(() => {
   const terms: any[] = [];
+  /**
+   * A model of the page's layout, off unless a test turns it on (jsdom lays nothing out). The frame is
+   * the space the page gives the terminal. An `inline-block` element takes its size from the terminal
+   * inside it; any other is given the frame's size. `observers` are the page's ResizeObservers.
+   */
+  const layout = { on: false, frame: { w: 1000, h: 600 }, cell: { w: 8, h: 17 }, observers: [] as Array<{ cb: () => void; els: Element[] }>, depth: 0 };
+  const sizedByContent = (el: Element | null) => !!el && el.classList.contains('inline-block');
   class FakeTerm {
-    cols = 120; rows = 32; options: any;
+    cols = 120; rows = 32; options: any; el: Element | null = null;
     written: Uint8Array[] = []; addons: unknown[] = []; disposed = false; focused = false; resized: Array<[number, number]> = [];
     handlers: Record<string, (...a: any[]) => void> = {};
     constructor(options: any) { this.options = options; terms.push(this); }
-    loadAddon(a: unknown) { this.addons.push(a); }
-    open() {}
+    loadAddon(a: any) { this.addons.push(a); a.activate?.(this); }
+    open(el: Element) { this.el = el; }
     focus() { this.focused = true; }
     write(d: Uint8Array) { this.written.push(d); }
-    resize(c: number, r: number) { this.cols = c; this.rows = r; this.resized.push([c, r]); }
+    resize(c: number, r: number) {
+      this.cols = c; this.rows = r; this.resized.push([c, r]);
+      // An element sized by its content changes size with the terminal, and its observers hear of it
+      if (!layout.on || !sizedByContent(this.el) || layout.depth > 300) return;
+      layout.depth++;
+      for (const o of layout.observers) if (o.els.includes(this.el!)) o.cb();
+      layout.depth--;
+    }
     dispose() { this.disposed = true; }
     onData(cb: any) { this.handlers.data = cb; }
     onBinary(cb: any) { this.handlers.binary = cb; }
     onTitleChange(cb: any) { this.handlers.title = cb; }
   }
-  class FakeFit { fit() {} }
+  /** What @xterm/addon-fit 0.11.0 does: measure the terminal's parent, take a scrollbar's 14px off, floor to cells */
+  class FakeFit {
+    term: any = null;
+    activate(t: any) { this.term = t; }
+    fit() {
+      const t = this.term;
+      if (!layout.on || !t?.el) return;
+      const own = sizedByContent(t.el);
+      const w = own ? t.cols * layout.cell.w : layout.frame.w, h = own ? t.rows * layout.cell.h : layout.frame.h;
+      const cols = Math.max(2, Math.floor((w - 14) / layout.cell.w)), rows = Math.max(1, Math.floor(h / layout.cell.h));
+      if (cols !== t.cols || rows !== t.rows) t.resize(cols, rows);
+    }
+  }
   class FakeSocket {
     connected = false; sessionId: string; emitted: Array<[string, unknown]> = []; handlers: Record<string, (...a: any[]) => void> = {};
     constructor(sessionId: string) { this.sessionId = sessionId; }
@@ -32,7 +58,7 @@ const { terms, sockets, FakeTerm, FakeFit, FakeSocket } = vi.hoisted(() => {
     disconnect() { this.connected = false; }
     fire(e: string, ...a: any[]) { this.handlers[e]?.(...a); }
   }
-  return { terms, sockets: [] as FakeSocket[], FakeTerm, FakeFit, FakeSocket };
+  return { terms, sockets: [] as FakeSocket[], layout, FakeTerm, FakeFit, FakeSocket };
 });
 vi.mock('@xterm/xterm', () => ({ Terminal: FakeTerm }));
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: FakeFit }));
@@ -62,7 +88,14 @@ const sent = (s: any, event: string) => s.emitted.filter(([e]: [string]) => e ==
 let get: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   terms.length = 0; sockets.length = 0;
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
+  layout.on = false; layout.frame = { w: 1000, h: 600 }; layout.observers.length = 0; layout.depth = 0;
+  vi.stubGlobal('ResizeObserver', class {
+    entry: { cb: () => void; els: Element[] };
+    constructor(cb: () => void) { this.entry = { cb, els: [] }; layout.observers.push(this.entry); }
+    observe(el: Element) { this.entry.els.push(el); }
+    unobserve() {}
+    disconnect() { this.entry.els.length = 0; }
+  });
   get = vi.spyOn(api, 'get').mockResolvedValue(info());
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -229,3 +262,53 @@ it('a mouse click, a pointer or a touch is not typing: only keys, composition an
   terms[0].handlers.data('y');
   expect(sent(s, 'live:input')).toEqual(['y']);
 });
+
+/** The page's frame changed size (a window resize, the phone keyboard): its observers hear of it */
+const resizeFrame = (w: number, h: number) => {
+  layout.frame = { w, h };
+  const frame = screen.getByTestId('live-viewport');
+  act(() => { for (const o of layout.observers) if (o.els.includes(frame)) o.cb(); });
+};
+
+it('taking the keyboard fits the screen to the page, once, and never to its own size', async () => {
+  layout.on = true;
+  const s = await connect({ cols: 100, rows: 30 });
+  const box = screen.getByTestId('live-terminal-container');
+  // Watching: the container follows the terminal (the letterbox), and the page does not pin its height
+  expect(box).toHaveClass('inline-block');
+  expect(screen.getByTestId('live-terminal-page')).toHaveClass('min-h-dvh');
+  act(() => s.fire('live:taken'));
+  // Typing: the container is sized by the page, so a fit cannot feed on its own result
+  expect(box).not.toHaveClass('inline-block');
+  expect(screen.getByTestId('live-terminal-page')).toHaveClass('h-dvh');
+  // (1000 - 14) / 8 columns and 600 / 17 rows: the frame's size, told to the box exactly once
+  expect([terms[0].cols, terms[0].rows]).toEqual([123, 35]);
+  expect(sent(s, 'live:resize')).toEqual([{ cols: 123, rows: 35 }]);
+  // The observer watches the page's frame, not the terminal's container
+  const watched = layout.observers.flatMap(o => o.els);
+  expect(watched).toContain(screen.getByTestId('live-viewport'));
+  expect(watched).not.toContain(box);
+});
+
+it('a window that changes size while typing resizes the screen, and tells the box only when cells changed', async () => {
+  layout.on = true;
+  const s = await connect();
+  act(() => s.fire('live:taken'));
+  resizeFrame(500, 340);
+  expect(sent(s, 'live:resize')).toEqual([{ cols: 123, rows: 35 }, { cols: 60, rows: 20 }]);
+  // A few pixels that change no cell: nothing is sent
+  resizeFrame(501, 345);
+  expect(sent(s, 'live:resize')).toHaveLength(2);
+});
+
+it('the screen of a watcher stays letterboxed at the size the owner set, whatever the window does', async () => {
+  layout.on = true;
+  const s = await connect({ role: 'watcher', cols: 100, rows: 30 });
+  act(() => s.fire('live:taken'));
+  resizeFrame(300, 200);
+  expect(screen.getByTestId('live-terminal-container')).toHaveClass('inline-block');
+  expect([terms[0].cols, terms[0].rows]).toEqual([100, 30]);
+  expect(sent(s, 'live:resize')).toEqual([]);
+  expect(screen.queryByTestId('live-typing-warning')).toBeNull();
+});
+

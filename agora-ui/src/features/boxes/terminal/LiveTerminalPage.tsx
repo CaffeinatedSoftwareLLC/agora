@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -20,6 +20,12 @@ import { liveExitText, liveInfoError, liveNoteText, liveSocketError, liveStateLa
  * only after a deliberate confirmation the first time in a session that says the agent sees whatever
  * is typed. A watcher's page has no way to send a byte: it never emits input or a resize, and the
  * server would drop it if it did.
+ *
+ * Sizing. While watching, the terminal is drawn at the size the server names, in a container that
+ * takes its size from the terminal (the letterbox). Once the owner has the keyboard, the container
+ * is sized by the page instead and the terminal is fitted to it. The two must never be mixed: the fit
+ * addon measures the terminal's parent and subtracts a scrollbar, so fitting to a parent that is
+ * itself sized by the terminal loses two columns on every call until nothing is left.
  *
  * What the page does with what the agent's screen prints: it never writes the clipboard (no clipboard
  * addon, so OSC 52 is ignored), never changes this page's title, never follows a link, and never
@@ -45,6 +51,8 @@ export function LiveTerminalPage() {
   // Bumped when a connection should be made; back to 0 when it ends (this is what the connection effect lives on)
   const [connectKey, setConnectKey] = useState(0);
   const container = useRef<HTMLDivElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const roleRef = useRef<'owner' | 'watcher'>('watcher');
   const socketRef = useRef<Socket | null>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -59,7 +67,7 @@ export function LiveTerminalPage() {
     try {
       const i = await api.get<LiveInfo>(`/servers/${serverId}/live-terminals/${sessionId}`);
       setInfo(i);
-      setState(i.state); setNote(i.note); setRole(i.role);
+      setState(i.state); setNote(i.note); setRole(i.role); roleRef.current = i.role;
       if (i.needsUpdate) { setMessage('This agent\'s box needs its update first (its image is older than live terminals). Rebuild the box.'); setPhase('blocked'); return; }
       if (!i.hostConnected) { setMessage('The box is not connected to Agora yet.'); setPhase('blocked'); return; }
       setPhase('connecting');
@@ -74,6 +82,16 @@ export function LiveTerminalPage() {
   // Checking the session on arrival sets state before it fetches: the page starts in 'loading' and this is what leaves it
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void load(); }, [load]);
+
+  // The owner's page sets the one authoritative size: the screen is fitted to this window, and the box is
+  // told only when the number of columns or rows really changed
+  const fitToWindow = useCallback(() => {
+    const term = termRef.current, fit = fitRef.current, socket = socketRef.current;
+    if (!typingRef.current || !term || !fit) return;
+    const cols = term.cols, rows = term.rows;
+    try { fit.fit(); } catch { return; /* not laid out yet */ }
+    if ((term.cols !== cols || term.rows !== rows) && socket?.connected) socket.emit('live:resize', { cols: term.cols, rows: term.rows });
+  }, []);
 
   // The terminal and its socket live exactly as long as the page is connected
   useEffect(() => {
@@ -102,9 +120,10 @@ export function LiveTerminalPage() {
     socketRef.current = socket;
     const markGesture = () => { gestureAt.current = Date.now(); };
     const box = container.current;
+    const frame = viewport.current;
     for (const ev of LIVE_GESTURE_EVENTS) box.addEventListener(ev, markGesture, true);
     socket.on('live:ready', (m: { role: 'owner' | 'watcher'; state: LiveState; note: string | null; cols: number; rows: number; controlsBy: string | null; held: boolean }) => {
-      setRole(m.role); setState(m.state); setNote(m.note);
+      setRole(m.role); roleRef.current = m.role; setState(m.state); setNote(m.note);
       setControls({ by: m.controlsBy, held: m.held, reason: null });
       term.resize(m.cols, m.rows);
       setPhase('live');
@@ -116,9 +135,10 @@ export function LiveTerminalPage() {
     socket.on('live:size', (m: { cols: number; rows: number }) => { if (!typingRef.current) term.resize(m.cols, m.rows); });
     socket.on('live:controls', (m: { by: string | null; held: boolean; reason: string | null }) => setControls(m));
     socket.on('live:taken', () => {
+      // Only the owner's page ever types or sets a size, whatever the server sends
+      if (roleRef.current !== 'owner') return;
+      // The fit happens after the page has laid the container out for typing (the layout effect below)
       typingRef.current = true; setTyping(true); setConfirming(false);
-      // The owner's page sets the one authoritative size: the screen is fitted to this window
-      try { fit.fit(); } catch { /* not laid out yet */ }
       term.focus();
     });
     socket.on('live:exit', (m: { reason?: string }) => end(liveExitText(m?.reason)));
@@ -134,11 +154,9 @@ export function LiveTerminalPage() {
     };
     term.onData(d => { for (const piece of inputChunks(d)) forward(piece); });
     term.onBinary(b => { if (isTerminalReport(b)) return; const bytes = binaryToBytes(b); for (let i = 0; i < bytes.length; i += 16384) forward(bytes.slice(i, i + 16384)); });
-    const observer = new ResizeObserver(() => {
-      if (!typingRef.current) return;
-      try { fit.fit(); const { cols, rows } = term; if (socket.connected) socket.emit('live:resize', { cols, rows }); } catch { /* not laid out yet */ }
-    });
-    observer.observe(container.current);
+    // The page's frame is watched, never the terminal's own container: that one follows the terminal
+    const observer = new ResizeObserver(() => fitToWindow());
+    if (frame) observer.observe(frame);
     socket.connect();
     return () => {
       finished = true;
@@ -149,7 +167,10 @@ export function LiveTerminalPage() {
       typingRef.current = false;
       term.dispose();
     };
-  }, [connectKey, sessionId]);
+  }, [connectKey, sessionId, fitToWindow]);
+
+  // Taking the keyboard changes the layout (the container fills the frame); fit once that has happened
+  useLayoutEffect(() => { if (typing) fitToWindow(); }, [typing, fitToWindow]);
 
   const take = () => { const s = socketRef.current; if (s?.connected) s.emit('live:take', { ack: true }); };
   const send = (seq: string) => { const s = socketRef.current; if (typingRef.current && s?.connected) s.emit('live:input', seq); };
@@ -158,7 +179,7 @@ export function LiveTerminalPage() {
   const youHaveControls = typing && controls.held && controls.reason === 'controls';
 
   return (
-    <div className="flex min-h-dvh flex-col bg-bg text-text" data-testid="live-terminal-page">
+    <div className={`flex flex-col bg-bg text-text ${typing ? 'h-dvh overflow-hidden' : 'min-h-dvh'}`} data-testid="live-terminal-page">
       {/* Page chrome, drawn here: nothing the agent's screen prints can reach it */}
       <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-surface px-4 py-2">
         <span className="rounded bg-accent/20 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-accent" data-testid="live-agent-badge">{name}&apos;s terminal</span>
@@ -206,9 +227,10 @@ export function LiveTerminalPage() {
               </div>
             </div>
           )}
-          {/* Letterboxed: the screen is drawn at the one size the owner's page set; a smaller window scrolls */}
-          <div className="min-h-0 flex-1 overflow-auto p-2" style={{ background: THEME.background }} data-testid="live-viewport">
-            <div ref={container} className="inline-block" data-testid="live-terminal-container" aria-label={`${name}'s terminal`} />
+          {/* Watching: letterboxed at the one size the owner's page set; a smaller window scrolls.
+              Typing: the container fills this frame and the screen is fitted to it. */}
+          <div ref={viewport} className={typing ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-2' : 'min-h-0 flex-1 overflow-auto p-2'} style={{ background: THEME.background }} data-testid="live-viewport">
+            <div ref={container} className={typing ? 'min-h-0 flex-1' : 'inline-block'} data-testid="live-terminal-container" aria-label={`${name}'s terminal`} />
           </div>
           {phase === 'connecting' && <p className="px-4 py-1 text-xs text-text-muted" role="status">Connecting…</p>}
           <p className="px-4 py-1 text-[11px] text-text-muted" data-testid="live-footnote">
