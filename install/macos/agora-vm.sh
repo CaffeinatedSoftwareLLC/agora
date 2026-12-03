@@ -10,7 +10,8 @@
 #   agora-vm.sh restore FILE [--yes]         a bundle from this Mac into the VM's install
 #   agora-vm.sh upgrade                      to the latest release: downloads it, checks its SHA-256,
 #                                            copies it in and runs its install/upgrade.sh inside
-#                                            (--ref TAG: that release; --source DIR: a checkout).
+#                                            (--ref TAG: that release; --ref edge: the newest
+#                                            build of main, not a release; --source DIR: a checkout).
 #                                            First: checks the room, takes the backup, copies it to
 #                                            ~/Agora Backups and checks the copy; stops if any fails.
 #                                            Then keeps the newest 3 upgrade backups (--keep-backups N,
@@ -61,7 +62,7 @@ while [ $# -gt 0 ]; do
         --no-prune) NO_PRUNE=1 ;;
         --backup-in-vm-only) VM_ONLY=1 ;;
         --passphrase-file) PASS_FILE=${2:?--passphrase-file needs a file}; shift ;;
-        -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
         *) if [ "$CMD" = restore ] && [ -z "$FILE" ]; then FILE=$1; else REST+=("$1"); fi ;;
     esac
     shift
@@ -312,6 +313,6 @@ case "$CMD" in
             *) die "keepalive agent, daemon or off" ;;
         esac
         ;;
-    ''|-h|--help) sed -n '2,29p' "$0"; [ -n "$CMD" ] ;;
+    ''|-h|--help) sed -n '2,30p' "$0"; [ -n "$CMD" ] ;;
     *) die "unknown command $CMD (status, shell, doctor, backup, restore, upgrade, tailnet, stop, start, keepalive)" ;;
 esac

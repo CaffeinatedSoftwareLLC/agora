@@ -31,7 +31,8 @@ This Mac:
   --exclude-from-time-machine   with --non-interactive: leave the VM's disks out of Time Machine
                              (they hold the encryption key and database unencrypted)
   --source DIR               install from this checkout (default: the one this script is in)
-  --ref TAG                  when run on its own: the release to download (default: latest)
+  --ref TAG                  when run on its own: the release to download (default: latest;
+                             edge: the newest build of the main branch, not a release)
 
 Passed to the Linux installer inside the VM (install/linux/install.sh --help):
   --instance NAME  --admin-user NAME  --admin-email ADDRESS
@@ -85,7 +86,7 @@ done
 if [ ! -f "$HERE/lib/macos.sh" ]; then
     [ -z "$SOURCE" ] || { echo "install.sh: --source $SOURCE has no install/macos/lib; use a full checkout" >&2; exit 2; }
     base=${AGORA_RELEASE_BASE:-https://github.com/CaffeinatedSoftwareLLC/agora/releases}
-    if [ "$REF" = latest ]; then url="$base/download/agora-latest"; else url="$base/download/$REF"; fi
+    case "$REF" in latest) url="$base/download/agora-latest" ;; edge) url="$base/download/agora-edge" ;; *) url="$base/download/$REF" ;; esac
     tmp=$(mktemp -d)
     echo "Downloading Agora ($REF) from $url"
     curl -fsSL --proto '=https' -o "$tmp/agora.tar.gz" "$url/agora.tar.gz"

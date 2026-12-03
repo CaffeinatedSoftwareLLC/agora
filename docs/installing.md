@@ -117,6 +117,21 @@ On a Mac Agora runs in a Lima VM and on Windows in a WSL distro. A backup writte
 
 `--ref v0.5.0` installs that release instead of the latest, `--source <folder>` a checkout or an unpacked release. To go back: `bash ~/agora/install/upgrade.sh --rollback`.
 
+### The edge channel
+
+`--ref edge` installs the newest build of the `main` branch instead of a release. It is for trying a fix that has merged but is not in a release yet. It is not a release: it has passed the tests every merge passes, and nothing more.
+
+| System | Command |
+|---|---|
+| Linux | `bash install/upgrade.sh --ref edge` |
+| macOS | `bash install/macos/agora-vm.sh upgrade --ref edge` |
+| Windows | `wsl -d Agora --cd ~/agora --exec bash install/upgrade.sh --ref edge` |
+
+- The upgrade backs up first, like any upgrade, and `--rollback` goes back the same way.
+- An edge build shows the last release's version with its commit and date, for example `Agora 0.4.5 (edge build 1a2b3c4d5e, 2026-12-03)`, in the upgrade's output and in `doctor`.
+- To return to releases, upgrade without `--ref`. That installs the latest release, which may be older than the edge build you are on; a release never undoes a database change, so do this once the next release is out, or use `--rollback` straight after trying an edge build.
+- The files come from the fixed pre-release `agora-edge`, which the "Agora edge build" workflow replaces on every merge to `main`.
+
 On Windows, the one-file installer does the same from Windows itself, and checks WSL's memory and the keep-alive task on the way: `powershell -ExecutionPolicy Bypass -File $HOME\Downloads\install.ps1 -Existing upgrade`. Download it again first: the `install.ps1` of 0.4.0 didn't pass its options on (run without options, it asks and then upgrades).
 
 **From 0.4.0 or earlier,** the scripts already in the install are the old ones:

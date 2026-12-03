@@ -356,6 +356,8 @@ check_true 'upgrade: says where they are' 'grep -q "Mac commands are in $T/home/
 check 'upgrade: nothing left in the temporary folder' '' "$(ls "$T/tmp")"
 rm -f "$T/guest-script-args"; : > "$CALLS"; run "$V" upgrade --ref v9.9.9
 check_true 'upgrade --ref: that release' '[ "$RC" = 0 ] && grep -q "releases/download/v9.9.9/agora.tar.gz$" "$CALLS" && ! grep -q agora-latest "$CALLS"'
+rm -f "$T/guest-script-args"; : > "$CALLS"; run "$V" upgrade --ref edge
+check_true 'upgrade --ref edge: the newest build of main, from the fixed agora-edge release' '[ "$RC" = 0 ] && grep -q "releases/download/agora-edge/agora.tar.gz$" "$CALLS" && grep -q "releases/download/agora-edge/agora.tar.gz.sha256$" "$CALLS" && ! grep -q agora-latest "$CALLS"'
 rm -f "$T/guest-script-args"; : > "$CALLS"; run "$V" upgrade --source "$T/relsrc/agora"
 check_true 'upgrade --source: a checkout, nothing downloaded' '[ "$RC" = 0 ] && ! grep -q "agora.tar.gz" "$CALLS" && [ -s "$T/guest-script-args" ]'
 run "$V" upgrade --source "$T/relsrc/agora" --ref v9.9.9

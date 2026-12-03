@@ -232,14 +232,15 @@ sha256_ok() {
     else (cd "$1" && shasum -a 256 -c agora.tar.gz.sha256 >/dev/null 2>&1); fi
 }
 
-# fetch_release <tag|latest> <dest>: downloads agora.tar.gz and its SHA-256 from that release
-# (latest: the fixed agora-latest release), checks it and unpacks it into <dest>, an existing
+# fetch_release <tag|latest|edge> <dest>: downloads agora.tar.gz and its SHA-256 from that release
+# (latest: the fixed agora-latest release; edge: agora-edge, the newest build of the main branch,
+# which is not a release), checks it and unpacks it into <dest>, an existing
 # empty folder. Returns 1 when the download fails, 2 when it doesn't match its SHA-256 (nothing
 # is unpacked), 3 when it can't be unpacked.
 fetch_release() {
     local ref=${1:-latest} dest=$2 url dl proto=()
     printf '%s' "$ref" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$' || return 1
-    if [ "$ref" = latest ]; then url="$AGORA_RELEASE_BASE/download/agora-latest"; else url="$AGORA_RELEASE_BASE/download/$ref"; fi
+    case "$ref" in latest) url="$AGORA_RELEASE_BASE/download/agora-latest" ;; edge) url="$AGORA_RELEASE_BASE/download/agora-edge" ;; *) url="$AGORA_RELEASE_BASE/download/$ref" ;; esac
     case "$url" in https://*) proto=(--proto '=https') ;; esac
     dl=$(mktemp -d) || return 1
     if ! curl -fsSL ${proto[@]+"${proto[@]}"} -o "$dl/agora.tar.gz" "$url/agora.tar.gz" \
@@ -314,6 +315,16 @@ add_origins_for_port() {
 
 agora_version() {
     sed -n 's/^  "version": *"\([^"]*\)".*/\1/p' "$1/package.json" 2>/dev/null | head -n 1
+}
+
+# agora_build <dir>: " (edge build <commit>, <date>)" when <dir> is a build of the main branch from the
+# edge channel (its BUILD file, written by .github/workflows/agora-edge.yml), nothing for a release.
+# For messages only: an edge build carries the version of the last release in package.json.
+agora_build() {
+    local b
+    [ -f "$1/BUILD" ] || return 0
+    b=$(head -n 1 "$1/BUILD" 2>/dev/null | tr -cd 'A-Za-z0-9 ,.:_-' | cut -c1-80)
+    [ -z "$b" ] || printf ' (%s)' "$b"
 }
 
 # missing_box_clis <dir>: one `name<TAB>code<TAB>detail` line per CLI the box image was built WITHOUT

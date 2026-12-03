@@ -2,7 +2,7 @@
 # Upgrade an Agora install, keeping every box's home folder (docs/agent-boxes.md §9.1).
 #
 #   bash <new release>/install/upgrade.sh --dir <install folder> [--passphrase-file <file>]
-#   bash install/upgrade.sh [--dir <install folder>] [--source <checkout> | --ref <tag>] ...
+#   bash install/upgrade.sh [--dir <install folder>] [--source <checkout> | --ref <tag|edge>] ...
 #     (in the install folder, with neither: the latest release. It is downloaded, checked against
 #     its SHA-256, and its own upgrade.sh then does the upgrade)
 #   bash install/upgrade.sh --rollback [--dir <install folder>] [--passphrase-file <file>]
@@ -101,7 +101,7 @@ if [ "$ROLLBACK" = 0 ] && [ -z "$SOURCE" ] && { [ -n "$REF" ] || [ "$SELF" = "$D
     trap 'rm -rf "$FETCHED"' EXIT
     fetch_release_or_die "$REF" "$FETCHED"
     [ -f "$FETCHED/install/upgrade.sh" ] && [ -f "$FETCHED/$COMPOSE_FILE_NAME" ] || die "the download is not an Agora release; nothing was changed"
-    ok "Agora $(agora_version "$FETCHED"), checked against its SHA-256"
+    ok "Agora $(agora_version "$FETCHED")$(agora_build "$FETCHED"), checked against its SHA-256"
     nb_args=(); [ "$NO_BACKUP" = 0 ] || nb_args=(--no-backup)
     rc=0
     bash "$FETCHED/install/upgrade.sh" --dir "$DIR" --source "$FETCHED" "${pass_args[@]}" "${ni_args[@]}" "${nb_args[@]}" "${FWD[@]}" || rc=$?
@@ -231,7 +231,7 @@ mkdir -p "$STAGE"
 place_release "$SOURCE" "$STAGE"
 [ -f "$STAGE/install/backup.sh" ] || die "the new release has no install/backup.sh"
 NEW_VERSION=$(agora_version "$STAGE")
-ok "Agora $NEW_VERSION (box image $(box_version "$STAGE"))"
+ok "Agora $NEW_VERSION$(agora_build "$STAGE") (box image $(box_version "$STAGE"))"
 
 step upgrade.maintenance 'Building the maintenance image from the new release'
 MAINT=$(build_maintenance_image "$STAGE") || die "could not build the maintenance image from the new release"

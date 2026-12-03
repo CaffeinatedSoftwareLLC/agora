@@ -4,6 +4,10 @@ Notable changes to Agora. The version is the `version` field of the root `packag
 
 ## Unreleased
 
+### Added
+
+- **An edge channel: try what has merged without waiting for a release.** Every merge to `main` is packaged like a release onto the fixed pre-release `agora-edge` (workflow "Agora edge build"), and `--ref edge` on any upgrade or installer command installs it: `bash install/upgrade.sh --ref edge`, `agora-vm.sh upgrade --ref edge`, `install.ps1 -Ref edge`. It changes no version number, not the `agora-latest` install link and not the release GitHub marks Latest. An edge build says what it is in the upgrade's output and in `doctor` ("Agora 0.4.5 (edge build <commit>, <date>)"). See [docs/installing.md](docs/installing.md#the-edge-channel).
+
 ### Fixed
 
 - **The live terminal shrank to a sliver on the left as soon as you took the keyboard.** The screen was fitted to a container that takes its own size from the screen, and the fit takes a scrollbar's width off each time, so every fit lost two columns and triggered the next one, down to two columns; each step also resized the agent's real terminal. While you type, the container is now sized by the page (which is pinned to the window, so the phone keyboard and the key row shrink the screen instead of pushing it off the page), the fit runs after that layout change, and the box is told a new size only when the number of columns or rows changed. Watching is unchanged: the screen stays letterboxed at the size the owner set. Reproduced and checked in a real browser with the real terminal widget; the unit tests now model the layout instead of stubbing the fit out.
