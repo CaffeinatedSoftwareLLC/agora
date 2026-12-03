@@ -24,10 +24,12 @@ on:
 permissions:
   contents: write
 
-# Only the newest commit matters: a build that is overtaken is cancelled
+# One at a time, and never cancelled: a run stopped while it replaces the files could leave the
+# archive and its SHA-256 from different commits. Runs that queue up behind one collapse to the
+# newest, and each run builds the commit it was started for.
 concurrency:
   group: agora-edge
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   edge:

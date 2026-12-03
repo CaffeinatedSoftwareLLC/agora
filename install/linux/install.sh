@@ -19,7 +19,8 @@ Usage: install.sh [options]
   --instance NAME            install name (default: agora, or the next free agoraN)
   --dir DIR                  where to put it (default: ~/agora, or ~/agora-<instance>)
   --source DIR               install from this checkout instead of downloading a release
-  --ref TAG                  release to download (default: latest)
+  --ref TAG                  release to download (default: latest; edge: the newest build
+                             of the main branch, not a release)
   --domain NAME              your domain (default: none, https://localhost)
   --http-port N --https-port N --api-port N   ports (default: 80, 443, 3000, or free ones)
   --admin-user NAME          first admin's username (default: admin)
@@ -93,7 +94,7 @@ if [ ! -f "$HERE/../lib/common.sh" ]; then
     [ -z "$SOURCE" ] || { echo "install.sh: --source $SOURCE has no install/lib; use a full checkout" >&2; exit 2; }
     command -v curl >/dev/null || { echo "install.sh: needs curl (sudo apt-get install -y curl)" >&2; exit 1; }
     base=${AGORA_RELEASE_BASE:-https://github.com/CaffeinatedSoftwareLLC/agora/releases}
-    if [ "$REF" = latest ]; then url="$base/download/agora-latest"; else url="$base/download/$REF"; fi
+    case "$REF" in latest) url="$base/download/agora-latest" ;; edge) url="$base/download/agora-edge" ;; *) url="$base/download/$REF" ;; esac
     tmp=$(mktemp -d)
     echo "Downloading Agora ($REF) from $url"
     curl -fsSL -o "$tmp/agora.tar.gz" "$url/agora.tar.gz"

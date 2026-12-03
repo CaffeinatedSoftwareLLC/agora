@@ -251,7 +251,7 @@ fetch_release() {
     tar -xzf "$dl/agora.tar.gz" -C "$dest" --strip-components=1 || { rm -rf "$dl"; return 3; }
     rm -rf "$dl"
 }
-# fetch_release_or_die <tag|latest> <dest>
+# fetch_release_or_die <tag|latest|edge> <dest>
 fetch_release_or_die() {
     local rc=0
     fetch_release "$1" "$2" || rc=$?
@@ -322,9 +322,11 @@ agora_version() {
 # For messages only: an edge build carries the version of the last release in package.json.
 agora_build() {
     local b
-    [ -f "$1/BUILD" ] || return 0
-    b=$(head -n 1 "$1/BUILD" 2>/dev/null | tr -cd 'A-Za-z0-9 ,.:_-' | cut -c1-80)
+    # A plain readable file only, and never a reason to stop: this is a label in a message
+    [ -f "$1/BUILD" ] && [ -r "$1/BUILD" ] && [ ! -L "$1/BUILD" ] || return 0
+    b=$(head -n 1 "$1/BUILD" 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9 ,.:_-' 2>/dev/null | cut -c1-80) || b=''
     [ -z "$b" ] || printf ' (%s)' "$b"
+    return 0
 }
 
 # missing_box_clis <dir>: one `name<TAB>code<TAB>detail` line per CLI the box image was built WITHOUT

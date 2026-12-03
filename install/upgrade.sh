@@ -135,7 +135,10 @@ if [ "$ROLLBACK" = 1 ]; then
     rec_state=$(state_get state)
     rec_to=$(state_get to)
     case "$rec_state" in
-        done) [ "$rec_to" = "$OLD_VERSION" ] || die "the recorded upgrade went to $rec_to, but this folder has $OLD_VERSION; not rolling back with a stale record" ;;
+        done) [ "$rec_to" = "$OLD_VERSION" ] || die "the recorded upgrade went to $rec_to, but this folder has $OLD_VERSION; not rolling back with a stale record"
+            # One rollback per finished upgrade. The version check can't tell on its own when the upgrade
+            # was between two builds of the same version (an edge build): the folder then still "matches".
+            [ -z "$(state_get rolled_back)" ] || die "the recorded upgrade was already rolled back; not rolling back twice with the same record" ;;
         pending) warn "the last upgrade (to $rec_to) didn't finish; putting back the release it replaced" ;;
         *) die "the upgrade record in $STATE is unreadable" ;;
     esac
@@ -165,7 +168,7 @@ if [ "$ROLLBACK" = 1 ]; then
     verify_sandbox_network "$DIR" "$INST"
     printf 'rolled_back=%s\n' "$STAMP" >> "$STATE"
     FINISHED=1
-    ok "rolled back to $(agora_version "$DIR")"
+    ok "rolled back to $(agora_version "$DIR")$(agora_build "$DIR")"
     exit 0
 fi
 
@@ -214,7 +217,7 @@ fi
 # down as COMPOSE_PROJECT_NAME and AGORA_INSTANCE, so the new release keeps the same containers,
 # volumes and networks and boxd finds the edge under that name
 pin_identity "$DIR"
-say "${BOLD}Upgrading $(env_get "$ENV" AGORA_INSTANCE) from $OLD_VERSION${RESET}"
+say "${BOLD}Upgrading $(env_get "$ENV" AGORA_INSTANCE) from $OLD_VERSION$(agora_build "$DIR")${RESET}"
 # Also before anything changes: the compose override files the install runs with (the tailnet
 # override), read from its record or, the first time, from its containers, and written down
 install_overrides "$DIR"
@@ -316,7 +319,7 @@ verify_sandbox_network "$DIR" "$INST"
 FINISHED=1
 send_install_report ok null
 say ''
-say "  Upgraded to $NEW_VERSION. boxd rebuilds boxes on an older image one at a time; each posts a notice in its home channel."
+say "  Upgraded to $NEW_VERSION$(agora_build "$DIR"). boxd rebuilds boxes on an older image one at a time; each posts a notice in its home channel."
 say "  To go back: bash $DIR/install/upgrade.sh --rollback --dir $DIR"
 
 # Only now, with the new release running: say where the backup is, remove what is no longer needed

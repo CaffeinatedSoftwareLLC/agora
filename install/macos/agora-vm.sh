@@ -196,7 +196,7 @@ case "$CMD" in
         fi
         SRC=$(cd "$SRC" && pwd)
         [ -f "$SRC/install/upgrade.sh" ] || die "$SRC is not an Agora release"
-        info "copying $(agora_version "$SRC") into $VM"
+        info "copying $(agora_version "$SRC")$(agora_build "$SRC") into $VM"
         gs=$(copy_source_in "$VM" "$SRC") || die "copying $SRC into $VM failed (limactl's message is above)"
         guest_tmp_add "$VM" "$gs"
         g=$(guest_tmp); guest_tmp_add "$VM" "$g"; pass_args "$g"
