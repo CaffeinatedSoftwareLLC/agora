@@ -47,7 +47,7 @@ status=$(limactl list --format '{{.Name}} {{.Status}}' 2>/dev/null | awk -v n="$
 [ "$status" = Running ] || fail "the VM $VM is $status; start it first (limactl start $VM)"
 
 base=${AGORA_RELEASE_BASE:-https://github.com/CaffeinatedSoftwareLLC/agora/releases}
-if [ "$REF" = latest ]; then url="$base/download/agora-latest"; else url="$base/download/$REF"; fi
+case "$REF" in latest) url="$base/download/agora-latest" ;; edge) url="$base/download/agora-edge" ;; *) url="$base/download/$REF" ;; esac
 state_dir=${AGORA_MAC_STATE_DIR:-$HOME/.agora/macos}
 
 cat <<EOF

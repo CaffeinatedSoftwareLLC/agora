@@ -1,0 +1,74 @@
+name: Agora edge build
+
+# The edge channel: the newest state of the main branch, packaged exactly like a release, on the
+# fixed pre-release `agora-edge`. It lets a change be tried on a real install without cutting a
+# version: `--ref edge` on any installer or upgrade command (docs/installing.md, "The edge channel").
+#
+# It is NOT a release. Nothing here changes a version number, the `agora-latest` install link or
+# the release GitHub marks Latest, and updating a release in place sends no notification.
+#
+# What it publishes (the same files as .github/workflows/agora-release.yml):
+#   agora.tar.gz         the source at that commit, one top folder (`agora/`), plus `agora/BUILD`,
+#                        one line: "edge build <short commit>, <date>" (install/lib/common.sh, agora_build)
+#   agora.tar.gz.sha256  `sha256sum agora.tar.gz`
+#   install.sh, install-macos.sh, upgrade-macos.sh, install.ps1
+#
+# The tag `agora-edge` is moved to the commit it was built from. Pushes made with the workflow
+# token start no other workflow, and neither release workflow matches this tag.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# One at a time, and never cancelled: a run stopped while it replaces the files could leave the
+# archive and its SHA-256 from different commits. Runs that queue up behind one collapse to the
+# newest, and each run builds the commit it was started for.
+concurrency:
+  group: agora-edge
+  cancel-in-progress: false
+
+jobs:
+  edge:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the assets
+        run: |
+          sha="$(git rev-parse HEAD)"
+          short="$(git rev-parse --short=10 HEAD)"
+          day="$(git show -s --format=%cd --date=format:%Y-%m-%d HEAD)"
+          version="$(node -p "require('./package.json').version")"
+          printf 'edge build %s, %s\n' "${short}" "${day}" > BUILD
+          git archive --format=tar.gz --prefix=agora/ --add-file=BUILD -o agora.tar.gz HEAD
+          sha256sum agora.tar.gz > agora.tar.gz.sha256
+          cp install/linux/install.sh install.sh
+          cp install/windows/bootstrap.ps1 install.ps1
+          cp install/macos/install.sh install-macos.sh
+          cp install/macos/upgrade-latest.sh upgrade-macos.sh
+          # The archive is what people run: check it carries the build line and nothing lost its place
+          tar -xzOf agora.tar.gz agora/BUILD | grep -q "^edge build ${short}, "
+          tar -tzf agora.tar.gz | grep -qx 'agora/install/upgrade.sh'
+          {
+            echo "SHA=${sha}"; echo "SHORT=${short}"; echo "DAY=${day}"; echo "VERSION=${version}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Move the agora-edge tag and update the pre-release
+        run: |
+          notes="The edge channel: the newest build of the main branch, **not a release**. It holds commit ${SHORT} (${DAY}), which is Agora ${VERSION} plus whatever has merged since. It is replaced on every merge. To try it on an install, add \`--ref edge\` to the upgrade command; to go back to releases, upgrade without it. Releases are the versions tagged \`v…\`."
+          git tag -f agora-edge "${SHA}"
+          git push -f origin refs/tags/agora-edge
+          if ! gh release view agora-edge --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
+            gh release create agora-edge --repo "${GITHUB_REPOSITORY}" --verify-tag \
+              --title "Agora edge build (not a release)" --notes "${notes}" --prerelease --latest=false
+          else
+            gh release edit agora-edge --repo "${GITHUB_REPOSITORY}" --notes "${notes}" --prerelease --latest=false
+          fi
+          gh release upload agora-edge agora.tar.gz agora.tar.gz.sha256 install.sh install-macos.sh upgrade-macos.sh install.ps1 --clobber --repo "${GITHUB_REPOSITORY}"

@@ -98,7 +98,7 @@ the backup was taken, but it could not be copied to ~/Agora Backups/<file>, or t
 
 The same goes for `bash install/macos/install.sh --existing upgrade`, which hands over to `agora-vm.sh upgrade`. Run inside the VM (`agora-vm.sh shell`), `install/upgrade.sh` refuses to take a backup that would stay in the VM, unless you pass `--backup-in-vm-only`.
 
-The downloaded release also becomes the Mac's copy of these commands, in `~/.agora/macos/release`, so `bash ~/.agora/macos/release/install/macos/agora-vm.sh ...` is always the installed release's. `--ref v0.5.0` installs that release instead of the latest; `--source <folder>` a checkout or an unpacked release (nothing is downloaded). To go back: `bash install/macos/agora-vm.sh shell bash install/upgrade.sh --rollback`.
+The downloaded release also becomes the Mac's copy of these commands, in `~/.agora/macos/release`, so `bash ~/.agora/macos/release/install/macos/agora-vm.sh ...` is always the installed release's. `--ref v0.5.0` installs that release instead of the latest; `--ref edge` the newest build of `main`, which is not a release ([the edge channel](installing.md#the-edge-channel)); `--source <folder>` a checkout or an unpacked release (nothing is downloaded). To go back: `bash install/macos/agora-vm.sh shell bash install/upgrade.sh --rollback`.
 
 **An install from 0.4.0 or earlier** has an `agora-vm.sh` that can't do this yet (it upgraded from the checkout it was in, and dropped the tailnet override). Upgrade it once with the stand-alone script, which needs no checkout:
 

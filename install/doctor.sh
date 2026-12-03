@@ -56,7 +56,7 @@ printf '%s\n' "$INSTANCE$HTTP$HTTPS$APIP" | grep -Eq '^[a-z0-9-]+$' || { INSTANC
 
 printf '# Agora doctor\n'
 line "generated: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-line "agora: $(agora_version "$DIR" || echo unknown)  box image version: $(box_version "$DIR")"
+line "agora: $(agora_version "$DIR" || echo unknown)$(agora_build "$DIR")  box image version: $(box_version "$DIR")"
 line "os: $(os_field PRETTY_NAME)  kernel: $(uname -r)  arch: $(uname -m)"
 grep -qi microsoft /proc/version 2>/dev/null && line "wsl: yes  systemd: $([ -d /run/systemd/system ] && echo on || echo off)"
 line "folder: $DIR  instance: $INSTANCE"

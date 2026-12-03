@@ -249,6 +249,14 @@ if bash "$NEW2/install/upgrade.sh" --rollback --dir "$BE" --passphrase-file "$T/
 check 'stale record: rollback refused' 1 "$([ "$code" != 0 ] && echo 1 || echo 0)"
 check 'stale record: says why' yes "$(yes_if "grep -q 'stale record' '$T/be-rb2.log'")"
 check 'stale record: nothing stopped' 0 "$(grep -c 'compose .* stop' "$FAKE/log" || true)"
+# An upgrade between two builds of one version (an edge build): the folder's version matches the record's
+# target even after the rollback, so only the record's own "rolled_back" line stops a second one
+sed -i 's/^to=.*/to=0.9.0/' "$BE/.agora-upgrade"
+: > "$FAKE/log"
+if bash "$NEW2/install/upgrade.sh" --rollback --dir "$BE" --passphrase-file "$T/pass" --non-interactive > "$T/be-rb2b.log" 2>&1; then code=0; else code=$?; fi
+check 'same-version record, already rolled back: rollback refused' 1 "$([ "$code" != 0 ] && echo 1 || echo 0)"
+check 'same-version record, already rolled back: says why' yes "$(yes_if "grep -q 'already rolled back' '$T/be-rb2b.log'")"
+check 'same-version record, already rolled back: nothing stopped' 0 "$(grep -c 'compose .* stop' "$FAKE/log" || true)"
 # A pending record (an upgrade that failed after writing it) is used: it names the release it replaced
 prevdir=$(sed -n 's/^previous=//p' "$BE/.agora-upgrade")
 mkdir -p "$prevdir"

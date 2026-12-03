@@ -19,14 +19,14 @@
 #>
 [CmdletBinding()]
 param(
-    # A release tag (v<version>), or latest
-    [ValidatePattern('^(latest|v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?)$')][string]$Ref = 'latest',
+    # A release tag (v<version>), latest, or edge (the newest build of the main branch, not a release)
+    [ValidatePattern('^(latest|edge|v\d+\.\d+\.\d+([-.][0-9A-Za-z.-]+)?)$')][string]$Ref = 'latest',
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$InstallerArgs = @()
 )
 
 $ErrorActionPreference = 'Stop'
 $base = 'https://github.com/CaffeinatedSoftwareLLC/agora/releases/download'
-$release = if ($Ref -eq 'latest') { "$base/agora-latest" } else { "$base/$Ref" }
+$release = if ($Ref -eq 'latest') { "$base/agora-latest" } elseif ($Ref -eq 'edge') { "$base/agora-edge" } else { "$base/$Ref" }
 
 $root = Join-Path $env:LOCALAPPDATA 'Agora'
 $work = Join-Path $root ("download-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
