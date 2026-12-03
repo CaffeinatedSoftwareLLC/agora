@@ -230,7 +230,7 @@ export function LiveTerminalPage() {
           {/* Watching: letterboxed at the one size the owner's page set; a smaller window scrolls.
               Typing: the container fills this frame and the screen is fitted to it. */}
           <div ref={viewport} className={typing ? 'flex min-h-0 flex-1 flex-col overflow-hidden p-2' : 'min-h-0 flex-1 overflow-auto p-2'} style={{ background: THEME.background }} data-testid="live-viewport">
-            <div ref={container} className={typing ? 'min-h-0 flex-1' : 'inline-block'} data-testid="live-terminal-container" aria-label={`${name}'s terminal`} />
+            <div ref={container} className={typing ? 'min-h-0 min-w-0 flex-1' : 'inline-block'} data-testid="live-terminal-container" aria-label={`${name}'s terminal`} />
           </div>
           {phase === 'connecting' && <p className="px-4 py-1 text-xs text-text-muted" role="status">Connecting…</p>}
           <p className="px-4 py-1 text-[11px] text-text-muted" data-testid="live-footnote">
