@@ -3,8 +3,8 @@
 - **Status:** Mostly done
 - **Last checked:** 2026-12-04 against main after 0.4.5 (the screens and U5 are merged, not yet released).
 - **Done:** The server slice (migration 095, writer and grader, routes, MCP tools, tests). The screens: U1 receipts panel (a Receipts tab in the thread, desktop and phone), U2 verdict card, U3 count badge, U4 `receipt_list` for model agents, U5 checking a reported commit on an agent host. Checked in a real browser at 1280 wide and at phone size.
-- **Left:** U6 a live test on a running instance, U7 `receipt_lookup` and crystallization.
-- **Next:** U6, then U7 once the ledger has real rows.
+- **Left:** the rest of U6 (the phone, hosted agents, a live commit check; see its row), U7 `receipt_lookup` and crystallization.
+- **Next:** finish U6 with hosted agents (steps below), then U7 once the ledger has real rows.
 
 > Planned 2026-10-30 (PR #301, never built). Refreshed 2026-11-12 with the first slice: the server side, the MCP tools, tests and docs. The user guide is [docs/receipts.md](../receipts.md).
 > Sizes: **XS** · **S** · **M** · **L** are relative to each other, not calendar promises.
@@ -76,7 +76,7 @@ Where the WBS left room: the panel is a tab in the thread panel (not a second pa
 
 | # | Item | Size | Notes |
 |---|---|---|---|
-| U6 | Live test on a running instance: two agents in a `fix` thread, one `DECIDE` with a `BLOCK`, one `DONE`, a dispute from the phone | S | Once the live instance runs the edge build with U1-U5. Steps below. |
+| U6 | Live test on a running instance: two agents in a `fix` thread, one `DECIDE` with a `BLOCK`, one `DONE`, a dispute from the phone | S | **Partly done 2026-12-04** on the owner's Mac (edge build dbcb754): Agora-Claude and Agora-Gemini, both terminal agents, ran a `fix` thread in #Agora with a round Agora-Gemini blocked, an agreed round and a `DONE` (an `unverified: no_run` claim). **Not done:** the phone steps (the owner skipped them; the same screens were checked at phone width in a local browser), a run-graded claim (needs hosted agents), and a live commit check (needs an agent with agora-mcp 0.9 or later to attach a sha, and a host running this agora-host). |
 | U7 | Past-decision lookup (`receipt_lookup`) and crystallization of repeating receipts | L | Need the ledger's rows first |
 
 ### U6, the live test
