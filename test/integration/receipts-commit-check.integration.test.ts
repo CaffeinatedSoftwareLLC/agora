@@ -211,3 +211,40 @@ describe('it never holds a run back, and a run never holds it back', () => {
         expect(cmd.body.action).toBe('commit_check');
     });
 });
+
+describe('review fixes (S2)', () => {
+    it('reading the receipts gives up a stuck check, queued or with a lapsed lease, with no host poll', async () => {
+        await startSession();
+        await next();
+        const { threadId, receiptId } = await claim();
+        await check(owner.auth, receiptId, { sha: SHA });
+        await ctx.db.query(`UPDATE agent_workspace_commands SET created_at = NOW() - INTERVAL '10 minutes'`);
+        const read = await ctx.request.get(`/channels/${channelId}/threads/${threadId}/receipts`).set(member.auth);
+        expect(read.status).toBe(200);
+        expect(read.body.receipts.find((r: any) => r.id === receiptId).evidence.hostChecks[SHA]).toMatchObject({ status: 'failed', error: 'host_did_not_claim' });
+
+        await check(owner.auth, receiptId, { sha: SHA });
+        expect((await next()).status).toBe(200);
+        await ctx.db.query(`UPDATE agent_workspace_commands SET lease_until = NOW() - INTERVAL '1 second' WHERE status = 'claimed'`);
+        const rollup = await ctx.request.get(`/channels/${channelId}/receipts`).set(member.auth);
+        expect(rollup.body.receipts.find((r: any) => r.id === receiptId).evidence.hostChecks[SHA]).toMatchObject({ status: 'failed', error: 'host_timeout' });
+        // The session's slot is free again
+        expect((await check(owner.auth, receiptId, { sha: SHA })).status).toBe(202);
+    });
+
+    it('prefers a live session scoped to the claim\'s thread over a newer channel session', async () => {
+        const { threadId, receiptId } = await claim();
+        const scoped = generateUlid();
+        await ctx.db.query(`INSERT INTO agent_sessions (id, server_id, channel_id, bot_id, profile_id, started_by, thread_id) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [scoped, serverId, channelId, codex.botId, codex.profileId, owner.userId, threadId]);
+        await ctx.db.query(`UPDATE agent_sessions SET state = 'ended', ended_at = NOW() WHERE id <> $1`, [scoped]);
+        const newer = await startSession();
+        expect(newer > scoped).toBe(true);
+        await next();
+        const queued = await check(owner.auth, receiptId, { sha: SHA });
+        expect(queued.status, JSON.stringify(queued.body)).toBe(202);
+        const row = (await ctx.db.query(`SELECT btrim(session_id) AS s FROM agent_workspace_commands WHERE id = $1`, [queued.body.commandId])).rows[0];
+        expect(row.s).toBe(scoped);
+    });
+});
+

@@ -284,7 +284,7 @@ type Logger = { warn: (obj: unknown, msg?: string) => void } | undefined;
  * role back. Unlike asService (agent-sessions.ts) an error does not propagate: the ledger is a
  * record of the work, and failing to write it must not undo the work. Returns `fallback` then.
  */
-async function quietly<T>(db: any, log: Logger, what: string, fallback: T, fn: () => Promise<T>): Promise<T> {
+export async function quietly<T>(db: any, log: Logger, what: string, fallback: T, fn: () => Promise<T>): Promise<T> {
     let role: string;
     try {
         role = (await db.query('SELECT current_user AS role')).rows[0].role as string;

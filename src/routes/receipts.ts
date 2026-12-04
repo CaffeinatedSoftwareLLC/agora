@@ -6,7 +6,7 @@ import { asService } from '../lib/agent-sessions';
 import { postNotice, threadReplyCounted, type Notice } from '../lib/agent-runs';
 import { planNotice, PLAN_OWNER_SQL, WAKE_AUTH_SQL } from '../lib/provider-terms';
 import { sanitizeMessageText } from '../lib/sanitize-text';
-import { expireStaleChecks, pickTarget, queueCheck } from '../lib/commit-check';
+import { expireStaleChecks, pickTarget, queueCheck, settleStaleChecks } from '../lib/commit-check';
 import {
     RECEIPT_KINDS, attachEvidence, listChannelReceipts, listThreadReceipts, readReceipt, receiptUpdate, setVerdict, settleFinishedRuns,
     type Receipt, type SelfReport,
@@ -143,6 +143,7 @@ export async function receiptRoutes(app: FastifyInstance) {
         if (!access.allowed) return reply.status(403).send({ error: 'Channel access denied' });
 
         emit(request, await settleFinishedRuns(db, channelId, request.log));
+        emit(request, await settleStaleChecks(db, channelId, request.log));
         return reply.send({ receipts: await listThreadReceipts(db, channelId, threadId, kind) });
     });
 
@@ -165,6 +166,7 @@ export async function receiptRoutes(app: FastifyInstance) {
         if (since !== undefined && Number.isNaN(Date.parse(since))) return reply.status(400).send({ error: 'since must be a timestamp' });
 
         emit(request, await settleFinishedRuns(db, channelId, request.log));
+        emit(request, await settleStaleChecks(db, channelId, request.log));
         const receipts = await listChannelReceipts(db, channelId, { since: since ? new Date(since).toISOString() : undefined, kind, limit: limit ?? 50 });
         return reply.send({ receipts });
     });
@@ -293,12 +295,12 @@ export async function receiptRoutes(app: FastifyInstance) {
 
         const notices: Notice[] = [];
         const result = await asService(db, async () => {
-            notices.push(...await expireStaleChecks(db, { sessionId: body.sessionId }));
             const target = await pickTarget(db, receipt, body.sessionId);
             if (!target) return { status: 409, body: { error: 'no_host' } };
             notices.push(...await expireStaleChecks(db, { sessionId: target.sessionId }));
             const queued = await queueCheck(db, receipt, body.sha, target, userId);
             if ('busy' in queued) return { status: 409, body: { error: 'session_busy' } };
+            if ('gone' in queued) return { status: 409, body: { error: 'no_host' } };
             if (queued.receipt) notices.push(receiptUpdate(queued.receipt));
             return { status: 202, body: { commandId: queued.commandId, receipt: queued.receipt } };
         });

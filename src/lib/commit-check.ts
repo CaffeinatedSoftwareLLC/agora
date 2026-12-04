@@ -1,5 +1,5 @@
 import { generateUlid } from '../utils/ulid';
-import { readReceipt, recordHostCheck, receiptUpdate, type HostCheck, type Receipt } from './receipts';
+import { quietly, readReceipt, recordHostCheck, receiptUpdate, type HostCheck, type Receipt } from './receipts';
 import type { Notice } from './agent-runs';
 
 /**
@@ -40,37 +40,73 @@ export async function pickTarget(db: any, receipt: Receipt, override?: string): 
         const own = (await db.query(`${TARGET_SELECT} WHERE ${READY} AND s.id = $2`, [receipt.channelId, receipt.sessionId])).rows[0];
         if (own) return own;
     }
+    // Bound to the thread: a thread-scoped session (task card, subtask), or one in the thread's protocol session
     const bound = (await db.query(
-        `${TARGET_SELECT} JOIN agent_session_threads t ON t.thread_id = $2 AND btrim(s.id) = ANY(t.session_ids)
-         WHERE ${READY} ORDER BY s.id DESC LIMIT 1`, [receipt.channelId, receipt.threadId])).rows[0];
+        `${TARGET_SELECT} WHERE ${READY} AND (s.thread_id = $2
+             OR EXISTS (SELECT 1 FROM agent_session_threads t WHERE t.thread_id = $2 AND btrim(s.id) = ANY(t.session_ids)))
+         ORDER BY (s.state = 'live') DESC, s.id DESC LIMIT 1`, [receipt.channelId, receipt.threadId])).rows[0];
     if (bound) return bound;
     return (await db.query(`${TARGET_SELECT} WHERE ${READY} ORDER BY (s.state = 'live') DESC, s.id DESC LIMIT 1`, [receipt.channelId])).rows[0] ?? null;
 }
 
-/** Give up on commit checks no host claimed in time, and say so on their receipts. */
-export async function expireStaleChecks(db: any, scope: { sessionId?: string; hostId?: string }): Promise<Notice[]> {
+/**
+ * Give up on commit checks no host claimed in time (`host_did_not_claim`) and on claimed ones whose
+ * lease ran out (`host_timeout`), and say so on their receipts. Scoped to a session, a host or a channel.
+ */
+export async function expireStaleChecks(db: any, scope: { sessionId?: string; hostId?: string; channelId?: string }): Promise<Notice[]> {
+    if (!scope.sessionId && !scope.hostId && !scope.channelId) throw new Error('expireStaleChecks needs a scope');
     const rows = (await db.query(
-        `UPDATE agent_workspace_commands SET status = 'failed', result = '{"error":"host_did_not_claim"}', finished_at = NOW()
-         WHERE action = 'commit_check' AND status = 'queued' AND created_at < NOW() - make_interval(secs => ${QUEUED_EXPIRY_SECONDS})
-           AND ($1::char(26) IS NULL OR session_id = $1) AND ($2::char(26) IS NULL OR host_id = $2)
-         RETURNING payload`, [scope.sessionId ?? null, scope.hostId ?? null])).rows;
+        `UPDATE agent_workspace_commands c
+         SET status = 'failed', finished_at = NOW(),
+             result = CASE WHEN c.status = 'queued' THEN '{"error":"host_did_not_claim"}'::jsonb ELSE '{"error":"host_timeout"}'::jsonb END
+         WHERE c.action = 'commit_check'
+           AND ((c.status = 'queued' AND c.created_at < NOW() - make_interval(secs => ${QUEUED_EXPIRY_SECONDS}))
+                OR (c.status = 'claimed' AND c.lease_until < NOW()))
+           AND ($1::char(26) IS NULL OR c.session_id = $1) AND ($2::char(26) IS NULL OR c.host_id = $2)
+           AND ($3::char(26) IS NULL OR EXISTS (SELECT 1 FROM agent_sessions s WHERE s.id = c.session_id AND s.channel_id = $3))
+         RETURNING c.payload, c.result`, [scope.sessionId ?? null, scope.hostId ?? null, scope.channelId ?? null])).rows;
     const notices: Notice[] = [];
     for (const r of rows) {
-        const n = await settle(db, r.payload, { status: 'failed', error: 'host_did_not_claim' });
+        const n = await settle(db, r.payload, { status: 'failed', error: r.result?.error ?? 'host_timeout' });
         if (n) notices.push(n);
     }
     return notices;
 }
 
-/** Queue a check; the caller has checked who asks and that the sha was reported. */
-export async function queueCheck(db: any, receipt: Receipt, sha: string, target: CheckTarget, userId: string): Promise<{ commandId: string; receipt: Receipt | null } | { busy: true }> {
+/** For a read of a channel's receipts: settle its stale checks, as the ledger's service role, never failing the read. */
+export function settleStaleChecks(db: any, channelId: string, log?: { warn: (obj: unknown, msg?: string) => void }): Promise<Notice[]> {
+    return quietly(db, log, `commit checks in channel ${channelId}`, [], () => expireStaleChecks(db, { channelId }));
+}
+
+/**
+ * Queue a check; the caller has checked who asks and that the sha was reported. Locks the profile and
+ * the session in the same order as the other workspace commands (workspace-review.ts boundSession) and
+ * re-checks the binding, so a profile edit or a second click never slips past. Busy: another command.
+ */
+export async function queueCheck(db: any, receipt: Receipt, sha: string, target: CheckTarget, userId: string): Promise<{ commandId: string; receipt: Receipt | null } | { busy: true } | { gone: true }> {
+    const profile = (await db.query('SELECT profile_id FROM agent_sessions WHERE id = $1', [target.sessionId])).rows[0];
+    if (!profile) return { gone: true };
+    await db.query('SELECT 1 FROM agent_profiles WHERE id = $1 FOR SHARE', [profile.profile_id]);
+    const bound = (await db.query(
+        `SELECT btrim(p.host_id) AS host_id, p.generation FROM agent_sessions s JOIN agent_profiles p ON p.id = s.profile_id
+         WHERE s.id = $1 FOR UPDATE OF s`, [target.sessionId])).rows[0];
+    if (!bound || bound.host_id !== target.hostId || bound.generation !== target.generation) return { gone: true };
     const busy = await db.query(`SELECT 1 FROM agent_workspace_commands WHERE session_id = $1 AND status IN ('queued','claimed')`, [target.sessionId]);
     if (busy.rows.length) return { busy: true };
     const commandId = generateUlid();
-    await db.query(
-        `INSERT INTO agent_workspace_commands (id, session_id, host_id, profile_generation, requested_by, action, payload)
-         VALUES ($1, $2, $3, $4, $5, 'commit_check', $6)`,
-        [commandId, target.sessionId, target.hostId, target.generation, userId, JSON.stringify({ sha, receiptId: receipt.id })]);
+    // A racing insert of another command for the session hits the one-active-command index: busy, not a 500
+    await db.query('SAVEPOINT commit_check_insert');
+    try {
+        await db.query(
+            `INSERT INTO agent_workspace_commands (id, session_id, host_id, profile_generation, requested_by, action, payload)
+             VALUES ($1, $2, $3, $4, $5, 'commit_check', $6)`,
+            [commandId, target.sessionId, target.hostId, target.generation, userId, JSON.stringify({ sha, receiptId: receipt.id })]);
+        await db.query('RELEASE SAVEPOINT commit_check_insert');
+    } catch (err: any) {
+        await db.query('ROLLBACK TO SAVEPOINT commit_check_insert');
+        if (err?.code === '23505') return { busy: true };
+        throw err;
+    }
     const check: HostCheck = {
         status: 'queued', sha, commit: null, branches: [], profile: target.profile, workdirAlias: target.workdirAlias,
         requestedBy: userId.trim(), requestedAt: new Date().toISOString(), checkedAt: null, error: null,
