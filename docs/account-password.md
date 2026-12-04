@@ -33,8 +33,8 @@ You are locked out when you don't know the password and have no passkey for any 
 
 - It asks for the new password twice, hidden. Press Enter instead and it generates one and shows it once.
 - Without options it resets the instance admin, when there is exactly one. For another account: `--user NAME` (a username or an email).
-- `--password-file FILE` reads the new password from a file instead of asking (Linux and Windows).
-- It signs that account out everywhere. Passkeys, bots and everything else stay.
+- `--password-file FILE` reads the new password from a file instead of asking (Linux and Windows). Without a terminal the script needs it; a cancelled prompt changes nothing.
+- It signs that account out everywhere: a new request is refused at once, and a page that is open closes within 5 minutes. Passkeys, bots and everything else stay.
 - The password is hashed inside Agora's own container. It is never on a command line or in a log.
 
 An instance admin cannot reset another person's password from the browser. Only someone with access to the machine can.

@@ -47,7 +47,7 @@ trap 'guest_cleanup; [ -z "$FETCHED" ] || rm -rf "$FETCHED"' EXIT
 CMD=${1:-}
 [ $# -eq 0 ] || shift
 VM=agora OUT='' FILE='' YES=0 REPORT=0 SRC='' PASS_FILE='' REF='' TS_ARGS=() NI=()
-KEEP='' FORCE=0 NO_PRUNE=0 VM_ONLY=0
+KEEP='' FORCE=0 NO_PRUNE=0 VM_ONLY=0 RESET_USER=''
 REST=()
 while [ $# -gt 0 ]; do
     case "$1" in

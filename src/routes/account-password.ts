@@ -1,8 +1,8 @@
 import type { IncomingHttpHeaders } from 'node:http';
 import { FastifyInstance } from 'fastify';
 import { hashPassword } from '../auth/passwords';
-import { deliverToken, sessionTokenFromHeaders } from '../auth/session-cookie';
-import { extractToken, verifyToken } from '../auth/tokens';
+import { deliverToken, sessionTokenFromHeaders, setSessionCookies } from '../auth/session-cookie';
+import { extractToken, generateSessionToken, verifyToken } from '../auth/tokens';
 import { credentialSchema } from './passkeys';
 import { passkeyReauth, passwordReauth, reauthPasskeyOptions } from './account-deletion';
 
@@ -74,34 +74,60 @@ export async function accountPasswordRoutes(app: FastifyInstance) {
             [userId, await hashPassword(body.newPassword)]
         );
         if (!updated.rows.length) return reply.status(401).send({ error: 'Invalid token' });
-        // The sockets this same session has open move to the new version with it: the re-check that
-        // follows the commit would otherwise end them as revoked, and the page that just changed
-        // the password would be signed out. Every other session's sockets are ended by that re-check.
-        // (Set before the commit: if the commit fails, these sockets are a version ahead and the
-        // next re-check ends them, which costs a sign-in and nothing else.)
-        const jti = ownJti(request.headers, app.jwtSecret);
-        if (jti && app.io) {
-            for (const socket of app.io.sockets.sockets.values()) {
-                if (!socket.data.isBot && socket.data.userId?.trim() === userId && socket.data.jti === jti) {
-                    socket.data.tokenVersion = updated.rows[0].token_version;
-                }
-            }
-        }
+        const tokenVersion: number = updated.rows[0].token_version;
         request.gatewayAccessChanged = true;
         request.log.info({ userId, by: body.passkey ? 'passkey' : 'password' }, 'password changed');
-        return reply.send({
-            changed: true,
-            ...deliverToken(request, reply, { userId, tokenVersion: updated.rows[0].token_version }, app.jwtSecret),
-        });
+
+        // The caller keeps a session. A browser's cookie session keeps its id (jti) and its
+        // sign-in time, as a sliding renewal does, so its CSRF token and its 30-day cap are
+        // unchanged; a header token is replaced by a new one.
+        const old = ownToken(request.headers, app.jwtSecret);
+        let fresh: { jti?: string; exp?: number } = {};
+        let issued: { accessToken?: string } = {};
+        if (request.cookieAuth && old?.jti) {
+            const renewed = generateSessionToken({ userId, tokenVersion }, app.jwtSecret, { jti: old.jti, authTime: old.authTime ?? old.iat });
+            setSessionCookies(reply, renewed.token, renewed.jti, renewed.exp, app.jwtSecret);
+            fresh = { jti: renewed.jti };
+        } else {
+            issued = deliverToken(request, reply, { userId, tokenVersion }, app.jwtSecret);
+            if (issued.accessToken) {
+                const p = verifyToken(issued.accessToken, app.jwtSecret);
+                fresh = { jti: p.jti, exp: p.exp };
+            }
+        }
+
+        // The sockets this same session has open move to the new version with it, once the
+        // change is committed and before the re-check that ends every other session's sockets:
+        // otherwise that re-check would end them as revoked and sign out the page that just
+        // changed the password. An open live terminal view of this session is carried the same way.
+        if (old?.jti && app.io) {
+            const oldJti = old.jti;
+            (request.beforeGatewayRefresh ??= []).push(() => {
+                for (const socket of app.io.sockets.sockets.values()) {
+                    const d = socket.data;
+                    if (!d.isBot && d.userId?.trim() === userId && d.jti === oldJti) {
+                        d.tokenVersion = tokenVersion;
+                        if (fresh.jti) d.jti = fresh.jti;
+                        if (fresh.exp && !d.cookieSession) d.tokenExpiresAt = fresh.exp * 1000;
+                    }
+                    const view = d.liveView;
+                    if (view && view.userId?.trim() === userId && view.jti === oldJti) {
+                        view.tokenVersion = tokenVersion;
+                        if (fresh.jti) view.jti = fresh.jti;
+                    }
+                }
+            });
+        }
+        return reply.send({ changed: true, ...issued });
     });
 }
 
-/** The jti of the token this request was made with (header or session cookie); null if unreadable. */
-function ownJti(headers: IncomingHttpHeaders, secret: string): string | null {
+/** The verified token this request was made with (header or session cookie); null if unreadable. */
+function ownToken(headers: IncomingHttpHeaders, secret: string) {
     const raw = extractToken(headers.authorization) ?? sessionTokenFromHeaders(headers);
     if (!raw) return null;
     try {
-        return verifyToken(raw, secret).jti ?? null;
+        return verifyToken(raw, secret);
     } catch {
         return null;
     }

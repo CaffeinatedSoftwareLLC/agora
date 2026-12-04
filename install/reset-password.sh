@@ -65,18 +65,23 @@ GENERATED=0
 if [ -n "$PW_FILE" ]; then
     tr -d '\r\n' < "$PW_FILE" > "$tmp/pw"
 else
+    [ -t 0 ] || die "no terminal for a hidden prompt; give the password in a file: --password-file FILE. Nothing was changed"
     say "New password for $NAME."
     typed='' again=''
-    read -r -s -p '  New password (Enter generates one): ' typed || true; printf '\n'
+    if ! read -r -s -p '  New password (Enter generates one): ' typed; then printf '\n'; die "cancelled; nothing was changed"; fi
+    printf '\n'
     if [ -n "$typed" ]; then
-        read -r -s -p '  The same again: ' again || true; printf '\n'
+        if ! read -r -s -p '  The same again: ' again; then printf '\n'; die "cancelled; nothing was changed"; fi
+        printf '\n'
         [ "$typed" = "$again" ] || die "the two passwords are not the same; nothing was changed"
         printf '%s' "$typed" > "$tmp/pw"
     else
         gen_password > "$tmp/pw"; GENERATED=1
     fi
 fi
-[ "$(wc -c < "$tmp/pw" | tr -d ' ')" -ge 8 ] || die "the password must be at least 8 characters; nothing was changed"
+len=$(wc -c < "$tmp/pw" | tr -d ' ')
+[ "$len" -ge 8 ] || die "the password must be at least 8 characters; nothing was changed"
+[ "$len" -le 1024 ] || die "the password must be at most 1024 characters; nothing was changed"
 
 # ─── Hash it where Agora hashes passwords (argon2id, in the api container), then store it ───
 hash=$(compose_in "$DIR" exec -T api node -e 'let p="";process.stdin.setEncoding("utf8").on("data",d=>{p+=d}).on("end",()=>{require("argon2").hash(p,{type:require("argon2").argon2id}).then(h=>process.stdout.write(h),e=>{console.error(String(e));process.exit(1)})})' < "$tmp/pw") \
@@ -84,8 +89,8 @@ hash=$(compose_in "$DIR" exec -T api node -e 'let p="";process.stdin.setEncoding
 printf '%s' "$hash" | grep -Eq '^\$argon2id\$[A-Za-z0-9$=,+/]+$' || die "the api container did not return a password hash; nothing was changed"
 changed=$({ printf "\\set hash '%s'\n" "$hash"; printf '%s\n' "UPDATE users SET password_hash = :'hash', token_version = token_version + 1 WHERE NOT bot AND username = :'name' RETURNING username;"; } | sql -v "name=$NAME") \
     || die "could not store the new password; nothing was changed"
-[ "$(printf '%s' "$changed" | tr -d '[:space:]')" = "$NAME" ] || die "the account $NAME was not updated; nothing was changed"
+[ "$(printf '%s' "$changed" | tr -d '\r\n')" = "$NAME" ] || die "the account $NAME was not updated; nothing was changed"
 
-ok "new password set for $NAME; every session of that account is signed out"
+ok "new password set for $NAME; every session of that account is signed out (a page that is open now closes within 5 minutes)"
 [ "$GENERATED" = 0 ] || say "  Password:  $(cat "$tmp/pw")   (shown once; change it in Settings → Account & security)"
 say "  Sign in with it on any address. To use a passkey on another address, sign in there and add one there."

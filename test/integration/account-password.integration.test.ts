@@ -112,4 +112,45 @@ describe('PUT /users/@me/password', () => {
         expect(theirs.connected).toBe(false);
         expect(mine.connected).toBe(true);
     });
+
+    test('the kept socket follows the new session: a second change keeps it, a sign-out ends it', async () => {
+        const mine = await connect(alice.token);
+        const first = await change(alice, { newPassword: NEW, password: OLD });
+        expect(first.status, JSON.stringify(first.body)).toBe(200);
+        const auth = { Authorization: `Bearer ${first.body.accessToken}` };
+
+        const second = await ctx.request.put('/users/@me/password').set(auth).send({ newPassword: 'a-third-password-1', password: NEW });
+        expect(second.status, JSON.stringify(second.body)).toBe(200);
+        expect(mine.connected).toBe(true);
+
+        const cut = new Promise<string>(resolve => mine.once('disconnect', reason => resolve(reason)));
+        const out = await ctx.request.post('/auth/logout').set({ Authorization: `Bearer ${second.body.accessToken}` });
+        expect(out.status).toBe(200);
+        await cut;
+        expect(mine.connected).toBe(false);
+    });
+
+    test('a browser session keeps its session id, so its CSRF token still works', async () => {
+        const signIn = await ctx.request.post('/auth/login').set('X-Agora-Session', 'cookie').send({ login: 'pw_alice', password: OLD });
+        expect(signIn.status).toBe(200);
+        const cookies = ([] as string[]).concat(signIn.headers['set-cookie'] ?? []);
+        const value = (name: string, from: string[]) => from.map(c => c.split(';')[0]).find(c => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+        const names = cookies.map(c => c.split('=')[0]);
+        const csrfName = names.find(n => /csrf/i.test(n))!;
+        const sessionName = names.find(n => n !== csrfName)!;
+        const csrf = value(csrfName, cookies);
+        const jar = (from: string[]) => [`${sessionName}=${value(sessionName, from)}`, `${csrfName}=${value(csrfName, from)}`].join('; ');
+
+        const res = await ctx.request.put('/users/@me/password').set('Cookie', jar(cookies)).set('X-Agora-Session', 'cookie').set('X-CSRF-Token', csrf)
+            .send({ newPassword: NEW, password: OLD });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.accessToken).toBeUndefined();
+        const after = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
+        // The same CSRF token: the session id did not change
+        expect(value(csrfName, after)).toBe(csrf);
+        // The old cookie is dead, the new one works with the same CSRF token
+        expect((await ctx.request.get('/auth/session').set('Cookie', jar(cookies))).status).toBe(401);
+        expect((await ctx.request.get('/auth/session').set('Cookie', jar(after))).status).toBe(200);
+        expect((await ctx.request.post('/auth/logout-all').set('Cookie', jar(after)).set('X-CSRF-Token', csrf)).status).toBe(200);
+    });
 });
