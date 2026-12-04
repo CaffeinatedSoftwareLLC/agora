@@ -3,12 +3,13 @@ import type { Message } from '../../stores/messageStore';
 import { Button } from '../../components/ui/Button';
 import { MessageContent } from '../messages/MessageContent';
 import { useViewerAuthority } from '../agents/viewerAuthority';
+import { useAuthStore } from '../../stores/authStore';
 import { boxApi, type EdgeDecision } from './api';
 import { boxError } from './boxRules';
 
 /**
  * A box wants to reach a domain, push or open a pull request (docs/agent-boxes.md §4.3). The
- * server owner allows or denies it; for pushes and PRs "always" auto-allows them from this box
+ * box's owner allows or denies it; for pushes and PRs "always" auto-allows them from this box
  * in its home channel. The card re-renders from the MessageUpdate the server sends after a
  * decision (src/lib/boxes/edge-requests.ts refreshCard). Same layout as the tool approval card.
  */
@@ -18,6 +19,8 @@ interface EdgeRequestData {
   status?: string; summary?: string; canAlways?: boolean;
   /** A domain card's bounded wildcard (`*.oaiusercontent.com`), computed by the server; null when none */
   wildcard?: string | null;
+  /** The box's owner, who decides. Cards from before boxes had owners carry none: the server owner decides those */
+  ownerId?: string | null;
 }
 
 const EDGE_STATUS: Record<string, { label: string; tone: string }> = {
@@ -41,9 +44,11 @@ export function EdgeRequestCard({ message }: { message: Message }) {
   const [error, setError] = useState('');
   const status = EDGE_STATUS[data.status ?? ''];
   const open = data.status === 'pending' && !!data.requestId;
-  const authority = useViewerAuthority(message.channelId, open);
-  // Only the server owner decides edge requests; a failed lookup shows the buttons and the server is the guard
-  const canDecide = authority === 'owner' || authority === 'unknown';
+  const me = useAuthStore(s => s.user?.id);
+  const authority = useViewerAuthority(message.channelId, open && !data.ownerId);
+  // Only the box's owner decides edge requests. An old card names none: there the server owner decides,
+  // and a failed lookup shows the buttons with the server as the guard
+  const canDecide = data.ownerId ? data.ownerId === me : authority === 'owner' || authority === 'unknown';
 
   async function decide(decision: EdgeDecision) {
     if (!data.requestId) return;
@@ -88,7 +93,9 @@ export function EdgeRequestCard({ message }: { message: Message }) {
           <Button variant="danger" onClick={() => void decide('deny')} loading={busy === 'deny'} disabled={busy !== null} className={TOUCH}>Deny</Button>
         </div>
       )}
-      {open && (authority === 'director' || authority === null) && <p className="mt-2 text-xs text-text-muted">The server owner decides.</p>}
+      {open && (data.ownerId ? !canDecide : (authority === 'director' || authority === null)) && (
+        <p className="mt-2 text-xs text-text-muted">The box&apos;s owner decides.</p>
+      )}
       {error && <p className="mt-2 text-sm text-danger" role="alert">{error}</p>}
     </div>
   );

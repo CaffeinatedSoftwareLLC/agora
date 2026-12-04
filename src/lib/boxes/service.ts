@@ -72,9 +72,29 @@ async function grantChannel(db: any, botId: string, channelId: string, userId: s
     );
 }
 
+/**
+ * The person a box is given to (docs/agent-boxes.md, "Whose box it is"): a person, not a bot, with
+ * an active account, who is a member of the box's server. A box on a subscription login stays with
+ * the server owner: that login is the plan owner's own, and its terminal is that account's CLI,
+ * so nobody else may be handed it (docs/provider-terms.md).
+ */
+async function requireBoxOwner(db: any, serverId: string, ownerId: string, auth: string): Promise<void> {
+    const row = (await db.query(
+        `SELECT u.bot, u.account_status, srv.owner_id,
+                EXISTS (SELECT 1 FROM server_members m WHERE m.server_id = srv.id AND m.user_id = u.id) AS member
+         FROM users u JOIN servers srv ON srv.id = $1 WHERE u.id = $2`,
+        [serverId, ownerId]
+    )).rows[0];
+    if (!row || row.bot || row.account_status !== 'active' || !row.member) throw new BoxError(400, 'unknown_owner', 'The owner must be a person who is a member of this server');
+    if (auth !== 'api_key' && row.owner_id.trim() !== ownerId.trim())
+        throw new BoxError(409, 'subscription_box_owner', 'A box on a subscription login belongs to the server owner; give a box on an API key to someone else');
+}
+
 export interface CreateBoxInput {
     serverId: string;
     userId: string;
+    /** Whose box it is; the creator (the server owner) when left out. */
+    ownerId?: string;
     name: string;
     adapter: BoxAdapter;
     auth?: 'subscription' | 'api_key';
@@ -98,6 +118,8 @@ export async function createBox(db: any, input: CreateBoxInput): Promise<string>
     if (auth === 'api_key' && !input.apiKey) throw new BoxError(400, 'api_key_required');
     if (auth !== 'api_key' && input.apiKey) throw new BoxError(400, 'api_key_needs_api_key_auth');
     await requireChannel(db, input.serverId, input.homeChannelId);
+    const ownerId = (input.ownerId ?? input.userId).trim();
+    await requireBoxOwner(db, input.serverId, ownerId, auth);
     const repos = uniqueRepos(input.repos);
     // Same checks as Settings → Agents (POST /servers/:id/agents): one name for the bot and its profile
     if (await usernameTaken(db, input.name)) throw new BoxError(409, 'name_taken');
@@ -128,10 +150,10 @@ export async function createBox(db: any, input: CreateBoxInput): Promise<string>
     );
     await db.query(
         `INSERT INTO agent_boxes (id, server_id, profile_id, host_id, home_channel_id, allowed_domains,
-                                  api_key_env, api_key_enc, api_key_iv, api_key_tag, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+                                  api_key_env, api_key_enc, api_key_iv, api_key_tag, created_by, owner_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [boxId, input.serverId, profileId, hostId, input.homeChannelId, defaultAllowlist(input.adapter),
-         key ? API_KEY_ENV[input.adapter] : null, key?.encrypted ?? null, key?.iv ?? null, key?.authTag ?? null, input.userId]
+         key ? API_KEY_ENV[input.adapter] : null, key?.encrypted ?? null, key?.iv ?? null, key?.authTag ?? null, input.userId, ownerId]
     );
     for (const r of repos) {
         await db.query(`INSERT INTO box_repos (box_id, owner, repo) VALUES ($1, $2, $3)`, [boxId, r.owner, r.repo]);
@@ -149,9 +171,16 @@ export interface PatchBoxInput {
     terminalIdleMinutes?: number;
     terminalMaxHours?: number;
     terminalRateKbps?: number;
+    /** Give the box to another member (or back to the server owner). */
+    ownerId?: string;
 }
 
-export async function patchBox(db: any, box: { id: string; server_id: string; bot_id: string }, patch: PatchBoxInput, userId: string): Promise<void> {
+export async function patchBox(db: any, box: { id: string; server_id: string; bot_id: string; auth_mode?: string }, patch: PatchBoxInput, userId: string): Promise<void> {
+    if (patch.ownerId) {
+        await requireBoxOwner(db, box.server_id, patch.ownerId, box.auth_mode ?? 'subscription');
+        // Open terminals of the person it was taken from end at their hubs' next re-check (15 seconds)
+        await db.query(`UPDATE agent_boxes SET owner_id = $2, updated_at = NOW() WHERE id = $1`, [box.id, patch.ownerId]);
+    }
     if (patch.homeChannelId) {
         await requireChannel(db, box.server_id, patch.homeChannelId);
         await grantChannel(db, box.bot_id, patch.homeChannelId, userId);

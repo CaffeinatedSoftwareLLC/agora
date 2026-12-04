@@ -40,6 +40,9 @@ export interface Box {
   imageVersion: number | null;
   loginState: BoxLoginState;
   homeChannelId: string | null;
+  /** Whose box it is: the one person who opens its terminals and decides its requests (older servers leave it out: the server owner) */
+  ownerId?: string | null;
+  ownerName?: string | null;
   allowedDomains: string[];
   repos: string[];
   cpus: number;
@@ -73,6 +76,8 @@ export interface CreateBoxBody {
   auth?: BoxAuth;
   apiKey?: string;
   homeChannelId: string;
+  /** A member of the server to give the box to; the creator when left out */
+  ownerId?: string;
   repos?: string[];
   /** Required for an adapter whose BOX_ADAPTER_OPTIONS entry says so (opencode's OpenRouter model ID) */
   model?: string;
@@ -85,6 +90,7 @@ export interface BoxPatch {
   memoryMb?: number;
   pids?: number;
   homeChannelId?: string;
+  ownerId?: string;
   terminalIdleMinutes?: number;
   terminalMaxHours?: number;
   terminalRateKbps?: number;
@@ -98,6 +104,8 @@ export interface TerminalStatus {
   supported: boolean;
   hostConnected: boolean;
   running: boolean;
+  /** False for the server owner looking at a box they gave to someone: they see the record, not the screen (older servers leave it out) */
+  canOpen?: boolean;
   open: { id: string; openedByName: string | null; openedAt: string; mine: boolean } | null;
   /** A run of this agent is working now: a terminal shares the box with it */
   activeRun: boolean;

@@ -8,6 +8,7 @@ import { generateUlid } from '../../utils/ulid';
 import { postNotice, recheckLiveRows, type Notice } from '../agent-runs';
 import { limitOf } from '../agent-budget-notice';
 import { stampAuthority } from '../direct-agents';
+import { BOX_OWNER_SQL } from './owner';
 import { socketAccountError } from '../gateway-access';
 import type { ProvenanceCredential } from './provenance';
 import { ByteMeter, INPUT_BURST_BYTES, INPUT_RATE_BYTES, MAX_COLS, MAX_INPUT_CHUNK, MAX_ROWS, MAX_BROWSER_BUFFER_BYTES, shellAudit } from './shell';
@@ -279,7 +280,7 @@ export class LiveHub {
         if (!boxIds.length) return out;
         const rows = (await this.db.query(
             `SELECT b.id AS box_id, s.id, s.channel_id, s.bot_id, s.native_session_id, s.wakes_used, c.name AS channel_name, p.name AS profile, p.wake_budget, p.model, p.effort,
-                    p.run_timeout_sec, srv.owner_id, b.server_id
+                    p.run_timeout_sec, ${BOX_OWNER_SQL} AS owner_id, b.server_id
              FROM agent_boxes b
              JOIN agent_profiles p ON p.id = b.profile_id
              JOIN agent_sessions s ON s.profile_id = p.id AND s.live_mode AND s.state = 'live' AND s.thread_id IS NULL
@@ -868,14 +869,26 @@ export class LiveHub {
 
 // ─── Who may watch ───
 
-/** 'owner', 'watcher' (can direct agents in the session's channel) or null: the person's role for this live session. */
+/**
+ * The person's role for this live session, or null (which answers the same as "no such session").
+ *
+ * A boxed agent's terminal belongs to the box's owner (src/lib/boxes/owner.ts): 'owner' for that
+ * one person and null for everyone else, the server owner and the channel's directors included.
+ * It is that person's own CLI session, not a shared screen.
+ *
+ * A session without a box (none exists in this slice; a machine-host agent later) keeps the server
+ * owner as 'owner' and lets the people who can direct agents in its channel watch.
+ */
 export async function viewerRole(db: Pool, sessionId: string, userId: string): Promise<'owner' | 'watcher' | null> {
     const row = (await db.query(
-        `SELECT s.channel_id, s.server_id, srv.owner_id, u.account_status, u.bot
+        `SELECT s.channel_id, s.server_id, u.account_status, u.bot, b.id AS box_id,
+                CASE WHEN b.id IS NULL THEN srv.owner_id ELSE ${BOX_OWNER_SQL} END AS owner_id
          FROM agent_sessions s JOIN servers srv ON srv.id = s.server_id JOIN users u ON u.id = $2
+         LEFT JOIN agent_boxes b ON b.profile_id = s.profile_id LEFT JOIN agent_profiles p ON p.id = s.profile_id
          WHERE s.id = $1 AND s.live_mode AND s.state = 'live'`, [sessionId, userId])).rows[0];
     if (!row || row.bot || row.account_status !== 'active') return null;
     if (row.owner_id.trim() === userId.trim()) return 'owner';
+    if (row.box_id) return null;
     const client = await db.connect();
     try {
         await client.query('BEGIN');

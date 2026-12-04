@@ -4,6 +4,7 @@ import { api, ApiError } from '../../lib/api';
 import type { Channel } from '../../lib/contracts/server';
 import { BoxesSection } from './BoxesSection';
 import type { Box } from './api';
+import { useAuthStore } from '../../stores/authStore';
 import { domainProblem, parseRepos, stateChip } from './boxRules';
 
 const CHANNELS: Channel[] = [
@@ -382,5 +383,68 @@ describe('rules', () => {
   it('labels transitions', () => {
     expect(stateChip(box({ desiredState: 'stopped' })).label).toBe('stopping');
     expect(stateChip(box({ state: 'stopped', desiredState: 'running' })).label).toBe('starting');
+  });
+});
+
+describe('whose box it is', () => {
+  const MEMBERS = [
+    { id: 'owner', username: 'eve', joinedAt: '2026-11-01T00:00:00Z', roles: [] },
+    { id: 'ada', username: 'ada', joinedAt: '2026-11-01T00:00:00Z', roles: [] },
+  ];
+  const withMembers = (status: Record<string, unknown> = {}) => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      if (path === '/servers/S/boxes') return { boxes } as never;
+      if (path === '/servers/S/github-credential') return credential as never;
+      if (path === '/servers/S/members') return MEMBERS as never;
+      if (path.endsWith('/terminal')) return { box: {}, supported: true, hostConnected: true, running: true, open: null, activeRun: false, limits: {}, ...status } as never;
+      if (path.endsWith('/terminal/sessions')) return { sessions: [] } as never;
+      throw new Error(`unexpected GET ${path}`);
+    });
+  };
+  beforeEach(() => { useAuthStore.setState({ user: { id: 'owner' } as never }); });
+
+  it('the server owner sees a box given to a member as theirs: no terminal button, no auto-allow switches', async () => {
+    boxes = [box({ auth: 'api_key', ownerId: 'ada', ownerName: 'ada' })];
+    withMembers({ canOpen: false });
+    renderSection();
+    const card = await screen.findByTestId('box-builder');
+    expect(within(card).getByTestId('box-owner')).toHaveTextContent('ada’s');
+    expect(await within(card).findByTestId('terminal-not-yours')).toHaveTextContent('Only ada opens');
+    expect(within(card).queryByTestId('open-terminal')).not.toBeInTheDocument();
+    // Still theirs to manage
+    expect(within(card).getByRole('button', { name: 'Rebuild' })).toBeInTheDocument();
+    expect(within(card).getByLabelText('Auto-allow pushes from #general')).toBeDisabled();
+  });
+
+  it('the server owner can give an API key box to a member, and not a subscription box', async () => {
+    boxes = [box({ auth: 'api_key', ownerId: 'owner', ownerName: 'eve' })];
+    withMembers();
+    const patch = vi.spyOn(api, 'patch').mockResolvedValue({} as never);
+    const { unmount } = renderSection();
+    const select = await screen.findByLabelText('Owner of builder');
+    await waitFor(() => expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual(['eve', 'ada']));
+    fireEvent.change(select, { target: { value: 'ada' } });
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(`/boxes/${'B'.repeat(26)}`, { ownerId: 'ada' }));
+    unmount();
+
+    boxes = [box({ auth: 'subscription', ownerId: 'owner', ownerName: 'eve' })];
+    renderSection();
+    expect(await screen.findByLabelText('Owner of builder')).toBeDisabled();
+  });
+
+  it('a new API key box can be created for a member', async () => {
+    withMembers();
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ box: box({ name: 'helper', auth: 'api_key' }) });
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create box' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Create box' });
+    fireEvent.change(within(dialog).getByLabelText(/^Name/), { target: { value: 'helper' } });
+    // A subscription box is always the creator's: no owner to pick
+    expect(within(dialog).queryByLabelText('Owner')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByLabelText(/^API key/));
+    fireEvent.change(within(dialog).getByLabelText(/^Anthropic API key/), { target: { value: 'sk-ant-test' } });
+    fireEvent.change(await within(dialog).findByLabelText('Owner'), { target: { value: 'ada' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create box' }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/servers/S/boxes', expect.objectContaining({ name: 'helper', auth: 'api_key', ownerId: 'ada' })));
   });
 });
