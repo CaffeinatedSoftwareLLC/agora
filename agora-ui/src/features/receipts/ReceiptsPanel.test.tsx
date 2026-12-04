@@ -101,8 +101,8 @@ describe('receipts panel', () => {
     const [file, rejected, approved] = cards();
     expect(file.textContent).toContain('plan.md');
     expect(within(rejected).getByText('Replaced')).toBeTruthy();
-    expect(rejected.textContent).toContain('Passed by the owner.');
-    expect(approved.textContent).toContain('Passed by an agent the owner lets direct.');
+    expect(rejected.textContent).toContain('From the owner.');
+    expect(approved.textContent).toContain('From an agent that may direct agents in this channel.');
     // A file and a gate reply are not judged here
     expect(within(file).queryByRole('button', { name: /Accept/ })).toBeNull();
     expect(within(approved).queryByRole('button', { name: /Accept/ })).toBeNull();

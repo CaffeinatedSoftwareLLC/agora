@@ -136,7 +136,7 @@ function ReceiptCard({ receipt: r, authority, onShowMessage }: { receipt: Receip
 
       {authority_ && (
         <p className="text-[13px] text-text-muted">
-          Passed by {r.evidence?.byBot ? 'an agent the owner lets direct' : authority_ === 'owner' ? 'the owner' : 'a director'}.
+          {r.evidence?.byBot ? 'From an agent that may direct agents in this channel.' : authority_ === 'owner' ? 'From the owner.' : 'From a director.'}
         </p>
       )}
 
@@ -175,7 +175,11 @@ export function ReceiptsPanel({ channelId, threadId, onShowMessage }: { channelI
   const error = useReceiptStore(s => s.errors.get(threadId));
   const loading = useReceiptStore(s => s.loading.has(threadId));
   const authority = useViewerAuthority(channelId);
-  useEffect(() => { void useReceiptStore.getState().load(channelId, threadId); }, [channelId, threadId]);
+  // The thread panel already loads a thread's receipts when it opens; load here only when nothing did
+  useEffect(() => {
+    const s = useReceiptStore.getState();
+    if (!s.byThread.has(threadId) && !s.loading.has(threadId)) void s.load(channelId, threadId);
+  }, [channelId, threadId]);
   const list = useMemo(() => receipts ?? [], [receipts]);
 
   return (
