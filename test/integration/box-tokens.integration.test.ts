@@ -196,4 +196,40 @@ describe('boxd store', () => {
         await store.clearAction(box.boxId, 'reset', new Date('2026-11-04T12:00:00.123Z'));
         expect((await ctx.db.query(`SELECT pending_action FROM agent_boxes WHERE id = $1`, [box.boxId])).rows[0].pending_action).toBe('reset');
     });
+
+    // boxd waits with an upgrade while the agent is mid-work. A live terminal session takes no
+    // per-wake runs, so its turn has to count too, or the box is rebuilt under the CLI mid-turn
+    it('counts a live terminal session in a turn as busy, and one idle or at a start-up prompt as not', async () => {
+        const box = await makeBox('busy1');
+        const store = new DbBoxStore(ctx.db, Buffer.alloc(32), async () => {});
+        const row = (await store.listBoxes()).find(b => b.id === box.boxId)!;
+        expect(await store.hasActiveRun(row)).toBe(false);
+
+        const sessionId = generateUlid();
+        await ctx.db.query(
+            `INSERT INTO agent_sessions (id, server_id, channel_id, bot_id, profile_id, started_by, live_mode, live_state, live_state_at)
+             VALUES ($1, $2, $3, $4, $5, $6, true, 'idle', NOW())`,
+            [sessionId, serverId, channelId, box.botId, box.profileId, ownerId]
+        );
+        const set = (state: string) => ctx.db.query(`UPDATE agent_sessions SET live_state = $2 WHERE id = $1`, [sessionId, state]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+        await set('working');
+        expect(await store.hasActiveRun(row)).toBe(true);
+        // Waiting with no turn open: the CLI sits at a start-up prompt, nothing is lost by a rebuild
+        await set('waiting');
+        expect(await store.hasActiveRun(row)).toBe(false);
+        // Waiting inside a turn: the agent asked its owner something mid-work
+        const turnId = generateUlid();
+        await ctx.db.query(
+            `INSERT INTO live_terminal_turns (id, session_id, server_id, channel_id, source) VALUES ($1, $2, $3, $4, 'typed')`,
+            [turnId, sessionId, serverId, channelId]
+        );
+        expect(await store.hasActiveRun(row)).toBe(true);
+        await ctx.db.query(`UPDATE live_terminal_turns SET ended_at = NOW() WHERE id = $1`, [turnId]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+        // A session that has ended holds nothing up
+        await set('working');
+        await ctx.db.query(`UPDATE agent_sessions SET state = 'ended', ended_at = NOW() WHERE id = $1`, [sessionId]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+    });
 });

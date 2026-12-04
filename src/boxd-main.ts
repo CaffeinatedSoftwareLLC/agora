@@ -13,6 +13,7 @@ import { DEFAULT_BOX_SUBNETS, LABEL_BOX_VERSION, instanceName } from './lib/boxe
 import { BoxDocker, boxDockerFromEnv, type BoxDockerApi } from './boxes/boxd/docker';
 import { Reconciler } from './boxes/boxd/reconcile';
 import { DbBoxStore } from './boxes/boxd/store';
+import { writeBoxBuilds } from './lib/boxes/builds';
 import { parsePools } from './boxes/boxd/subnets';
 import { BOX_IMAGE_VERSION } from './boxes/boxd/version';
 import { retryWhileUnavailable } from './lib/startup-retry';
@@ -85,6 +86,8 @@ async function main() {
     const reconciler = new Reconciler({
         docker, store,
         config: { instance, image, imageVersion, runtime, edgeContainer, subnets },
+        // For Settings only: which build each box runs (src/lib/boxes/builds.ts)
+        reportBuilds: builds => writeBoxBuilds(redis, builds),
         log: {
             info: (...a) => console.log('[boxd]', ...a),
             warn: (...a) => console.warn('[boxd]', ...a),

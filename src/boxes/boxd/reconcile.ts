@@ -17,7 +17,8 @@ import type { BoxRow, BoxStore, PendingAction } from './store';
  * container on another build of the current version: its build label, scripts/box-build-id.sh,
  * isn't the image's, i.e. the stack rebuilt agora/box:<VERSION> with new agora-host, agora-mcp or
  * box/ code, which bumps no VERSION), then this instance's labelled leftovers that no row claims
- * are removed. A missing build label on either side never rebuilds anything.
+ * are removed. An image without a build label never rebuilds anything (boxd cannot tell builds
+ * apart then); a container without one, under an image that has one, is on an older build.
  *
  * boxd reads only DB rows and Docker replies; nothing from a box reaches it.
  */
@@ -62,6 +63,16 @@ interface Track {
     staleBuild?: boolean;
     /** The image build it was last rebuilt for as stale: never twice for the same one. */
     rebuiltFor?: string;
+    /** Its container's build label at the last ensure or create; null: the container has none. */
+    build?: string | null;
+    /** The image build for which "waits for its agent" was last logged, so it is said once. */
+    waitLogged?: string;
+}
+
+/** What boxd last saw: the image's build and each box container's (for Settings; never a decision input). */
+export interface BoxBuilds {
+    current: string | null;
+    boxes: Record<string, string | null>;
 }
 
 interface PassContext {
@@ -90,6 +101,8 @@ export class Reconciler {
         config: ReconcileConfig;
         log: Log;
         now?: () => number;
+        /** Told after every pass which build each box runs (boxd-main puts it where the API reads it). */
+        reportBuilds?: (builds: BoxBuilds) => Promise<void>;
     }) {}
 
     private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -130,6 +143,14 @@ export class Reconciler {
         await this.upgradeOne(ctx);
         if (this.stopping) return;
         await this.removeUnclaimed(boxes).catch(err => this.d.log.warn(`cleanup failed: ${errText(err)}`));
+        if (this.d.reportBuilds) {
+            const seen: Record<string, string | null> = {};
+            for (const box of boxes) {
+                const t = this.track.get(box.id);
+                if (t && t.build !== undefined) seen[box.id] = t.build;
+            }
+            await this.d.reportBuilds({ current: this.build, boxes: seen }).catch(err => this.d.log.warn(`reporting builds failed: ${errText(err)}`));
+        }
     }
 
     private async reconcileOne(box: BoxRow, ctx: PassContext) {
@@ -210,8 +231,11 @@ export class Reconciler {
         if (drift.length) return this.refuse(box, info, drift);
         // The same box/VERSION, built again with other agora-host, agora-mcp or box/ code: the box
         // keeps the code it was created with until it is rebuilt (upgradeOne)
+        // A container with no build label was created while the image had none (a stack built
+        // without AGORA_BOX_BUILD, by hand): under an image that has one, that is an older build
         const has = info.Config?.Labels?.[LABEL_BOX_BUILD] || null;
-        t.staleBuild = !!this.build && !!has && has !== this.build && box.imageVersion === this.cfg.imageVersion
+        t.build = has;
+        t.staleBuild = !!this.build && has !== this.build && box.imageVersion === this.cfg.imageVersion
             && t.rebuiltFor !== this.build;
 
         const running = !!info.State?.Running || !!info.State?.Restarting;
@@ -297,6 +321,7 @@ export class Reconciler {
             build: this.build,
         });
         const id = await this.d.docker.createContainer(spec);
+        this.trackOf(box.id).build = this.build;
         box.imageVersion = this.cfg.imageVersion;
         this.trackOf(box.id).staleBuild = false;
         box.containerId = id;
@@ -566,13 +591,24 @@ export class Reconciler {
         if (this.now() < t.nextAt) return;
         if (await this.d.store.hasActiveRun(box)) {
             t.upgradeWaitSince ??= this.now();
-            if (this.now() - t.upgradeWaitSince < UPGRADE_WAIT_MS) return;
+            if (this.now() - t.upgradeWaitSince < UPGRADE_WAIT_MS) {
+                // Said once per image build, so the log answers "why is this box still on the old build?"
+                const key = `${this.cfg.imageVersion}:${this.build ?? ''}`;
+                if (t.waitLogged !== key) {
+                    t.waitLogged = key;
+                    this.d.log.info(`box ${box.id}: is on an older image or build; waiting up to 15 minutes for its agent to finish its run or turn before rebuilding it`);
+                }
+                return;
+            }
             this.d.log.info(`box ${box.id}: upgrading although a run is still active (waited 15 minutes)`);
         }
         const from = box.imageVersion;
         // A stale build is rebuilt once per image build, even if the rebuild fails
         if (from === this.cfg.imageVersion && this.build) t.rebuiltFor = this.build;
         const healing = box.state === 'failed';
+        this.d.log.info(from === this.cfg.imageVersion
+            ? `box ${box.id}: its container is on build ${t.build ?? '(none)'}, the image is build ${this.build}: rebuilding`
+            : `box ${box.id}: upgrading from box image v${from} to v${this.cfg.imageVersion}`);
         try {
             await this.rebuild(box, ctx, false);
             t.upgradeWaitSince = undefined;
