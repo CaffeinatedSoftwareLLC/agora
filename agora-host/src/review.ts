@@ -11,8 +11,8 @@ const identity = ['-c', 'user.name=Agora', '-c', 'user.email=agora@localhost'];
 export interface Checkpoint { sha: string; ref: string }
 export interface ReviewCommand {
     id: string; claimToken: string; sessionId: string; profile: string; workdirAlias: string;
-    action: 'diff' | 'discard' | 'commit' | 'merge' | 'pr' | 'restore' | 'fork' | 'pr_status';
-    payload: { path?: string; offset?: number; revision?: string; message?: string; checkpoint?: Checkpoint; forkSessionId?: string };
+    action: 'diff' | 'discard' | 'commit' | 'merge' | 'pr' | 'restore' | 'fork' | 'pr_status' | 'commit_check';
+    payload: { path?: string; offset?: number; revision?: string; message?: string; checkpoint?: Checkpoint; forkSessionId?: string; sha?: string; receiptId?: string };
 }
 const CAP = 128 * 1024, PAGE = 16000;
 /** execFile bounds output before allocation can grow with a huge patch. No shell or diff drivers. */
@@ -136,9 +136,43 @@ export function executeReview(local: LocalProfile, cmd: ReviewCommand, runGh: Gh
     // Entire operation ends before the 180s server lease; no later Git steps run on expiry.
     return withGitSignal(AbortSignal.timeout(120000),()=>executeOperation(local,cmd,runGh));
 }
+/**
+ * Does a commit an agent reported exist in this profile's repository? Read-only: runs in the
+ * profile's own workdir (session worktrees share its objects) and never needs a workspace.
+ * The result carries no local paths or raw git output.
+ */
+export async function commitCheck(local: LocalProfile, sha: string | undefined) {
+    if (typeof sha !== 'string' || !/^[0-9a-f]{7,64}$/.test(sha)) throw new Error('invalid_sha');
+    const run = (args: string[]) => new Promise<{ code: number; out: string; err: string }>((resolve, reject) => {
+        execFile('git', ['--no-optional-locks', ...args], {
+            cwd: local.workdir, windowsHide: true, signal: gitSignal(), timeout: 30000, maxBuffer: 1024 * 1024,
+            env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        }, (err: any, stdout, stderr) => {
+            if (!err) return resolve({ code: 0, out: String(stdout), err: String(stderr) });
+            if (typeof err.code === 'number') return resolve({ code: err.code, out: String(stdout ?? ''), err: String(stderr ?? '') });
+            reject(new Error('commit_check_failed'));
+        });
+    });
+    const found = await run(['rev-parse', '--verify', '--quiet', `${sha}^{commit}`]);
+    if (/not a git repository/i.test(found.err)) throw new Error('not_a_repository');
+    if (found.code === 1 && !found.out.trim()) return { found: false, message: 'Commit not found in this repository' };
+    const full = found.out.trim();
+    if (found.code !== 0 || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(full)) throw new Error('commit_check_failed');
+    let branches: string[] = [];
+    try {
+        // Full ref names, so a remote's symbolic HEAD (refs/remotes/origin/HEAD, short form "origin") can be left out
+        const b = await run(['branch', '-a', '--contains', full, '--format=%(refname)']);
+        if (b.code === 0) branches = b.out.split(/\r?\n/).map(l => l.trim())
+            .filter(l => l && !/^refs\/remotes\/[^/]+\/HEAD$/.test(l))
+            .map(l => l.replace(/^refs\/(?:heads|remotes)\//, ''))
+            .filter(l => l && l.length <= 255).slice(0, 20);
+    } catch { branches = []; }
+    return { found: true, commit: full, branches, message: 'Commit found' };
+}
 async function executeOperation(local: LocalProfile, cmd: ReviewCommand, runGh: Gh) {
     if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(cmd.sessionId)) throw new Error('invalid_workspace_identity');
     if (cmd.workdirAlias !== local.workdirAlias) throw new Error('workspace_mapping_changed');
+    if (cmd.action === 'commit_check') return commitCheck(local, cmd.payload.sha);
     const record = join(local.stateDir, `wt-${cmd.sessionId.slice(-10)}.json`);
     // Commands may never invent a workspace from the user's current HEAD.
     await readFile(record, 'utf8').catch((err: any)=>{if(err.code==='ENOENT')throw new Error('workspace_not_created_yet');throw err;});

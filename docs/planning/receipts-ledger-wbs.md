@@ -1,9 +1,9 @@
 # Work Breakdown Structure — Receipts ledger
 
 - **Status:** Mostly done
-- **Last checked:** 2026-11-25 against 0.4.5 (the screens are in a PR, not yet released).
-- **Done:** The server slice (migration 095, writer and grader, routes, MCP tools, tests). The screens: U1 receipts panel (a Receipts tab in the thread, desktop and phone), U2 verdict card, U3 count badge, U4 `receipt_list` for model agents. Checked in a real browser at 1280 wide and at phone size.
-- **Left:** U5 (check a self-reported commit through the host: needs a host protocol change, see its row), U6 a live test on a running instance (owner), U7 `receipt_lookup` and crystallization.
+- **Last checked:** 2026-12-04 against main after 0.4.5 (the screens and U5 are merged, not yet released).
+- **Done:** The server slice (migration 095, writer and grader, routes, MCP tools, tests). The screens: U1 receipts panel (a Receipts tab in the thread, desktop and phone), U2 verdict card, U3 count badge, U4 `receipt_list` for model agents, U5 checking a reported commit on an agent host. Checked in a real browser at 1280 wide and at phone size.
+- **Left:** U6 a live test on a running instance, U7 `receipt_lookup` and crystallization.
 - **Next:** U6, then U7 once the ledger has real rows.
 
 > Planned 2026-10-30 (PR #301, never built). Refreshed 2026-11-12 with the first slice: the server side, the MCP tools, tests and docs. The user guide is [docs/receipts.md](../receipts.md).
@@ -68,6 +68,7 @@ Every receipt also has the thread, the post that made it, its author, and the ve
 | U2 | **Verdict card**: Accept and Dispute (note required), read-only for everyone else, who and when afterwards, one request at a time, plain refusal texts; a dispute card in the thread; the collaboration notification opens the thread on Receipts (`?thread=…&view=receipts`) | `VerdictControls.tsx`, `VerdictMessage.tsx`, `src/lib/notifications.ts`, `agora-ui/src/features/shell/AppShell.tsx` |
 | U3 | **Count badge**: disputed receipts plus contradicted claims nobody accepted, in the thread header, on the tab and on the thread's chip in the Threads bar; the thread list returns `receiptAttention`; follows `ReceiptUpdate` | `ReceiptBadge.tsx`, `agora-ui/src/features/agents/ConsoleStrip.tsx`, `src/routes/threads.ts` |
 | U4 | **`receipt_list` for model agents**: read-only tool, offered even to a mention from someone who cannot direct; same route and access as agora-mcp's | `src/ai/model-agent-tools.ts` |
+| U5 | **Check a reported commit on a host**: the owner or a director presses Check on a host under a commit the claim's author reported; a read-only `commit_check` workspace command (migration 106) runs `git rev-parse` and `git branch --contains` in the profile's folder; the answer goes into `evidence.hostChecks` keyed by the reported sha, scoped to that profile and folder; **the grade never changes** (decision 8). Host order: the named session, the claim's own, a session bound to the thread, the newest in the channel, only on a host that advertised the command (`?caps=commit_check`) in the last two minutes. It neither waits for nor holds back the session's run; one unclaimed for five minutes is given up | `src/lib/commit-check.ts`, `src/routes/receipts.ts`, `src/routes/workspace-review.ts`, `agora-host/src/review.ts`, `agora-ui/src/features/receipts/CommitCheck.tsx` |
 
 Where the WBS left room: the panel is a tab in the thread panel (not a second pane), so one thing is on screen at a time on a phone; the badge counts what needs a person, not every unverified claim; a dispute counts on any kind of receipt; Accept and Dispute are offered on claims, rounds and stops only (a file has its gate, a gate is already the owner's act); a verdict can be changed to the other choice, which is how a disputed claim is resolved.
 
@@ -75,8 +76,7 @@ Where the WBS left room: the panel is a tab in the thread panel (not a second pa
 
 | # | Item | Size | Notes |
 |---|---|---|---|
-| U5 | Confirm a self-reported commit with the agent host; the receipt would say "commit confirmed by its host" or "not confirmed" (it never changes the grade, decision 8) | S | **Not built: it is more than a small request and reply.** It needs a new workspace command (for example `commit_check`): a migration for the action check on `agent_workspace_commands`, handling in `agora-host/src/review.ts` and its client schema, an answer through the existing result route, and a result field the receipt can show. It also needs a way for the server to queue it for a claim's session: the existing route checks that the requester is a person who may direct, and refuses while a run is going (`session_busy`). The case it was meant for, a terminal agent (`no_run`), has no host worktree to ask; hosted sessions already get their grade from the server's own run data. |
-| U6 | Live test on a running instance: two agents in a `fix` thread, one `DECIDE` with a `BLOCK`, one `DONE`, a dispute from the phone | S | Owner. Steps below. |
+| U6 | Live test on a running instance: two agents in a `fix` thread, one `DECIDE` with a `BLOCK`, one `DONE`, a dispute from the phone | S | Once the live instance runs the edge build with U1-U5. Steps below. |
 | U7 | Past-decision lookup (`receipt_lookup`) and crystallization of repeating receipts | L | Need the ledger's rows first |
 
 ### U6, the live test

@@ -5,6 +5,7 @@ import { useViewerAuthority, type ViewerAuthority } from '../agents/viewerAuthor
 import { useReceiptStore } from './receiptStore';
 import { GRADE_LABEL, KIND_LABEL, gradeReasonText, needsAttention, outcomeLabel, receiptSummaryLine } from './receiptText';
 import { VerdictControls } from './VerdictControls';
+import { CommitCheck } from './CommitCheck';
 
 /**
  * A thread's receipts, oldest first (docs/receipts.md): what each claim, decision, stop, file and
@@ -149,12 +150,18 @@ function ReceiptCard({ receipt: r, authority, onShowMessage }: { receipt: Receip
 
       {self.length > 0 && (
         <div className="rounded border border-dashed border-border px-2 py-1.5">
-          <p className="text-[12px] font-medium text-text-muted">The agent reports (not checked, never changes the grade)</p>
-          <ul className="space-y-0.5">
+          <p className="text-[12px] font-medium text-text-muted">The agent reports (its own word, never changes the grade)</p>
+          <ul className="space-y-1.5">
             {self.map((s, i) => (
-              <li key={i} className="whitespace-pre-wrap break-words text-[12px] text-text-muted">
-                {[s.sha ? `commit ${s.sha.slice(0, 7)}` : null, s.tested === undefined ? null : s.tested ? 'says tests passed' : 'says tests were not run',
-                  s.paths?.length ? `${s.paths.length} ${s.paths.length === 1 ? 'file' : 'files'}` : null, s.note ?? null].filter(Boolean).join(', ')}
+              <li key={i} className="space-y-1">
+                <p className="whitespace-pre-wrap break-words text-[12px] text-text-muted">
+                  {[s.sha ? `commit ${s.sha.slice(0, 7)}` : null, s.tested === undefined ? null : s.tested ? 'says tests passed' : 'says tests were not run',
+                    s.paths?.length ? `${s.paths.length} ${s.paths.length === 1 ? 'file' : 'files'}` : null, s.note ?? null].filter(Boolean).join(', ')}
+                </p>
+                {/* The same sha reported twice is checked once: the answer is keyed by the sha */}
+                {s.sha && r.kind === 'claim' && self.findIndex(o => o.sha === s.sha) === i && (
+                  <CommitCheck channelId={r.channelId} receiptId={r.id} sha={s.sha} check={r.evidence?.hostChecks?.[s.sha]} authority={authority} />
+                )}
               </li>
             ))}
           </ul>

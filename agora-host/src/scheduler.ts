@@ -274,7 +274,8 @@ export class Scheduler {
                 let success = false, result: object;
                 try {
                     const local = this.config.profiles[cmd.profile];
-                    if (!local || this.active.has(cmd.sessionId)) throw new Error('session_busy_or_profile_unavailable');
+                    // commit_check only reads the repository, so a running session does not block it
+                    if (!local || (cmd.action !== 'commit_check' && this.active.has(cmd.sessionId))) throw new Error('session_busy_or_profile_unavailable');
                     result = await executeReview(local, cmd); success = true;
                 } catch (err) {
                     // Git/gh errors contain local paths and command output. Send only known codes.

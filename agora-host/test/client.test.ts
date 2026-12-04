@@ -36,7 +36,7 @@ describe('HTTP contract against a fake local server', () => {
         let claims=0,reports=0;const bodies:string[]=[];
         const url=await fake((path,body,auth)=>{
             expect(auth).toBe('AgentHost ah_test');
-            if(path.endsWith('/next')) { claims++; return {status:200,body:cmd}; }
+            if(path.includes('/next')) { claims++; return {status:200,body:cmd}; }
             expect(path).toBe(`/agent-hosts/@me/workspace-commands/${cmd.id}/result`);reports++;bodies.push(body);
             return {status:reports===1?503:200,body:{ok:true}};
         });
@@ -44,11 +44,25 @@ describe('HTTP contract against a fake local server', () => {
         expect(claims).toBe(1);await client.workspaceCommandResult(c!,true,{diff:'+hello'});
         expect(reports).toBe(2);expect(bodies[0]).toBe(bodies[1]);expect(JSON.parse(bodies[0]).claimToken).toBe(cmd.claimToken);
     });
+    it('asks for commit_check and parses a commit_check claim; a bad sha is rejected',async()=>{
+        const good={id:id(22),claimToken:'claim-token',sessionId:id(2),profile:'builder',workdirAlias:'agora',action:'commit_check',payload:{sha:'abcdef1',receiptId:id(3)}};
+        let seen='';let body:any=good;
+        const url=await fake((path)=>{seen=path;return {status:200,body};});
+        const client=new Client(url,'ah_test',fetch,undefined,1);
+        await expect(client.claimWorkspaceCommand()).resolves.toMatchObject({action:'commit_check',payload:{sha:'abcdef1',receiptId:id(3)}});
+        expect(seen).toBe('/agent-hosts/@me/workspace-commands/next?caps=commit_check');
+        body={...good,payload:{sha:'--all',receiptId:id(3)}};
+        await expect(client.claimWorkspaceCommand()).rejects.toThrow();
+    });
     it('accepts every workspace action the server can queue (#145: pr_status was missing)', async () => {
         // The server's own list, so a new action there fails here until the host parses it
         const route = readFileSync(new URL('../../src/routes/workspace-review.ts', import.meta.url), 'utf8');
         const actions = JSON.parse(route.match(/action: \{ type: 'string', enum: (\[[^\]]+\])/)![1].replace(/'/g, '"')) as string[];
         expect(actions).toContain('pr_status');
+        // The receipts ledger queues one more, read-only, outside that route (src/lib/commit-check.ts)
+        const ledger = readFileSync(new URL('../../src/lib/commit-check.ts', import.meta.url), 'utf8');
+        expect(ledger).toContain(`'commit_check'`);
+        actions.push('commit_check');
         for (const action of actions) {
             const cmd = { id: id(21), claimToken: 'claim-token', sessionId: id(2), profile: 'builder', workdirAlias: 'agora', action, payload: {} };
             const url = await fake(() => ({ status: 200, body: cmd }));

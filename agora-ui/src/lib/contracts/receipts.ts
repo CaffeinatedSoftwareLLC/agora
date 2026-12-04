@@ -31,6 +31,23 @@ export interface ReceiptRunEvidence {
 
 export interface SelfReport { sha?: string; paths?: string[]; tested?: boolean; note?: string; by?: string; at?: string }
 
+/**
+ * An agent host's answer to "does this reported commit exist?" (src/lib/commit-check.ts), keyed by the
+ * sha as reported. Scoped to one profile's repository on one host; never part of the grade.
+ */
+export interface HostCheck {
+  status: 'queued' | 'found' | 'not_found' | 'failed';
+  sha: string;
+  commit: string | null;
+  branches: string[];
+  profile: string | null;
+  workdirAlias: string | null;
+  requestedBy: string | null;
+  requestedAt: string | null;
+  checkedAt: string | null;
+  error: string | null;
+}
+
 export interface Receipt {
   id: string;
   channelId: string;
@@ -49,7 +66,7 @@ export interface Receipt {
   runId: string | null;
   fileId: string | null;
   refReceiptId: string | null;
-  evidence: { run?: ReceiptRunEvidence | null; selfReported?: SelfReport[]; authority?: string; byBot?: boolean; expectedVoters?: unknown; [k: string]: unknown };
+  evidence: { run?: ReceiptRunEvidence | null; selfReported?: SelfReport[]; hostChecks?: Record<string, HostCheck>; authority?: string; byBot?: boolean; expectedVoters?: unknown; [k: string]: unknown };
   history: unknown[];
   isLatest: boolean | null;
   supersededBy: string | null;
