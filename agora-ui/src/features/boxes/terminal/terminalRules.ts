@@ -155,3 +155,59 @@ export function formatDuration(seconds: number | null): string {
   const m = Math.floor(seconds / 60);
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
 }
+
+/** The part of an xterm.js terminal the copy button reads. */
+export interface CopySource {
+  rows: number;
+  getSelection(): string;
+  buffer: { active: { viewportY: number; getLine(y: number): { translateToString(trimRight?: boolean): string } | undefined } };
+}
+
+/**
+ * What the Copy button takes: the selection if there is one, else the text on the screen now
+ * (the rows in view, without the blank lines under the last one). Text only, as the screen shows it.
+ */
+export function terminalCopyText(term: CopySource): { text: string; what: 'selection' | 'screen' } {
+  const selected = term.getSelection();
+  if (selected) return { text: selected, what: 'selection' };
+  const lines: string[] = [];
+  const top = term.buffer.active.viewportY;
+  for (let y = 0; y < term.rows; y++) lines.push(term.buffer.active.getLine(top + y)?.translateToString(true) ?? '');
+  while (lines.length && lines[lines.length - 1] === '') lines.pop();
+  return { text: lines.join('\n'), what: 'screen' };
+}
+
+/**
+ * Puts text on the clipboard after a click of the person's own. The async clipboard API needs a
+ * secure page and permission; where it is missing or refuses, the older copy command on a
+ * hidden field is tried. False when neither worked.
+ */
+export async function writeClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through to the older way */ }
+  try {
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.setAttribute('readonly', '');
+    field.style.position = 'fixed';
+    field.style.opacity = '0';
+    document.body.appendChild(field);
+    field.select();
+    const ok = document.execCommand('copy');
+    field.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** How to select text in a terminal whose program has switched mouse reporting on (a drag then goes to the program). */
+export function selectHint(platform: string): string {
+  return /mac|iphone|ipad/i.test(platform)
+    ? 'To select text, drag. If the drag does nothing, hold Option while you drag.'
+    : 'To select text, drag. If the drag does nothing, hold Shift while you drag.';
+}
