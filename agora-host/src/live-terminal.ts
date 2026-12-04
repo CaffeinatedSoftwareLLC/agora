@@ -100,6 +100,17 @@ export async function defaultReadHead(cwd: string): Promise<{ branch: string | n
     return { branch, sha: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha) ? sha : null };
 }
 
+/**
+ * The environment of a live terminal's CLI, changed in place from the one a headless run gets: the
+ * switches that turn Claude Code's feature flags off are removed (Channels need the flags), the narrower
+ * ones are set instead (box-adapters.ts `live` says why).
+ */
+export function liveChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    const live = BOX_ADAPTERS.claude.live;
+    for (const name of live.unset) delete env[name];
+    return Object.assign(env, live.env);
+}
+
 /** The Claude Code settings file that wires the hooks (hooks only; no permission or model settings). */
 export function hookSettings(hookCommand = HOOK_COMMAND): object {
     return {
@@ -322,6 +333,9 @@ export class LiveManager {
             AGORA_LIVE_HOOK_SOCK: r.hookPath, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
         await repoFreePath(env, [ws.cwd, local.workdir]);
         const box = inBox() ? BOX_ADAPTERS.claude : null;
+        // Channels need Claude Code's feature flags: the box's quiet switches that turn those off are taken
+        // out again for this CLI only, whoever set them (box-adapters.ts `live`)
+        liveChildEnv(env);
         const resume = r.confirmed || r.fastFailures % 2 === 1;
         const conversation = r.spec.conversation;
         const command = [local.executable,

@@ -36,6 +36,12 @@ export interface BoxAdapterRuntime {
      */
     quiet: { env: Readonly<Record<string, string>>; args: readonly string[] };
     /**
+     * Live terminal mode only (live-terminal.ts), for an adapter that has it: what its interactive CLI
+     * needs differently from a headless run. `unset` names `quiet.env` switches that must NOT be set,
+     * `env` is added in their place.
+     */
+    live?: { unset: readonly string[]; env: Readonly<Record<string, string>> };
+    /**
      * Hosts the CLI reaches without the edge's proxy, added to NO_PROXY (boxd sets `edge`): the
      * CLI's own local server, which it would otherwise ask the edge for and be refused.
      */
@@ -79,6 +85,20 @@ export const BOX_ADAPTERS = {
         },
         noProxy: [],
         yeet: { args: ['--dangerously-skip-permissions'], noOpenWeb: ['--disallowedTools', 'WebSearch'], acpAllowAll: false },
+        // A live terminal is fed through Claude Code Channels, and Claude Code switches Channels on through a
+        // feature flag it fetches from api.anthropic.com. CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC (and
+        // DISABLE_TELEMETRY) "also disables feature-flag fetching" (code.claude.com/docs/en/env-vars), and the
+        // CLI then starts with "Channels are not currently available": no chat message ever reaches it. So a
+        // live terminal runs without that switch and with the narrower ones that leave flags alone. The
+        // telemetry hosts stay refused at the box's edge either way (docs/agent-boxes.md §4.3); what this
+        // lets through is what Claude Code sends to api.anthropic.com itself.
+        // MCP_PROTOCOL_NEGOTIATION: a channel server that negotiates MCP revision 2026-07-28 "can't deliver
+        // channel messages" (code.claude.com/docs/en/mcp, Claude Code 2.1.274 and later).
+        live: {
+            unset: ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_FEATURE_FLAGS', 'DISABLE_GROWTHBOOK'],
+            env: { DISABLE_ERROR_REPORTING: '1', DISABLE_BUG_COMMAND: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1',
+                MCP_PROTOCOL_NEGOTIATION: 'legacy' },
+        },
         // The CLI is pinned in the image; it must not try to update itself (§6)
         state: { rulesFile: 'CLAUDE.md', files: { 'settings.json': '{\n  "env": { "DISABLE_AUTOUPDATER": "1" }\n}\n' } },
     },
