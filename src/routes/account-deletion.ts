@@ -49,22 +49,7 @@ export async function accountDeletionRoutes(app: FastifyInstance) {
         config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
     }, async (request, reply) => {
         if (!humanOnly(request, reply)) return reply;
-        const rp = relyingParty(request);
-        if (!rp) return reply.status(400).send({ error: 'origin_not_allowed' });
-        const rows = await request.dbClient!.query(
-            'SELECT credential_id, transports FROM user_passkeys WHERE user_id = $1 AND rp_id = $2',
-            [request.userId, rp.rpID]
-        );
-        if (!rows.rows.length) return reply.status(404).send({ error: 'no_passkeys' });
-        const options = await generateAuthenticationOptions({
-            rpID: rp.rpID,
-            allowCredentials: rows.rows.map((r: any) => ({ id: r.credential_id, transports: r.transports as AuthenticatorTransportFuture[] })),
-            userVerification: 'required',
-        });
-        const flowId = await saveCeremony({
-            purpose: 'reauth', challenge: options.challenge, origin: rp.origin, rpID: rp.rpID, userId: request.userId.trim(),
-        });
-        return { flowId, options };
+        return reauthPasskeyOptions(request, reply);
     });
 
     // DELETE /users/@me { confirm, password | passkey } → 200 { deleted, deletedAccountMessages }
@@ -139,6 +124,29 @@ export async function accountDeletionRoutes(app: FastifyInstance) {
     });
 }
 
+/**
+ * Starts a passkey reauth ceremony for the signed-in person: { flowId, options } for an assertion
+ * by one of their own passkeys on this address. passkeyReauth() checks the answer.
+ */
+export async function reauthPasskeyOptions(request: FastifyRequest, reply: FastifyReply) {
+    const rp = relyingParty(request);
+    if (!rp) return reply.status(400).send({ error: 'origin_not_allowed' });
+    const rows = await request.dbClient!.query(
+        'SELECT credential_id, transports FROM user_passkeys WHERE user_id = $1 AND rp_id = $2',
+        [request.userId, rp.rpID]
+    );
+    if (!rows.rows.length) return reply.status(404).send({ error: 'no_passkeys' });
+    const options = await generateAuthenticationOptions({
+        rpID: rp.rpID,
+        allowCredentials: rows.rows.map((r: any) => ({ id: r.credential_id, transports: r.transports as AuthenticatorTransportFuture[] })),
+        userVerification: 'required',
+    });
+    const flowId = await saveCeremony({
+        purpose: 'reauth', challenge: options.challenge, origin: rp.origin, rpID: rp.rpID, userId: request.userId!.trim(),
+    });
+    return { flowId, options };
+}
+
 export type Reauth = 'ok' | 'reauth_failed' | 'challenge_invalid' | 'locked' | 'unavailable';
 
 /** Password check, counted against the same per-account limit as POST /auth/login. */
@@ -158,7 +166,7 @@ export async function passwordReauth(app: FastifyInstance, request: FastifyReque
 }
 
 /** A fresh assertion from one of the caller's own passkeys, for a reauth ceremony they started. */
-async function passkeyReauth(request: FastifyRequest, userId: string, passkey: { flowId: string; response: any }): Promise<Reauth> {
+export async function passkeyReauth(request: FastifyRequest, userId: string, passkey: { flowId: string; response: any }): Promise<Reauth> {
     const ceremony = await takeCeremony(passkey.flowId, 'reauth');
     if (!ceremony || ceremony.userId !== userId) return 'challenge_invalid';
     const found = await request.dbClient!.query(

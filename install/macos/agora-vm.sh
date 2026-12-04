@@ -21,6 +21,9 @@
 #   agora-vm.sh tailnet on|off|status        Tailscale access (docs/remote-access.md): runs the
 #                                            install's install/tailnet.sh inside ([--hostname NAME]
 #                                            [--install-tailscale] for on)
+#   agora-vm.sh reset-password [--user NAME] a new password for an Agora account, for someone who is
+#                                            locked out: runs the install's install/reset-password.sh
+#                                            inside (without --user: the one instance admin)
 #   agora-vm.sh stop | start                 stop the VM (and its keep-alive) / start both again
 #   agora-vm.sh keepalive agent|daemon|off   start the VM at login (LaunchAgent), at boot
 #                                            (LaunchDaemon, sudo once), or not at all
@@ -55,6 +58,7 @@ while [ $# -gt 0 ]; do
         --source) SRC=${2:?--source needs a folder}; shift ;;
         --ref) REF=${2:?--ref needs a release tag}; shift ;;
         --hostname) TS_ARGS+=(--hostname "${2:?--hostname needs a name}"); shift ;;
+        --user) RESET_USER=${2:?--user needs a username or an email}; shift ;;
         --install-tailscale) TS_ARGS+=("$1") ;;
         --non-interactive) NI=(--non-interactive) ;;
         --keep-backups) KEEP=${2:?--keep-backups needs a number}; shift ;;
@@ -62,7 +66,7 @@ while [ $# -gt 0 ]; do
         --no-prune) NO_PRUNE=1 ;;
         --backup-in-vm-only) VM_ONLY=1 ;;
         --passphrase-file) PASS_FILE=${2:?--passphrase-file needs a file}; shift ;;
-        -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
         *) if [ "$CMD" = restore ] && [ -z "$FILE" ]; then FILE=$1; else REST+=("$1"); fi ;;
     esac
     shift
@@ -286,6 +290,14 @@ case "$CMD" in
         set +e; vm_sh "$VM" bash "$d/install/tailnet.sh" "$sub" --dir "$d" ${TS_ARGS[@]+"${TS_ARGS[@]}"} ${NI[@]+"${NI[@]}"}; c=$?; set -e
         [ "$c" = 0 ] || exit "$c"
         ;;
+    reset-password)
+        need_vm
+        d=$(install_dir)
+        vm_sh "$VM" test -f "$d/install/reset-password.sh" || die "the install in $VM is from before this command; upgrade it first: bash $0 upgrade"
+        # A terminal is needed for the hidden password prompt, so this goes through limactl shell
+        if [ -n "${RESET_USER:-}" ]; then limactl shell --workdir "$d" "$VM" bash "$d/install/reset-password.sh" --dir "$d" --user "$RESET_USER"
+        else limactl shell --workdir "$d" "$VM" bash "$d/install/reset-password.sh" --dir "$d"; fi
+        ;;
     stop)
         k=$(keepalive_kind "$VM")
         case "$k" in
@@ -313,6 +325,6 @@ case "$CMD" in
             *) die "keepalive agent, daemon or off" ;;
         esac
         ;;
-    ''|-h|--help) sed -n '2,30p' "$0"; [ -n "$CMD" ] ;;
-    *) die "unknown command $CMD (status, shell, doctor, backup, restore, upgrade, tailnet, stop, start, keepalive)" ;;
+    ''|-h|--help) sed -n '2,33p' "$0"; [ -n "$CMD" ] ;;
+    *) die "unknown command $CMD (status, shell, doctor, backup, restore, upgrade, tailnet, reset-password, stop, start, keepalive)" ;;
 esac

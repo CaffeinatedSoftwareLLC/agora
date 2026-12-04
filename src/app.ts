@@ -45,6 +45,7 @@ import { artifactRoutes } from './routes/artifacts';
 import { browserPreviewRoutes } from './routes/browser-previews';
 import { voiceRoutes } from './routes/voice';
 import { accountDeletionRoutes } from './routes/account-deletion';
+import { accountPasswordRoutes } from './routes/account-password';
 import { notificationRoutes } from './routes/notifications';
 import { boxRoutes } from './routes/boxes';
 import { boxHostRoutes } from './routes/box-hosts';
@@ -396,6 +397,7 @@ export async function buildApp(opts?: {
     await app.register(termsWatchRoutes);
     await app.register(userRoutes);
     await app.register(accountDeletionRoutes);
+    await app.register(accountPasswordRoutes);
     await app.register(fileRoutes);
     await app.register(botRoutes);
     await app.register(botAttentionRoutes);
