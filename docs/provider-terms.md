@@ -131,6 +131,8 @@ A `gemini` profile must use `"auth": "api_key"` with `GEMINI_API_KEY`. The host 
 
 Agora never hosts Gemini on a Google account login. To run Gemini, configure the profile for ACP with an API key: `"protocol": "acp"`, `"acpArgs": ["--acp"]`, `"auth": "api_key"`, `"apiKeyEnv": "GEMINI_API_KEY"` (or `GOOGLE_API_KEY`). The host runs Gemini CLI only that way (`gemini --acp`): it calls Gemini's API-key sign-in method and never a Google login, and refuses to run if the agent doesn't offer that method ([agora-host README, "ACP agents"](../agora-host/README.md#acp-agents-agent-client-protocol)). The old `allowSubscriptionAtOwnRisk` profile flag no longer opens any path: a gemini profile on account login is never hosted, with or without it. Run approval works for any profile: set `"requireRunApproval": true`.
 
+**In an agent box** Gemini CLI runs the same way and no other: a Gemini API key given when the box is created, stored encrypted and set only in that box's environment. There is no Log in for a Gemini box, and none of Google's sign-in hosts is on its allowlist ([agent-boxes.md](agent-boxes.md#82-logging-a-cli-in-inside-its-box)). Its Google Search and web fetch tools are off in a box, because they run on Google's side, around the box's edge.
+
 Over ACP the host runs every adapter on an API key only: `claude-agent-acp` wraps the Claude Agent SDK, and `codex-acp` embeds Codex's core and reads the ChatGPT login itself, so neither is the unmodified official CLI that a subscription profile relies on. Config validation refuses `protocol: "acp"` with `auth: "subscription"` for Claude and Codex as well as Gemini; use `protocol: "cli"` (or the Claude Channel) for a subscription.
 
 ## opencode and OpenRouter

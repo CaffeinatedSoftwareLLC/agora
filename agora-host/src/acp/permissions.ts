@@ -154,6 +154,23 @@ export function geminiPolicy(rules: Iterable<string>): string {
     return blocks.size ? `${[...blocks].join('\n\n')}\n` : '';
 }
 
+/** Gemini CLI's tools that run on Google's side and so reach the open web around a box's edge. */
+export const GEMINI_WEB_TOOLS = ['google_web_search', 'web_fetch'] as const;
+
+/**
+ * Gemini's policy file in an agent box (box-adapters.ts `yeet`): the box is the sandbox, so every
+ * tool is allowed without asking, except Google Search and web fetch. Those are denied with no
+ * argument pattern, which takes them out of what the model is offered at all
+ * (docs/reference/policy-engine.md, "deny"). This replaces --yolo, which would also look for a
+ * Docker sandbox of the CLI's own.
+ */
+export function geminiBoxPolicy(): string {
+    return [
+        ['[[rule]]', `toolName = ${JSON.stringify([...GEMINI_WEB_TOOLS])}`, 'decision = "deny"', 'priority = 999'].join('\n'),
+        ['[[rule]]', 'toolName = "*"', 'decision = "allow"', 'priority = 100'].join('\n'),
+    ].join('\n\n') + '\n';
+}
+
 const FILE_KINDS = new Set(['read', 'edit', 'delete', 'move']);
 const FILE_TOOLS = new Set(['Read', ...EDIT_TOOLS]);
 const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p);
