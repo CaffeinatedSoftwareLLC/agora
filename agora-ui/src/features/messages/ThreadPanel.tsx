@@ -95,21 +95,24 @@ export function ThreadPanel() {
   const setThreadView = useUIStore(s => s.setThreadView);
   const receipts = useReceiptStore(s => openThreadId ? s.byThread.get(openThreadId) : undefined);
   const receiptsLoading = useReceiptStore(s => !!openThreadId && s.loading.has(openThreadId));
+  const receiptsError = useReceiptStore(s => openThreadId ? s.errors.get(openThreadId) : undefined);
   const summaryAttention = (activeThreads.get(openThreadChannelId ?? '') ?? []).find(t => t.id === openThreadId)?.receiptAttention;
   const attention = useReceiptAttention(openThreadId ?? '', summaryAttention);
   useEffect(() => {
     if (openThreadId && openThreadChannelId) void useReceiptStore.getState().load(openThreadChannelId, openThreadId);
   }, [openThreadId, openThreadChannelId]);
   const hasReceipts = !!receipts && receipts.length > 0;
-  // A thread with no receipts shows nothing extra; a link that asked for them waits for the answer
-  const showReceipts = threadView === 'receipts' && (hasReceipts || (receiptsLoading && !receipts));
+  // A thread with no receipts shows nothing extra; a link that asked for them waits for the answer.
+  // A failed load keeps the tab, so the panel can say so and offer Retry instead of dropping to Replies.
+  const showTabs = hasReceipts || !!receiptsError;
+  const showReceipts = threadView === 'receipts' && (showTabs || (receiptsLoading && !receipts));
   const pendingScroll = useRef<string | null>(null);
   useEffect(() => {
     if (showReceipts || !pendingScroll.current) return;
     const id = pendingScroll.current;
     pendingScroll.current = null;
     requestAnimationFrame(() => {
-      const row = listRef.current?.querySelector<HTMLElement>(`[data-message-id="${id}"]`);
+      const row = listRef.current ? findReply(listRef.current, id) : undefined;
       if (row) { nearBottom.current = false; row.scrollIntoView({ block: 'center' }); }
     });
   }, [showReceipts]);
@@ -284,7 +287,7 @@ export function ThreadPanel() {
         </div>
       </div>
 
-      {hasReceipts && (
+      {showTabs && (
         <div role="tablist" aria-label="Thread view" className="flex shrink-0 gap-1 border-b border-border px-3 py-1.5">
           {([['replies', 'Replies'], ['receipts', 'Receipts']] as const).map(([view, label]) => (
             <button key={view} type="button" role="tab" aria-selected={showReceipts ? view === 'receipts' : view === 'replies'}

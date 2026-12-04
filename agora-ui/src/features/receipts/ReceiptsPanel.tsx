@@ -127,6 +127,7 @@ function ReceiptCard({ receipt: r, authority, onShowMessage }: { receipt: Receip
               <span className="font-medium">{v.username ?? 'a removed account'}</span>{v.bot ? ' (agent)' : ''}
               {v.vote === 'agree' ? ' agreed' : ' blocked'}
               {v.reason && <span className="block whitespace-pre-wrap break-words pl-3 text-text-muted">Dissent: {v.reason}</span>}
+              {v.sourceState === 'source_edited' && <span className="block pl-3 text-[12px] text-text-muted">The post was edited after this was recorded. This is what it said then.</span>}
               {v.sourceState === 'source_removed' && <span className="block pl-3 text-[12px] text-text-muted">The post was deleted.</span>}
             </li>
           ))}

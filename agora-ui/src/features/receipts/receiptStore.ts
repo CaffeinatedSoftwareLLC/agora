@@ -13,6 +13,8 @@ interface ReceiptState {
   /** Threads whose list failed to load, with a sentence for the panel. */
   errors: Map<string, string>;
   loading: Set<string>;
+  /** The channel of every thread loaded or updated, so a reconnect can reload one whose list is still empty. */
+  channelByThread: Map<string, string>;
 
   load: (channelId: string, threadId: string) => Promise<void>;
   /** A ReceiptUpdate: patch the thread's list, or fetch it when it was never loaded. */
@@ -43,11 +45,12 @@ export const useReceiptStore = create<ReceiptState>((set, get) => ({
   byThread: new Map(),
   errors: new Map(),
   loading: new Set(),
+  channelByThread: new Map(),
 
   load: async (channelId, threadId) => {
     const token = Symbol();
     requests.set(threadId, token);
-    set(s => ({ loading: new Set(s.loading).add(threadId) }));
+    set(s => ({ loading: new Set(s.loading).add(threadId), channelByThread: new Map(s.channelByThread).set(threadId, channelId) }));
     try {
       const { receipts } = await inBackground(() => api.get<{ receipts: Receipt[] }>(`/channels/${channelId}/threads/${threadId}/receipts`));
       if (requests.get(threadId) !== token) return;
@@ -78,12 +81,16 @@ export const useReceiptStore = create<ReceiptState>((set, get) => ({
       void get().load(channelId, threadId);
       return;
     }
-    set(s => ({ byThread: new Map(s.byThread).set(threadId, upsert(s.byThread.get(threadId) ?? [], receipt)) }));
+    set(s => ({
+      byThread: new Map(s.byThread).set(threadId, upsert(s.byThread.get(threadId) ?? [], receipt)),
+      channelByThread: new Map(s.channelByThread).set(threadId, channelId),
+    }));
   },
 
   reloadLoaded: () => {
-    for (const [threadId, list] of get().byThread) {
-      const channelId = list[0]?.channelId;
+    // Every thread that was loaded, also one whose list was empty (its first receipt may have come while offline)
+    for (const threadId of get().byThread.keys()) {
+      const channelId = get().channelByThread.get(threadId);
       if (channelId) void get().load(channelId, threadId);
     }
   },
@@ -96,7 +103,7 @@ export const useReceiptStore = create<ReceiptState>((set, get) => ({
     return result;
   },
 
-  reset: () => { requests.clear(); set({ byThread: new Map(), errors: new Map(), loading: new Set() }); },
+  reset: () => { requests.clear(); set({ byThread: new Map(), errors: new Map(), loading: new Set(), channelByThread: new Map() }); },
 }));
 
 /**

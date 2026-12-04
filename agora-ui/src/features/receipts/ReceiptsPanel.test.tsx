@@ -277,3 +277,23 @@ describe('badge', () => {
     expect(screen.queryByTestId('receipt-badge')).toBeNull();
   });
 });
+
+describe('review fixes', () => {
+  it('a reconnect reloads a thread that was loaded while it still had no receipts', async () => {
+    receipts = [];
+    await useReceiptStore.getState().load(CH, TH);
+    expect(useReceiptStore.getState().byThread.get(TH)).toEqual([]);
+    receipts = ledger();
+    get.mockClear();
+    useReceiptStore.getState().reloadLoaded();
+    await waitFor(() => expect(useReceiptStore.getState().byThread.get(TH)).toHaveLength(5));
+    expect(get).toHaveBeenCalledWith(`/channels/${CH}/threads/${TH}/receipts`);
+  });
+
+  it('says when the post of a vote was edited after the round recorded it', async () => {
+    receipts = [receipt(3, { kind: 'decision', author: null, mode: null, grade: null, gradeReason: null, basis: null, summary: null, outcome: 'blocked', evidence: {},
+      votes: [{ voterId: 'U2', username: 'codex', bot: true, vote: 'block', reason: 'The cap is too high.', messageId: 'M', votedAt: '2026-11-25T10:03:30Z', sourceState: 'source_edited' }] })];
+    await mount();
+    expect(cards()[0].textContent).toContain('The post was edited after this was recorded.');
+  });
+});

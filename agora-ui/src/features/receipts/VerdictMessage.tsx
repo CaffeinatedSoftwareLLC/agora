@@ -19,7 +19,9 @@ export function VerdictMessage({ message }: { message: Message }) {
         {message.authorUsername || 'Someone'} disputed a {kind}
       </p>
       {note && <p className="mt-1 whitespace-pre-wrap break-words text-[14px] text-text">{note}</p>}
-      <p className="mt-1 text-[12px] text-text-muted">See the Receipts tab for the claim and its grade.</p>
+      <p className="mt-1 text-[12px] text-text-muted">
+        {kind === 'claim' ? "The claim and its grade are in the thread's Receipts tab." : "It is in the thread's Receipts tab."}
+      </p>
     </div>
   );
 }

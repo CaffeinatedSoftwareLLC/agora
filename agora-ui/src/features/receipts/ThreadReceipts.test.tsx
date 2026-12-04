@@ -106,3 +106,29 @@ it('renders a dispute as a card with the person\'s note, never folded into a run
   expect(card.textContent).toContain('Still [broken](https://x.example).');
   expect(card.querySelector('a')).toBeNull();
 });
+
+it('a failed load on a link that asked for receipts stays on the receipts and offers Retry', async () => {
+  useUIStore.setState({ threadView: 'receipts' });
+  let fail = true;
+  vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+    if (path.endsWith('/directors')) return { directors: [{ userId: 'me', authority: 'owner' }] } as never;
+    if (path.endsWith('/receipts')) { if (fail) throw new Error('offline'); return { receipts } as never; }
+    return [] as never;
+  });
+  render(<ThreadPanel />);
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load the receipts.');
+  expect(screen.getByRole('tab', { name: /Receipts/ }).getAttribute('aria-selected')).toBe('true');
+  fail = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByTestId('receipts-summary')).toBeTruthy();
+});
+
+it('names a dispute of something other than a claim without promising a claim', () => {
+  const dispute = { id: 'D2', channelId: CH, authorId: 'me', authorUsername: 'eryk', createdAt: '2026-11-25T11:00:00Z', systemEvent: 'receipt_verdict',
+    content: 'Disputed: receipt R (decision).\nReason: We never agreed on the cap.', systemData: { receiptKind: 'decision', verdict: 'disputed' } } as unknown as Message;
+  render(<MessageItem message={dispute} isGrouped={false} isOwn onEdit={() => {}} onDelete={() => {}} channelId={CH} />);
+  const card = screen.getByTestId('verdict-message');
+  expect(card.textContent).toContain('eryk disputed a decision');
+  expect(card.textContent).toContain("It is in the thread's Receipts tab.");
+  expect(card.textContent).not.toContain('claim');
+});
