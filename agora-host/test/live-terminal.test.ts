@@ -2,8 +2,9 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configSchema, type Config } from '../src/config.js';
-import { LiveManager, channelMessageId, hookSettings, trustFolder, HOOK_EVENTS, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
+import { LiveManager, channelMessageId, hookSettings, liveChildEnv, trustFolder, HOOK_EVENTS, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
 import type { PtyChild, PtyOptions } from '../src/box-shell.js';
+import { BOX_ADAPTERS } from '../src/box-adapters.js';
 import { tempDir } from './helpers.js';
 
 const SID = '01J00000000000000000000001';
@@ -82,6 +83,10 @@ describe('starting a session', () => {
         expect(mcp.mcpServers.agora.args).toEqual([join(dir, 'mcp.js'), '--channel-mode', '--auth', 'subscription']);
         // The bot token is in the CLI's environment only, never in a file or on the command line
         expect(opts[0].env.AGORA_BOT_TOKEN).toBe('bot_selected.secret');
+        // Channels need Claude Code's feature flags, and the channel server the older MCP revision
+        expect(opts[0].env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBeUndefined();
+        expect(opts[0].env.DISABLE_TELEMETRY).toBeUndefined();
+        expect(opts[0].env).toMatchObject({ MCP_PROTOCOL_NEGOTIATION: 'legacy', DISABLE_ERROR_REPORTING: '1' });
         expect(JSON.stringify(mcp)).not.toContain('bot_selected');
         expect(cmd.join(' ')).not.toContain('bot_selected');
         expect(opts[0].env.AGORA_DEFAULT_CHANNEL).toBe(CH);
@@ -395,3 +400,22 @@ describe('hook events are handled in the order they arrive', () => {
     expect(ptys[0].sizes[1]).toEqual([120, 32]);
   });
 });
+
+describe('the environment of a live terminal CLI', () => {
+    it('takes out every switch that turns Claude Code feature flags off, whatever a box sets for headless runs', () => {
+        // What a boxed headless run gets (box-adapters.ts quiet.env), plus the other documented flag switches
+        const env: NodeJS.ProcessEnv = { ...BOX_ADAPTERS.claude.quiet.env, DISABLE_TELEMETRY: '1', CLAUDE_CODE_DISABLE_FEATURE_FLAGS: '1', DISABLE_GROWTHBOOK: '1', PATH: '/usr/bin' };
+        expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
+        liveChildEnv(env);
+        for (const name of ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_FEATURE_FLAGS', 'DISABLE_GROWTHBOOK']) expect(name in env).toBe(false);
+        // Still no updates (the CLI is pinned in the image) and no marketplace clone; error reports and feedback off
+        expect(env).toMatchObject({ DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL: '1', DISABLE_ERROR_REPORTING: '1',
+            DISABLE_BUG_COMMAND: '1', MCP_PROTOCOL_NEGOTIATION: 'legacy', PATH: '/usr/bin' });
+    });
+    it('a headless boxed run keeps its quiet switch: only live mode needs the flags', () => {
+        expect(BOX_ADAPTERS.claude.quiet.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1');
+        // The value does not matter to Claude Code, only that the variable is set: it must be removed, never set to 0
+        expect(Object.keys(BOX_ADAPTERS.claude.live.env)).not.toContain('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC');
+    });
+});
+

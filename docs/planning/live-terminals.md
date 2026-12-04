@@ -56,6 +56,8 @@ Only boxed Claude Code can use it in this slice. Settings says plainly that toke
 - The state shown to people and the turn record are the agent's own reports (decision 9).
 - A message that arrives while the CLI is down waits (up to the notice at 10 minutes) and is delivered when its Channel connects; it is not dropped, and not typed.
 - The CLI's own writes to `.claude.json` are not under the host's lock (see "only a real login can prove").
+- **Claude Code's own telemetry is not switched off in live mode.** Channels are switched on by a feature flag Claude Code fetches from `api.anthropic.com`, and the switch a box uses for headless runs, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, "also disables feature-flag fetching" ([Anthropic's environment variables page](https://code.claude.com/docs/en/env-vars)); with it set the CLI starts with "Channels are not currently available" and no chat message reaches it (seen on a real box, 2026-12-03). A live terminal's CLI therefore runs without it, with error reports and the feedback commands off instead (`agora-host/src/box-adapters.ts`, `live`). The telemetry hosts stay refused at the box's edge; what Claude Code sends to `api.anthropic.com` itself is not held back. Headless runs are unchanged.
+- **A Channel that the CLI refused still looks connected.** The Agora MCP server in the CLI connects either way; the CLI just never registers it as a channel and drops its events. The "chat messages cannot reach it" notice does not catch that yet, and a wake is counted for a message nobody received.
 - Live mode is Claude Code in a box only; the per-wake settings text for budgets still applies to its task and subtask sessions.
 
 ## Later

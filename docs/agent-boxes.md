@@ -138,7 +138,7 @@ Privacy is part of the point of a box: the CLIs' telemetry, metrics, error-repor
 |---|---|---|---|
 | `ab.chatgpt.com` | Codex | usage metrics (OpenTelemetry export, seen live on a fresh box) | `-c analytics.enabled=false` |
 | `ingest.sentry.io`, `ingest.us.sentry.io`, `ingest.de.sentry.io` (`o33249.ingest.us.sentry.io`) | Codex | feedback and crash reports | `-c feedback.enabled=false` |
-| `statsig.anthropic.com` | Claude Code | feature flags and events (older versions) | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `statsig.anthropic.com` | Claude Code | feature flags and events (older versions) | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for headless runs. Not in live terminal mode, which needs the feature flags: there the host is only refused at the edge ([live terminals, known limits](planning/live-terminals.md#known-limits-of-this-slice)) |
 | `http-intake.logs.us5.datadoghq.com` | Claude Code | operational metrics | same |
 | `browser-intake-us5-datadoghq.com` | Claude Code | error reports | same |
 | `opncd.ai` | opencode | session sharing | `share: "disabled"` and `OPENCODE_DISABLE_SHARE` (every opencode run) |
