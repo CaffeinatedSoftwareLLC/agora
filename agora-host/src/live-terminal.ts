@@ -33,6 +33,14 @@ import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-s
  * Notification, Stop) call box/agora-live-hook, which hands the event to a Unix socket this process owns.
  * "Waiting on you" is a permission/dialog Notification, or no SessionStart within STARTUP_MS (a startup
  * dialog such as the development-channel warning is showing); the owner answers it in the terminal.
+ *
+ * Whether the Channel really carries is reported too, because agora-mcp cannot know: it writes a push
+ * to the CLI and a CLI that refused the Channel drops it in silence. `live:receipt` goes out when the
+ * CLI took a pushed message (UserPromptSubmit names it), and also when a tool call or a Stop arrives
+ * with no prompt before it (a turn nothing was typed for). The one exception to "no screen scraping":
+ * the CLI's own refusal line at start-up ("Channels are not currently available", the development-
+ * channels flag "ignored") is looked for in the first screens of each start, and reported as the note
+ * `channel_refused`. Agora then stops pushing and says so (src/lib/boxes/live-hub.ts).
  */
 
 export const LIVE_PROTOCOL = 1;
@@ -44,6 +52,17 @@ export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'N
 type HookEvent = typeof HOOK_EVENTS[number];
 /** The wrapper box/Dockerfile installs (root-owned); it never fails the CLI */
 export const HOOK_COMMAND = '/opt/agora/agora-live-hook';
+/** How much of each start's output is searched for the CLI's refusal of the Channel */
+export const REFUSAL_SCAN_BYTES = 64 * 1024;
+const ANSI = /\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[@-Z\\-_]/g;
+/**
+ * Does this start-up output hold Claude Code's refusal of a development Channel? Escape sequences and all
+ * white space are taken out first: a terminal UI may draw the gaps between words by moving the cursor.
+ */
+export function channelRefused(output: string): boolean {
+    const text = output.replace(ANSI, '').replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
+    return text.includes('channelsarenotcurrentlyavailable') || text.includes('--dangerously-load-development-channelsignored');
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
@@ -183,6 +202,10 @@ class LiveRun {
     hookChain: Promise<unknown> = Promise.resolve();
     /** A hook has fired since this start of the CLI (the startup watchdog's signal) */
     confirmedThisRun = false;
+    /** This start of the CLI said it will not load the Channel */
+    channelRefused = false;
+    /** The start-up output still being searched for that (null: no longer looking) */
+    scan: string | null = null;
     constructor(public spec: LiveSpec) {}
 }
 
@@ -263,6 +286,8 @@ export class LiveManager {
     private send(event: string, payload: unknown): void { if (this.socket?.connected) this.socket.emit(event, payload); }
 
     private setState(r: LiveRun, state: LiveStateName, note: string | null = null): void {
+        // A CLI that refused the Channel is running, but no chat message reaches it: said for as long as that start lives
+        if (note === null && r.channelRefused && (state === 'idle' || state === 'working')) note = 'channel_refused';
         if (r.state === state && r.note === note) return;
         r.state = state; r.note = note;
         this.send('live:state', { sessionId: r.spec.sessionId, state, note });
@@ -364,9 +389,12 @@ export class LiveManager {
         const plan = r.plan!;
         const pty = this.spawnPty({ cols: r.spec.cols, rows: r.spec.rows, cwd: plan.cwd, env: plan.env, command: plan.command });
         r.pty = pty;
+        r.channelRefused = false;
+        r.scan = '';
         pty.onData(d => {
             r.ring.push(Buffer.from(d));
             this.send('live:output', { sessionId: r.spec.sessionId, data: Buffer.from(d) });
+            if (r.scan !== null && r.pty === pty) this.scanForRefusal(r, Buffer.from(d));
         });
         pty.onError(code => this.o.log(`live_pty_error ${code}`));
         pty.onExit(code => {
@@ -385,6 +413,18 @@ export class LiveManager {
         // reaching its first hook: nothing is typed for the owner; the session says it is waiting on them
         r.confirmedThisRun = false;
         r.startupTimer = this.timer(() => { if (r.wanted && !r.confirmedThisRun) this.setState(r, 'waiting', 'no_signal'); }, this.o.startupMs ?? STARTUP_MS);
+    }
+
+    /** The first screens of a start, searched for the CLI's own refusal of the Channel (never sent anywhere, never logged). */
+    private scanForRefusal(r: LiveRun, d: Buffer): void {
+        r.scan = (r.scan ?? '') + d.toString('latin1');
+        if (channelRefused(r.scan)) {
+            r.scan = null;
+            r.channelRefused = true;
+            this.o.log('live_channel_refused');
+            // Said at once if the CLI is already up; otherwise with its first idle (setState adds the note)
+            if (r.state === 'idle' || r.state === 'working') this.setState(r, r.state, null);
+        } else if (r.scan.length > REFUSAL_SCAN_BYTES) r.scan = null;
     }
 
     private scheduleRestart(r: LiveRun): void {
@@ -448,6 +488,8 @@ export class LiveManager {
                 r.startupTimer?.cancel();
                 // A prompt that arrived as an Agora Channel push names its message; anything else was typed
                 const messageId = channelMessageId(payload?.prompt);
+                // The CLI took a pushed message: the proof that its Channel carries. (A CLI that takes messages has not refused the Channel.)
+                if (messageId) { r.scan = null; this.send('live:receipt', { sessionId: id, messageId }); }
                 if (r.turnOpen) await this.endTurn(r, 'interrupted');
                 r.turnOpen = true;
                 this.setState(r, 'working', null);
@@ -457,12 +499,25 @@ export class LiveManager {
             }
             case 'PreToolUse':
                 if (r.state === 'waiting') this.setState(r, 'working', null);
+                else if (!r.turnOpen) {
+                    // A tool call with no prompt before it: the CLI is working on something nobody typed here. Reported, so
+                    // a pushed message whose prompt hook did not fire still counts as taken, and the state is not a false "idle".
+                    r.confirmedThisRun = true;
+                    r.startupTimer?.cancel();
+                    r.turnOpen = true;
+                    this.send('live:receipt', { sessionId: id });
+                    this.setState(r, 'working', null);
+                    const head = await (this.o.readHead ?? defaultReadHead)(r.plan!.branchCwd).catch(() => ({ branch: null, sha: null }));
+                    this.send('live:turn', { sessionId: id, phase: 'start', messageId: null, source: 'activity', branch: head.branch, sha: head.sha });
+                }
                 break;
             case 'Notification':
                 // Only a dialog that needs the owner counts; the idle reminder does not
                 if (payload?.notification_type === 'permission_prompt' || payload?.notification_type === 'elicitation_dialog') this.setState(r, 'waiting', 'notification');
                 break;
             case 'Stop':
+                // The end of a turn that never reported its start: still a sign the CLI ran one
+                if (!r.turnOpen) this.send('live:receipt', { sessionId: id });
                 await this.endTurn(r, 'stop_hook');
                 this.setState(r, 'idle', null);
                 break;

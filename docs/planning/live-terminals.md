@@ -1,10 +1,11 @@
 # Live terminals
 
 - **Status:** Partly done
-- **Last checked:** 2026-11-25 against 0.4.5.
+- **Last checked:** 2026-12-04 against the edge build of that day (0.4.5 plus what merged since).
 - **Done:** Slice 1 shipped in 0.4.4 (a boxed Claude Code agent runs its own CLI in a terminal Agora owns; mode switch, hub, viewer page, controls hold) and its fixes in 0.4.5.
-- **Left:** The test on a real Claude Code box (the manual list at the end of this file) has not been run. Not started: the Terminals view with a tile per agent, custom layouts built by agents, grading a `DONE` against its live turn, live mode for Codex, Gemini, opencode and machine-host agents.
-- **Next:** Run the manual test on a real box.
+- **Tested on a real box:** 2026-12-04, on the owner's Mac install: two mentions by the owner reached the agent through the Channel, it answered both in the channel, 2 wakes were counted, and nothing was typed into the terminal (steps 1 to 8 of the manual list at the end of this file). The run found the bugs listed under "Found in the real-box test".
+- **Left:** Steps 9 to 14 of the manual list on a real box. Not started: the Terminals view with a tile per agent, custom layouts built by agents, grading a `DONE` against its live turn, live mode for Codex, Gemini, opencode and machine-host agents.
+- **Next:** The rest of what the real-box test found (below), then the Terminals view.
 
 First slice shipped in 0.4.4 (this document says what, and what is later); fixes in 0.4.5. Migration `104_live_terminal.sql`, box image version 8.
 
@@ -57,8 +58,34 @@ Only boxed Claude Code can use it in this slice. Settings says plainly that toke
 - A message that arrives while the CLI is down waits (up to the notice at 10 minutes) and is delivered when its Channel connects; it is not dropped, and not typed.
 - The CLI's own writes to `.claude.json` are not under the host's lock (see "only a real login can prove").
 - **Claude Code's own telemetry is not switched off in live mode.** Channels are switched on by a feature flag Claude Code fetches from `api.anthropic.com`, and the switch a box uses for headless runs, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, "also disables feature-flag fetching" ([Anthropic's environment variables page](https://code.claude.com/docs/en/env-vars)); with it set the CLI starts with "Channels are not currently available" and no chat message reaches it (seen on a real box, 2026-12-03). A live terminal's CLI therefore runs without it, with error reports and the feedback commands off instead (`agora-host/src/box-adapters.ts`, `live`). The telemetry hosts stay refused at the box's edge; what Claude Code sends to `api.anthropic.com` itself is not held back. Headless runs are unchanged.
-- **A Channel that the CLI refused still looks connected.** The Agora MCP server in the CLI connects either way; the CLI just never registers it as a channel and drops its events. The "chat messages cannot reach it" notice does not catch that yet, and a wake is counted for a message nobody received.
+- **A Channel that the CLI refused is no longer shown as healthy** (fixed after the real-box test; see "Is the Channel really carrying?" below). What remains: the proof is per start of the CLI. A Channel that stops carrying later in the same start, while the CLI keeps running, is not noticed; from the first receipt on, wakes are counted at the push.
 - Live mode is Claude Code in a box only; the per-wake settings text for budgets still applies to its task and subtask sessions.
+
+## Is the Channel really carrying?
+
+agora-mcp cannot tell: it writes a push to its CLI and acknowledges, and a CLI that refused the Channel drops the push in silence. On the real box this showed as a session that said "Idle" while mentions were routed, counted as wakes and lost. So each start of the CLI now has to prove its Channel once (`src/lib/boxes/live-hub.ts`, `agora-host/src/live-terminal.ts`):
+
+- **The first message of a start is a probe.** It is pushed alone. Its wake is counted when the CLI reports that it took a pushed message (`live:receipt`: the `UserPromptSubmit` hook named the message; or a tool call or a `Stop` with no prompt before it, which only answers an outstanding probe), not when the server sends it. Until then nothing else is pushed. The wake limit is still checked before the probe goes out.
+- **No receipt while the CLI sits idle for 60 seconds** (`AGORA_LIVE_PROBE_MS`; time spent working, waiting on the owner or held does not count) marks the Channel broken for that start: the state carries the note `channel_refused`, the chip says "terminal · not receiving messages", the terminal page and the session sheet say what to do, and one notice is posted in the channel. Nothing more is pushed, no wake is counted, and the message goes back in line.
+- **The fast path:** the host looks for the CLI's own refusal ("Channels are not currently available", the development-channels flag "ignored") in the first 64 KiB of each start's output, with escape sequences and white space removed, and reports it as the same note. This is the one place the screen is read; the text is matched and thrown away, never sent or logged. It stops once the CLI has taken a message.
+- **A new start of the CLI is asked again.** `/exit` in the terminal (the host starts the CLI again), a restart of the box, or a new host connection clears the mark; the kept messages go out in order, the first one as the new probe.
+- **What a dishonest CLI can do with this:** withhold the one probe wake per start, after which it gets no further messages. It cannot add a wake or lift a limit. After the proof, wakes are counted at the push by the server, as before.
+- A host from before `live:receipt` proves the Channel with the turn it reports for a pushed message (`live:turn` with a message id the server pushed).
+
+## Found in the real-box test (2026-12-04)
+
+| | State |
+|---|---|
+| No chat message reached the agent: the box's quiet switch also turned Claude Code's feature flags off, so Channels did not load | Fixed (#430) |
+| The terminal shrank to a sliver when the owner took the keyboard | Fixed (#422) |
+| A refused Channel still showed Idle, and wakes were counted for dropped messages | Fixed: "Is the Channel really carrying?" above |
+| A second, empty session appeared a second after the live one: the gateway gave the box's own agora-mcp a terminal session | Fixed: a box's own token gets no terminal session and no presence row; agora-mcp in a live session reports no activity |
+| Text cannot be copied from the terminal on a Mac | Open |
+| A box did not move to the new build by itself after an upgrade | Open |
+| The box card shows only the image version, not the build | Open |
+| The start-up line "server:agora · no MCP server configured with that name", although it works | Open |
+| The development-channels warning needs Enter at every start | Open: accepting a vendor's safety prompt for the owner is the owner's decision |
+| The box asks for `raw.githubusercontent.com` at start | Open |
 
 ## Later
 

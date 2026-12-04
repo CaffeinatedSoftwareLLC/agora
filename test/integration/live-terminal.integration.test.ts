@@ -27,6 +27,7 @@ process.env.AGORA_LIVE_REDELIVER_MS = '700';
 process.env.AGORA_LIVE_ESCALATE_MS = '400';
 process.env.AGORA_LIVE_UNDELIVERED_MS = '600000';
 process.env.AGORA_LIVE_PACE_IGNORE_MS = '600';
+process.env.AGORA_LIVE_PROBE_MS = '500';
 const PASSWORD = 'TestPass123!';
 const SHA1 = 'a'.repeat(40), SHA2 = 'b'.repeat(40);
 
@@ -120,12 +121,15 @@ async function watch(session: Session, sessionId: string) {
     return { s, hello, chunks, events, text: () => Buffer.concat(chunks).toString() };
 }
 
-/** The bot's Claude Code Channel connection (agora-mcp --channel-mode): what the server delivers to it, and the acknowledgements it sends. */
-async function channelSocket(sessionIds: string[] = [sessionId]) {
+/**
+ * The bot's Claude Code Channel connection (agora-mcp --channel-mode): what the server delivers to it, and the acknowledgements it sends.
+ * A working CLI takes each pushed message and its host says so (`live:receipt`); `confirm: false` plays a CLI that takes nothing.
+ */
+async function channelSocket(sessionIds: string[] = [sessionId], o: { confirm?: boolean } = {}) {
     const s = io(base, { transports: ['websocket'], autoConnect: false, reconnection: false, extraHeaders: edgeFor(box), auth: { type: 'bot', token: box.botToken, mode: 'channel', client: 'claude-code' } });
     sockets.push(s);
     const deliveries: any[] = [];
-    s.on('LiveDeliver', d => deliveries.push(d));
+    s.on('LiveDeliver', d => { deliveries.push(d); if (o.confirm !== false) host.socket.emit('live:receipt', { sessionId: d.sessionId, messageId: d.message.id.trim() }); });
     await connected(s);
     // agora-mcp of each live session says hello once it is up (src/lib/boxes/live-hub.ts liveChannelUp)
     for (const id of sessionIds) s.emit('LiveHello', { sessionId: id });
@@ -458,7 +462,7 @@ describe('the owner has the controls', () => {
         await until(() => ch.deliveries.length === 2, 6000);
         expect(ch.deliveries.map(x => x.message.id.trim())).toEqual([first, second]);
         await until(() => d.events.some(e => e.event === 'live:controls' && e.data.held === false));
-        expect(await wakes()).toBe(2);
+        await until(async () => await wakes() === 2);
     });
 
     test('leaving the keyboard releases at once', async () => {
@@ -477,14 +481,14 @@ describe('the owner has the controls', () => {
 });
 
 describe('delivery: the server routes, the Channel carries', () => {
-    test('a mention reaches the live session through the normal inbox, is counted as one wake when sent, and is pinned to the session', async () => {
+    test('a mention reaches the live session through the normal inbox, is counted as one wake, and is pinned to the session', async () => {
         const ch = await channelSocket();
         const id = await postAs(owner, '@alpha please look at the build');
         await until(() => ch.deliveries.length === 1);
         const d = ch.deliveries[0];
         expect(d).toMatchObject({ sessionId, channelId, authority: 'owner' });
         expect(d.message).toMatchObject({ id, content: '@alpha please look at the build', authorUsername: 'liveowner' });
-        expect(await wakes()).toBe(1);
+        await until(async () => await wakes() === 1);
         // Acknowledged: finished
         ch.s.emit('LiveAck', { sessionId, messageId: id });
         await until(async () => (await rows(`SELECT acked_at FROM agent_inbox WHERE message_id = $1`, [id]))[0].acked_at !== null);
@@ -542,7 +546,7 @@ describe('delivery: the server routes, the Channel carries', () => {
         const id = await postAs(owner, '@alpha ping');
         await until(() => a.deliveries.length >= 2, 4000);
         expect(a.deliveries.every(x => x.message.id.trim() === id)).toBe(true);
-        expect(await wakes()).toBe(1);
+        await until(async () => await wakes() === 1);
         await ctx.db.query(`UPDATE agent_inbox SET created_at = NOW() - interval '1 hour' WHERE message_id = $1`, [id]);
         await liveHub()!.sweep();
         await liveHub()!.sweep();
@@ -620,6 +624,154 @@ describe('delivery: the server routes, the Channel carries', () => {
         await api.patch(`/servers/${serverId}/agent-profiles/${box.profileId}`).set(owner.auth).send({ wakeBudget: null });
         await until(() => ch.deliveries.some(x => x.message.id.trim() === second), 8000);
         expect(await wakes()).toBe(2);
+    });
+});
+
+describe('a push is not a delivery until the CLI took one', () => {
+    const inbox = async (messageId: string) => (await rows(`SELECT acked_at, live_sent_at, live_wake_counted FROM agent_inbox WHERE message_id = $1`, [messageId]))[0];
+
+    test('the first message of a CLI start goes alone and counts no wake until the CLI says it took it; then the rest follow', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        const first = await postAs(owner, '@alpha one');
+        const second = await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        expect(ch.deliveries[0].message.id.trim()).toBe(first);
+        // agora-mcp wrote it to its CLI and acknowledged: that alone proves nothing
+        ch.s.emit('LiveAck', { sessionId, messageId: first });
+        await until(async () => (await inbox(first)).acked_at !== null);
+        await settle(500);
+        expect(ch.deliveries).toHaveLength(1);
+        expect(await wakes()).toBe(0);
+        // A receipt for a message the server never pushed to this session proves nothing either
+        hostSays('live:receipt', { messageId: ulid() });
+        hostSays('live:receipt', { messageId: second });
+        await settle(300);
+        expect(await wakes()).toBe(0);
+        expect(ch.deliveries).toHaveLength(1);
+        // The CLI took it
+        hostSays('live:receipt', { messageId: first });
+        await until(() => ch.deliveries.length === 2);
+        expect(ch.deliveries[1].message.id.trim()).toBe(second);
+        // The first one's wake was counted at its receipt; from here a wake is counted at the push, as before
+        await until(async () => await wakes() === 2);
+        expect((await inbox(first)).live_wake_counted).toBe(true);
+        // Saying it again counts nothing more
+        hostSays('live:receipt', { messageId: first });
+        await settle(300);
+        expect(await wakes()).toBe(2);
+    });
+
+    test('an idle CLI that never takes the first message: the state and one notice say messages are not reaching it, no wake is counted, nothing more is pushed, and nothing is lost', async () => {
+        const w = await watch(ownerSession, sessionId);
+        const ch = await channelSocket([sessionId], { confirm: false });
+        hostSays('live:state', { state: 'idle', note: null });
+        await until(() => liveHub()!.stateOf(sessionId)!.state === 'idle');
+        const first = await postAs(owner, '@alpha are you there');
+        await until(() => ch.deliveries.length === 1);
+        ch.s.emit('LiveAck', { sessionId, messageId: first });
+        await until(async () => (await inbox(first)).acked_at !== null);
+        // 500 ms of idle (AGORA_LIVE_PROBE_MS) without a receipt
+        await until(() => liveHub()!.stateOf(sessionId)!.note === 'channel_refused', 6000);
+        expect(liveHub()!.stateOf(sessionId)!.state).toBe('idle');
+        await until(() => w.events.some(e => e.event === 'live:state' && e.data.note === 'channel_refused'));
+        await until(async () => (await rows(`SELECT live_note FROM agent_sessions WHERE id = $1`, [sessionId]))[0].live_note === 'channel_refused');
+        await until(async () => (await notices('%are not reaching it%')).length === 1);
+        expect((await notices('%are not reaching it%'))[0].content).toMatch(/No wake was counted.*\/exit/s);
+        expect(await wakes()).toBe(0);
+        // The message is back in line, not "delivered"
+        await until(async () => (await inbox(first)).acked_at === null);
+        expect(await inbox(first)).toMatchObject({ acked_at: null, live_sent_at: null, live_wake_counted: false });
+        // Nothing more is pushed to a CLI that takes nothing, and a host that repeats "idle" does not make it look healthy
+        const second = await postAs(owner, '@alpha hello?');
+        hostSays('live:state', { state: 'working', note: null });
+        hostSays('live:state', { state: 'idle', note: null });
+        await settle(900);
+        await liveHub()!.sweep();
+        expect(ch.deliveries).toHaveLength(1);
+        expect(liveHub()!.stateOf(sessionId)).toMatchObject({ state: 'idle', note: 'channel_refused' });
+        expect(await wakes()).toBe(0);
+        expect((await notices('%are not reaching it%')).length).toBe(1);
+        expect(host.input).toEqual([]);
+
+        // The owner restarts the CLI (/exit): a new start gets a new chance, and the kept messages go out in order
+        hostSays('live:exited');
+        hostSays('live:state', { state: 'restarting', note: 'exited' });
+        hostSays('live:state', { state: 'idle', note: null });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === null);
+        await until(() => ch.deliveries.length === 2);
+        expect(ch.deliveries[1].message.id.trim()).toBe(first);
+        hostSays('live:receipt', { messageId: first });
+        await until(() => ch.deliveries.length === 3);
+        expect(ch.deliveries[2].message.id.trim()).toBe(second);
+        await until(async () => await wakes() === 2);
+    });
+
+    test('a CLI that is working, or showing a prompt, is not timed: only idle time counts against the first message', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        hostSays('live:state', { state: 'working', note: null });
+        await until(() => liveHub()!.stateOf(sessionId)!.state === 'working');
+        await postAs(owner, '@alpha when you are free');
+        await until(() => ch.deliveries.length === 1);
+        await settle(1200);
+        await liveHub()!.sweep();
+        expect(liveHub()!.stateOf(sessionId)!.note).toBeNull();
+        expect((await notices('%are not reaching it%')).length).toBe(0);
+    });
+
+    test('the CLI own refusal at start-up, read by the host, stops pushes before one is sent', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        hostSays('live:state', { state: 'idle', note: 'channel_refused' });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === 'channel_refused');
+        await until(async () => (await notices('%refused the Agora Channel%')).length === 1);
+        await postAs(owner, '@alpha anyone');
+        await settle(700);
+        expect(ch.deliveries).toEqual([]);
+        expect(await wakes()).toBe(0);
+        // Said once, however often the host repeats it
+        hostSays('live:state', { state: 'working', note: 'channel_refused' });
+        hostSays('live:state', { state: 'idle', note: 'channel_refused' });
+        await settle(300);
+        expect((await notices('%refused the Agora Channel%')).length).toBe(1);
+        // The next start of the CLI is asked again
+        hostSays('live:state', { state: 'restarting', note: 'exited' });
+        hostSays('live:state', { state: 'idle', note: null });
+        await until(() => ch.deliveries.length === 1);
+        expect(liveHub()!.stateOf(sessionId)!.note).toBeNull();
+    });
+
+    test('activity nothing was typed for answers an outstanding first message, and nothing else', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        // No message is outstanding: an unnamed receipt proves nothing
+        hostSays('live:receipt', {});
+        await settle(200);
+        const first = await postAs(owner, '@alpha one');
+        const second = await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        await settle(300);
+        expect(ch.deliveries).toHaveLength(1);
+        expect(await wakes()).toBe(0);
+        hostSays('live:receipt', {});
+        await until(() => ch.deliveries.length === 2);
+        expect(ch.deliveries.map(x => x.message.id.trim())).toEqual([first, second]);
+        await until(async () => await wakes() === 2);
+    });
+
+    test('a host from before receipts proves the Channel with the turn it reports for a pushed message', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        const first = await postAs(owner, '@alpha one');
+        await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        hostSays('live:turn', { phase: 'start', messageId: first, branch: 'b', sha: SHA1 });
+        await until(() => ch.deliveries.length === 2);
+        await until(async () => await wakes() === 2);
+    });
+
+    test('a box\'s own CLI gets no second, empty session beside its live one', async () => {
+        await channelSocket();
+        await settle(500);
+        expect(await rows(`SELECT kind FROM agent_sessions WHERE bot_id = $1 AND state = 'live'`, [botOf()])).toEqual([{ kind: 'hosted' }]);
+        expect(await rows(`SELECT 1 FROM agent_sessions WHERE bot_id = $1 AND kind = 'terminal'`, [botOf()])).toEqual([]);
+        expect(agentPresence.status(botOf()).status).toBe('offline');
     });
 });
 
@@ -1044,7 +1196,9 @@ describe('the live CLI presence, and a flip of the mode', () => {
         expect(two.status).toBe(201);
         expect((await api.post(`/channels/${two.body.id}/bots/${botOf()}`).set(owner.auth)).status).toBe(201);
         await channelSocket();
-        await until(async () => (await rows(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND channel_id = $1 AND state = 'live'`, [two.body.id])).length === 1);
+        // The box's own CLI is no terminal session anywhere (it used to get one in every channel of the bot)
+        await settle(400);
+        expect(await rows(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND bot_id = $1`, [botOf()])).toEqual([]);
         const m = await api.post(`/channels/${two.body.id}/messages`).set(owner.auth).send({ content: '@alpha are you there' });
         expect(m.status).toBe(201);
         await until(async () => (await rows(`SELECT 1 FROM messages WHERE channel_id = $1 AND system_event = 'agent_session' AND content LIKE '%no live session here%'`, [two.body.id])).length === 1);

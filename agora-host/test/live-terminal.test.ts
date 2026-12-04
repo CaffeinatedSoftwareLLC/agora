@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configSchema, type Config } from '../src/config.js';
-import { LiveManager, channelMessageId, hookSettings, liveChildEnv, trustFolder, HOOK_EVENTS, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
+import { LiveManager, channelMessageId, channelRefused, hookSettings, liveChildEnv, trustFolder, HOOK_EVENTS, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
 import type { PtyChild, PtyOptions } from '../src/box-shell.js';
 import { BOX_ADAPTERS } from '../src/box-adapters.js';
 import { tempDir } from './helpers.js';
@@ -195,6 +195,110 @@ describe('states and turns come from hooks', () => {
         await m.hook(SID, 'Bogus', {});
         await m.hook('01J0000000000000000000000X', 'Stop', {});
         expect(m.stateOf(SID)?.state).toBe('starting');
+    });
+});
+
+describe('whether the Channel really carries', () => {
+    const PUSH = `<channel source="agora" channel="general" channel_id="${CH}" message_id="${MSG}" author="eryk" authority="owner">\ndo it\n</channel>`;
+
+    it('a pushed message the CLI took is reported as a receipt, naming the message; a typed prompt is not', async () => {
+        const { m, t } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await m.hook(SID, 'SessionStart', {});
+        await m.hook(SID, 'UserPromptSubmit', { prompt: 'typed by the owner' });
+        expect(t.of('live:receipt')).toEqual([]);
+        await m.hook(SID, 'Stop', {});
+        await m.hook(SID, 'UserPromptSubmit', { prompt: PUSH });
+        expect(t.of('live:receipt')).toEqual([{ sessionId: SID, messageId: MSG }]);
+    });
+
+    it('a tool call out of idle, with no prompt before it, is reported: working, a turn, and an unnamed receipt', async () => {
+        const { m, t } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await m.hook(SID, 'SessionStart', {});
+        await m.hook(SID, 'PreToolUse', {});
+        expect(m.stateOf(SID)?.state).toBe('working');
+        expect(t.of('live:receipt')).toEqual([{ sessionId: SID }]);
+        expect(t.of('live:turn')).toEqual([expect.objectContaining({ phase: 'start', messageId: null, source: 'activity' })]);
+        // The rest of that turn's tool calls say nothing more, and its Stop ends it like any other
+        await m.hook(SID, 'PreToolUse', {});
+        await m.hook(SID, 'Stop', {});
+        expect(t.of('live:receipt')).toHaveLength(1);
+        expect(t.of('live:turn').map(x => x.phase)).toEqual(['start', 'end']);
+        expect(m.stateOf(SID)?.state).toBe('idle');
+    });
+
+    it('a Stop with no turn open is reported as an unnamed receipt', async () => {
+        const { m, t } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await m.hook(SID, 'SessionStart', {});
+        await m.hook(SID, 'Stop', {});
+        expect(t.of('live:receipt')).toEqual([{ sessionId: SID }]);
+        expect(t.of('live:turn')).toEqual([]);
+    });
+
+    it('recognises the refusal lines through colour codes, cursor moves and line wraps, and nothing else', () => {
+        expect(channelRefused('\x1b[33m! Channels are not currently available\x1b[0m\r\n')).toBe(true);
+        expect(channelRefused('Channels\x1b[1Care\x1b[1Cnot\x1b[1Ccurrently\r\n  available')).toBe(true);
+        expect(channelRefused('--dangerously-load-development-channels ignored (server:agora)')).toBe(true);
+        expect(channelRefused('\x1b]0;claude\x07Welcome to Claude Code\r\nListening for channel messages from: server:agora')).toBe(false);
+        expect(channelRefused('')).toBe(false);
+    });
+
+    it('the refusal on the start-up screen is said as the note for as long as that start lives, and not after a restart', async () => {
+        const { m, t, ptys, logs, timers } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        // In pieces, as a terminal delivers it
+        ptys[0].data(Buffer.from('\x1b[2J--dangerously-load-development-chan'));
+        ptys[0].data(Buffer.from('nels ignored (server:agora)\r\n\x1b[33mChannels are not currently available\x1b[0m\r\n'));
+        expect(logs).toContain('live_channel_refused');
+        // Not yet up: the note comes with the first idle
+        expect(m.stateOf(SID)).toEqual({ state: 'starting', note: null });
+        await m.hook(SID, 'SessionStart', {});
+        expect(m.stateOf(SID)).toEqual({ state: 'idle', note: 'channel_refused' });
+        expect(t.of('live:state').at(-1)).toEqual({ sessionId: SID, state: 'idle', note: 'channel_refused' });
+        // A typed turn works, and still says so
+        await m.hook(SID, 'UserPromptSubmit', { prompt: 'hello' });
+        expect(m.stateOf(SID)).toEqual({ state: 'working', note: 'channel_refused' });
+        await m.hook(SID, 'Stop', {});
+        expect(m.stateOf(SID)).toEqual({ state: 'idle', note: 'channel_refused' });
+        // The CLI is started again: a new start, a clean slate
+        ptys[0].exit(0);
+        timers.filter(x => !x.cancelled).at(-1)!.fn();
+        await flush();
+        expect(ptys).toHaveLength(2);
+        await m.hook(SID, 'SessionStart', {});
+        expect(m.stateOf(SID)).toEqual({ state: 'idle', note: null });
+    });
+
+    it('a refusal seen after the CLI is up is said at once; text later in the session is never searched', async () => {
+        const { m, t, ptys } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await m.hook(SID, 'SessionStart', {});
+        ptys[0].data(Buffer.from('Channels are not currently available'));
+        expect(m.stateOf(SID)).toEqual({ state: 'idle', note: 'channel_refused' });
+
+        const b = setup();
+        b.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await b.m.hook(SID, 'SessionStart', {});
+        // A message was taken: the Channel works, whatever is printed afterwards (a chat about this very error, say)
+        await b.m.hook(SID, 'UserPromptSubmit', { prompt: PUSH });
+        b.ptys[0].data(Buffer.from('the log said "Channels are not currently available"'));
+        expect(b.m.stateOf(SID)).toEqual({ state: 'working', note: null });
+        // And past the first screens of a start nothing is searched either
+        const c = setup();
+        c.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await c.m.hook(SID, 'SessionStart', {});
+        c.ptys[0].data(Buffer.alloc(70 * 1024, 0x61));
+        c.ptys[0].data(Buffer.from('Channels are not currently available'));
+        expect(c.m.stateOf(SID)).toEqual({ state: 'idle', note: null });
     });
 });
 

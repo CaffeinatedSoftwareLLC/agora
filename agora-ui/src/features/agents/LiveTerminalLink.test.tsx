@@ -55,6 +55,14 @@ describe('live terminal link in the session sheet', () => {
     expect(screen.getByTestId('live-chip-note')).toHaveTextContent('waiting on you');
   });
 
+  it('an idle terminal that chat messages do not reach says so on its chip and in the sheet', async () => {
+    post.mockResolvedValue({ sessions: [session({ liveState: 'idle', liveNote: 'channel_refused' })] });
+    await openSheet();
+    expect(screen.getByTestId('live-chip-note')).toHaveTextContent('not receiving messages');
+    expect(screen.getByTestId('live-terminal-panel')).toHaveTextContent('Chat messages are not reaching it');
+    expect(screen.getByTestId('live-terminal-panel')).toHaveTextContent('/exit');
+  });
+
   it.each([
     ['a session without serverId', { serverId: undefined }],
     ['a session with serverId null', { serverId: null as unknown as undefined }],

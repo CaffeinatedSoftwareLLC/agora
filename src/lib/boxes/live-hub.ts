@@ -32,7 +32,19 @@ import { bufferedBytes } from './shell-hub';
  * at that moment, server-side), then tells that session's agora-mcp to push exactly that message,
  * pinned to the session id. agora-mcp acknowledges it; what is not acknowledged is sent again, in
  * order, when the channel connection comes up. The hold while the owner has the controls is applied
- * here: held rows simply wait. Nothing a hook says can change a wake count or a limit.
+ * here: held rows simply wait.
+ *
+ * A PUSH IS NOT A DELIVERY UNTIL THE CLI TOOK ONE. agora-mcp acknowledges the moment it has written a
+ * push to its CLI, and a CLI that refused the Channel ("Channels are not currently available") drops
+ * every one of them in silence. So each start of the CLI has to prove its Channel once: the first
+ * message is a probe, sent alone, its wake counted only when the CLI reports it took a message (its
+ * UserPromptSubmit hook, relayed by the host as `live:receipt`). Until then nothing else is sent. No
+ * receipt while the CLI sits idle, or the CLI's own refusal line at start-up, marks the Channel broken:
+ * the state says so (`channel_refused`), a notice says so once, nothing more is pushed, no wake is
+ * counted and the messages are kept for the next start of the CLI. After the proof, wakes are counted
+ * at the push, server-side, as before. What the CLI reports can therefore withhold at most that one
+ * wake per start, and a CLI that withholds it gets no further messages; it can never add a wake or
+ * lift a limit.
  *
  * What is cooperative and what is enforced: the state shown to people (working, idle, waiting) and the
  * turn record come from hooks in the agent's own CLI and are display only. Wake counting, the hold, and
@@ -77,11 +89,13 @@ const eventRate = () => intEnv('AGORA_LIVE_EVENT_RATE', 20);
 const eventBurst = () => intEnv('AGORA_LIVE_EVENT_BURST', 50);
 /** The same notice for one session is said at most this often */
 const noticeEveryMs = () => intEnv('AGORA_LIVE_NOTICE_EVERY_MS', 10 * 60_000);
+/** The first push of a CLI run that an idle CLI has not taken after this long: its Channel is not working */
+const probeMs = () => intEnv('AGORA_LIVE_PROBE_MS', 60_000);
 
 export const LIVE_STATES = ['starting', 'idle', 'working', 'waiting', 'restarting', 'stopped'] as const;
 export type LiveState = typeof LIVE_STATES[number];
 /** Codes only: the owner's page maps them to sentences. Never screen text. */
-export const LIVE_NOTES = ['no_signal', 'notification', 'channel_unavailable', 'exited', 'box_disconnected', 'wake_limit', 'turn_limit'] as const;
+export const LIVE_NOTES = ['no_signal', 'notification', 'channel_unavailable', 'channel_refused', 'exited', 'box_disconnected', 'wake_limit', 'turn_limit'] as const;
 
 /** Bounded scrollback: the newest RING_BYTES of the screen's bytes. */
 export class Ring {
@@ -150,6 +164,12 @@ interface Sess {
     persisting: boolean; persistDirty: boolean;
     wakeLimit: number | null; turnLimitSec: number | null;
     channelNoticeSent: boolean;
+    /** This start of the CLI has taken a pushed message (its own report): its Channel works */
+    channelVerified: boolean;
+    /** This start of the CLI refused or dropped the Channel: nothing is pushed until it starts again */
+    channelBroken: boolean;
+    /** The one push sent to a CLI whose Channel is not proven yet; `idleMs` counts only while the CLI sits idle */
+    probe: { inboxId: string; messageId: string; counted: boolean; idleMs: number; tickMs: number } | null;
     persisted: string;
     lastRedrawMs: number;
     /** When each kind of notice was last said for this session (ms) */
@@ -327,7 +347,7 @@ export class LiveHub {
                 profile: w.profile, channelName: w.channelName, state: 'starting', note: null, stateAtMs: Date.now(), startedAtMs: Date.now(),
                 ring: new Ring(), cols: DEFAULT_COLS, rows: DEFAULT_ROWS, viewers: new Map(), lastOwnerInputMs: 0, controlsBy: null, held: false, limitHeld: false,
                 outMeter: new ByteMeter(LIVE_RATE_BYTES, LIVE_RATE_BYTES, 0), bytesOut: 0, bytesIn: 0, overSince: null, turn: null, turnChain: Promise.resolve(), run: null, persisting: false, persistDirty: false,
-                wakeLimit: w.wakeLimit, turnLimitSec: w.turnLimitSec, channelNoticeSent: false, persisted: '', lastRedrawMs: 0, noticeAt: new Map(),
+                wakeLimit: w.wakeLimit, turnLimitSec: w.turnLimitSec, channelNoticeSent: false, channelVerified: false, channelBroken: false, probe: null, persisted: '', lastRedrawMs: 0, noticeAt: new Map(),
             };
             this.sessions.set(w.sessionId, s);
             // A row left open by an earlier life of this record (a restarted server, a lost host) belongs to no running turn
@@ -393,7 +413,20 @@ export class LiveHub {
             const s = mine(m?.sessionId);
             if (!s || !LIVE_STATES.includes(m.state as LiveState)) return;
             const note = typeof m.note === 'string' && (LIVE_NOTES as readonly string[]).includes(m.note) ? m.note : null;
-            this.setState(s, m.state as LiveState, note);
+            const state = m.state as LiveState;
+            // The CLI is starting again: its Channel has to prove itself again, and gets the chance to
+            if (state === 'starting' || state === 'restarting' || state === 'stopped') this.resetChannel(s);
+            // The host read the CLI's own refusal of the Channel off its start-up screen
+            else if (note === 'channel_refused' && !s.channelBroken) this.markBroken(s, 'refused');
+            const alive = state === 'idle' || state === 'working';
+            this.setState(s, state, note === 'channel_refused' ? (s.channelBroken && alive ? note : null) : note ?? (s.channelBroken && alive ? 'channel_refused' : null));
+        }));
+        // The CLI took a pushed message (its UserPromptSubmit hook named it), or showed activity nothing was typed for
+        socket.on('live:receipt', metered((m: { sessionId?: unknown; messageId?: unknown }) => {
+            const s = mine(m?.sessionId);
+            if (!s) return;
+            const messageId = typeof m.messageId === 'string' && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(m.messageId) ? m.messageId : null;
+            dbWork(() => this.receipt(s, messageId));
         }));
         socket.on('live:turn', metered((m: { sessionId?: unknown; phase?: unknown; messageId?: unknown; branch?: unknown; sha?: unknown; signal?: unknown }) => {
             const s = mine(m?.sessionId);
@@ -412,6 +445,7 @@ export class LiveHub {
             const s = mine(m?.sessionId);
             if (!s) return;
             dbWork(() => this.turnOp(s, () => this.endTurn(s, 'session_ended', null, null)));
+            this.resetChannel(s);
             this.setState(s, 'restarting', 'exited');
         }));
         // (a replaced host was dropped when it was replaced: its late disconnect touches nothing of the new one)
@@ -424,7 +458,59 @@ export class LiveHub {
     private endHostWork(s: Sess): void {
         s.turn = null;
         s.run = null;
+        this.resetChannel(s);
         void this.track(this.turnOp(s, () => this.closeTurns(s.sessionId, 'host_lost'))).catch(() => {});
+    }
+
+    // ─── Is the Channel really carrying? ───
+
+    /** A new start of the CLI (or a new host): nothing is known about its Channel, and an unanswered probe is sent again. */
+    private resetChannel(s: Sess): void {
+        const probe = s.probe;
+        s.channelVerified = false; s.channelBroken = false; s.probe = null;
+        if (probe) void this.track(this.requeue(probe.inboxId)).catch(() => {});
+    }
+
+    /** A pushed message nobody took goes back in line: agora-mcp acknowledged writing it, the CLI never read it. */
+    private async requeue(inboxId: string): Promise<void> {
+        await this.db.query(`UPDATE agent_inbox SET acked_at = NULL, live_sent_at = NULL WHERE id = $1 AND NOT live_wake_counted`, [inboxId]);
+    }
+
+    /**
+     * This start of the CLI is not taking pushed messages: it said so at start-up ('refused'), or sat idle on the
+     * first one ('no_receipt'). Said in the state and once in the channel; nothing more is pushed; no wake was counted.
+     */
+    private markBroken(s: Sess, why: 'refused' | 'no_receipt'): void {
+        const probe = s.probe;
+        s.channelBroken = true; s.channelVerified = false; s.probe = null; s.run = null;
+        if (probe) void this.track(this.requeue(probe.inboxId)).catch(() => {});
+        if (s.state === 'idle' || s.state === 'working') this.setState(s, s.state, 'channel_refused');
+        const what = why === 'refused'
+            ? `**${s.profile}**'s Claude Code refused the Agora Channel when it started ("Channels are not currently available"), so chat messages are not reaching it.`
+            : `**${s.profile}** did not take the message Agora pushed to its terminal: its Claude Code is not accepting the Agora Channel, so chat messages are not reaching it.`;
+        void this.track(this.sayOnce(s, 'channel_refused', `${what} No wake was counted, and the messages are kept, in order. `
+            + 'Open its terminal to see what the CLI says; answer a prompt if one is showing, then type `/exit` there. The CLI starts again by itself and Agora tries the messages again.')).catch(() => {});
+    }
+
+    /**
+     * The CLI reports it took a pushed message. With an id, it must be one the server pushed to this session; without
+     * one (activity that nothing was typed for) it only answers an outstanding probe. Proves the Channel for this start
+     * of the CLI and counts the probe's wake.
+     */
+    private async receipt(s: Sess, messageId: string | null): Promise<void> {
+        if (messageId) {
+            const sent = await this.db.query(`SELECT 1 FROM agent_inbox WHERE session_id = $1 AND message_id = $2 AND live_sent_at IS NOT NULL`, [s.sessionId, messageId]);
+            if (!sent.rows.length) return;
+        } else if (!s.probe) return;
+        const probe = s.probe;
+        s.probe = null;
+        s.channelVerified = true;
+        if (s.channelBroken) {
+            s.channelBroken = false;
+            if (s.note === 'channel_refused') this.setState(s, s.state, null);
+        }
+        if (probe && !probe.counted) await this.countWake(s, probe.inboxId);
+        void this.track(this.dispatch()).catch(() => {});
     }
 
     /** The one way a host ends: a disconnect, a replacement, a failed check. */
@@ -526,7 +612,7 @@ export class LiveHub {
         this.dispatching = true;
         try {
             // Sessions that can take a push now: host and Channel connected, not held (the owner's controls, the wake limit)
-            const ready = [...this.sessions.values()].filter(s => !s.held && this.hostConnected(s.boxId) && this.sessionChannelConnected(s.sessionId));
+            const ready = [...this.sessions.values()].filter(s => !s.held && !s.channelBroken && this.hostConnected(s.boxId) && this.sessionChannelConnected(s.sessionId));
             if (!ready.length) return;
             // A per-session cap: one backlogged session does not starve the others
             const rows = (await this.db.query(
@@ -562,10 +648,19 @@ export class LiveHub {
                 } catch (err) { await client.query('ROLLBACK').catch(() => {}); kept = []; notices = []; } finally { client.release(); }
                 if (notices.length) this.emit(notices);
                 for (const k of kept) {
-                    if (s.held) break;
+                    if (s.held || s.channelBroken) break;
                     const row = k.row;
-                    if (!row.live_wake_counted && !(await this.countWake(s, row.id))) break;
+                    const rowId = String(row.id).trim();
+                    // A CLI that has not taken a message yet gets one, alone (sent again if agora-mcp did not acknowledge it);
+                    // its wake is counted when the CLI reports it took it (receipt()), not here
+                    const probing = !s.channelVerified;
+                    if (probing && s.probe && s.probe.inboxId !== rowId) break;
+                    if (probing ? !row.live_wake_counted && !(await this.countWake(s, row.id, false)) : !row.live_wake_counted && !(await this.countWake(s, row.id))) break;
                     const e = k.entry;
+                    // Recorded as pushed before it is pushed: the CLI's receipt (and agora-mcp's acknowledgement) can come back at once,
+                    // and both are checked against this
+                    await this.db.query(`UPDATE agent_inbox SET live_sent_at = NOW() WHERE id = $1`, [row.id]);
+                    if (probing) s.probe ??= { inboxId: rowId, messageId: String(e.messageId).trim(), counted: !!row.live_wake_counted, idleMs: 0, tickMs: Date.now() };
                     this.deps.emitToBot(s.botId, 'LiveDeliver', {
                         sessionId, channelId: s.channelId, channelName: s.channelName,
                         // The authority the server stamped on the message (the per-wake claim's own value); the owner's own bot is marked as such;
@@ -575,17 +670,21 @@ export class LiveHub {
                         message: { id: e.messageId, content: e.content ?? '', authorId: e.authorId, authorUsername: e.authorName ?? 'agora', authorBot: e.authorBot,
                             channelId: s.channelId, threadId: e.threadId, createdAt: e.createdAt },
                     });
-                    await this.db.query(`UPDATE agent_inbox SET live_sent_at = NOW() WHERE id = $1`, [row.id]);
                     // The server's clock for the run-time limit starts here, and starts again at the next delivery (a resend of the
                     // same message, because its acknowledgement was slow, is not a new delivery)
                     if (!row.live_sent_at) s.run = { startedMs: Date.now(), step: 0 };
+                    if (probing) break;
                 }
             }
         } finally { this.dispatching = false; }
     }
 
-    /** One wake for this delivery, if the wake limit allows it now. False: the session is held at its limit (said once). */
-    private async countWake(s: Sess, inboxId: string): Promise<boolean> {
+    /**
+     * One wake for this delivery, if the wake limit allows it now. False: the session is held at its limit (said once).
+     * `count = false` only asks whether the limit allows one (a probe's wake is counted later, at its receipt).
+     * Counting a row twice counts once.
+     */
+    private async countWake(s: Sess, inboxId: string, count = true): Promise<boolean> {
         const client = await this.db.connect();
         let notices: Notice[] = [];
         let ok = false;
@@ -601,8 +700,9 @@ export class LiveHub {
                     void this.track(this.sayOnce(s, 'wake_limit', `**${s.profile}** has used its wake limit (${row.wakes_used} of ${limit}). Further messages are held, not delivered, until the limit is lifted in Settings → Agents.`)).catch(() => {});
                 }
             } else {
-                await client.query(`UPDATE agent_sessions SET wakes_used = wakes_used + 1, last_active_at = NOW() WHERE id = $1`, [s.sessionId]);
-                await client.query(`UPDATE agent_inbox SET live_wake_counted = TRUE WHERE id = $1`, [inboxId]);
+                if (count && ((await client.query(`UPDATE agent_inbox SET live_wake_counted = TRUE WHERE id = $1 AND NOT live_wake_counted`, [inboxId])).rowCount ?? 0) > 0) {
+                    await client.query(`UPDATE agent_sessions SET wakes_used = wakes_used + 1, last_active_at = NOW() WHERE id = $1`, [s.sessionId]);
+                }
                 if (s.limitHeld) s.limitHeld = false;
                 ok = true;
             }
@@ -647,6 +747,8 @@ export class LiveHub {
                 `DELETE FROM live_terminal_turns WHERE session_id = $1 AND id NOT IN (SELECT id FROM live_terminal_turns WHERE session_id = $1 ORDER BY id DESC LIMIT ${MAX_TURNS_PER_SESSION})`, [s.sessionId]);
             await client.query('COMMIT');
             s.turn = { startedMs: Date.now() };
+            // A turn the CLI began from a message the server pushed is the same proof as `live:receipt` (a host from before that event sends only this)
+            if (messageId) await this.receipt(s, messageId).catch(() => {});
         } catch (err) {
             await client.query('ROLLBACK').catch(() => {});
             throw err;
@@ -789,10 +891,16 @@ export class LiveHub {
                     if (step === 4) s.run = null;
                 }
             }
+            // The probe's clock: only time the CLI spent idle, connected and free to take the push counts
+            if (s.probe) {
+                if (s.state === 'idle' && !s.held && this.hostConnected(s.boxId) && this.sessionChannelConnected(s.sessionId)) s.probe.idleMs += now - s.probe.tickMs;
+                s.probe.tickMs = now;
+                if (s.probe.idleMs >= probeMs()) this.markBroken(s, 'no_receipt');
+            }
             // The Channel is the only delivery road: say so when it is not connected, never type instead
             const alive = (s.state === 'idle' || s.state === 'working') && this.hostConnected(s.boxId);
             if (alive && !this.sessionChannelConnected(s.sessionId)) {
-                if (now - s.stateAtMs > channelGraceMs() && s.note !== 'channel_unavailable') {
+                if (now - s.stateAtMs > channelGraceMs() && s.note !== 'channel_unavailable' && s.note !== 'channel_refused') {
                     s.note = 'channel_unavailable';
                     this.toViewers(s, 'live:state', { state: s.state, note: s.note });
                     void this.track(this.persist(s)).catch(() => {});

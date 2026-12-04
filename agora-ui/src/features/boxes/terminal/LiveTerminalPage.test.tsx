@@ -148,6 +148,10 @@ it('shows the states the box reports, and what a startup prompt or a dialog need
   act(() => s.fire('live:state', { state: 'idle', note: 'channel_unavailable' }));
   expect(screen.getByTestId('live-note')).toHaveTextContent('chat messages cannot reach it');
   expect(screen.getByTestId('live-note')).toHaveTextContent('not typed into this terminal');
+  // The CLI runs but did not accept the Channel: said plainly, with what to do
+  act(() => s.fire('live:state', { state: 'idle', note: 'channel_refused' }));
+  expect(screen.getByTestId('live-note')).toHaveTextContent('Chat messages are not reaching this agent');
+  expect(screen.getByTestId('live-note')).toHaveTextContent('type /exit');
 });
 
 it('sends nothing before the owner has confirmed, whatever is typed', async () => {

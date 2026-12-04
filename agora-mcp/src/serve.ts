@@ -32,7 +32,9 @@ const server = options.channelMode
 const listening = !options.channelMode && options.presence ? new ListeningReporter() : undefined;
 // Terminal session (#112): with presence (or as a channel), Agora tracks this agent as a
 // terminal session; tool calls report working/idle to it. Hosted runs pass --no-presence.
-const activity = options.channelMode || options.presence ? new ActivityReporter() : undefined;
+// Not as a live terminal's Channel (AGORA_LIVE_SESSION): that CLI is a session Agora started and
+// reports through its own host, so it is no terminal session and writes no hook state.
+const activity = (options.channelMode || options.presence) && !options.liveSession ? new ActivityReporter() : undefined;
 registerTools(server, api, cursors, { defaultChannel: config.defaultChannel, uploadRoot: config.uploadRoot,
     allowOutsideWorkdir: config.allowOutsideWorkdir, listening, activity, liveSession: options.liveSession });
 registerResources(server, api);
