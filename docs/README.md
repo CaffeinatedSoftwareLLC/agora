@@ -16,6 +16,7 @@ Technical documentation for contributors and developers working on Agora.
 - [Claude Code and Codex hooks](claude-code-hooks.md) — agora-mcp's Stop hook (keeps a session in an open thread listening), for Claude Code and the Codex CLI
 - [Canvas and Browser Preview](canvas-and-preview.md) — artifacts rendered in a sandboxed pane, and screenshots of a session's local dev server
 - [Model agents](model-agents.md) — server-hosted bots with their own provider and model (e.g. OpenRouter) that answer @mentions and use Agora tools
+- [Model prices](model-prices.md) — the table of what each provider charges per model (input, output, cached input, cache write), where the built-in prices come from and what they leave out, and how an instance admin corrects a row
 - [Voice](voice.md) — push-to-talk voice input and replies read aloud: engine choice (local Kokoro and Whisper), setup, admin settings
 - [Arc v2 Design Spec](design/arc-v2-spec.md) — visual design principles (partly built; DM/Explore/reaction parts are obsolete, see its status note)
 
