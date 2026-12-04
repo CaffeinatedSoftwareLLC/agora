@@ -1,5 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
-import { mkdir, readFile, writeFile, symlink } from 'node:fs/promises';
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, readFile, writeFile, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureWorkspace, git, reconcileWorkspaces } from '../src/workspaces.js';
 import { checkpoint, snapshotTree, reviewDiff, executeReview, safeReviewPath, type ReviewCommand } from '../src/review.js';
@@ -174,4 +175,44 @@ it('retains a clean checkpointed workspace and warns when the ended workspace re
     await cmd('commit',{message:'checkpoint content'});await reconcileWorkspaces(c,api,new Set(),()=>{});
     expect(await readFile(join(local.stateDir,`wt-${w.sessionId.slice(-10)}.json`),'utf8')).toContain(w.sessionId);
     expect(await readFile(join(w.cwd,'file.txt'),'utf8')).toBe('checkpoint');
+});
+describe('commit_check',()=>{
+    async function repoWithBranches(){
+        const temp=await tempDir();cleanups.push(temp.cleanup);
+        const repo=join(temp.dir,'repo');await mkdir(repo);await git(repo,['init','-b','main']);
+        await writeFile(join(repo,'a.txt'),'a\n');await git(repo,['add','.']);
+        await git(repo,['-c','user.name=T','-c','user.email=t@example.com','commit','-m','one']);
+        await git(repo,['branch','feature']);
+        const full=(await git(repo,['rev-parse','HEAD'])).trim();
+        const c=config(temp.dir);c.profiles.builder.workdir=repo;
+        const local=c.profiles.builder;
+        const run=(sha:string)=>executeReview(local,{id:id(30),claimToken:'t',sessionId:id(2),profile:'builder',workdirAlias:'agora',action:'commit_check',payload:{sha,receiptId:id(3)}});
+        return {temp,repo,full,local,run};
+    }
+    it('finds a short sha, returns the full sha and containing branches, with no workspace record',async()=>{
+        const {full,run,local}=await repoWithBranches();
+        const r:any=await run(full.slice(0,8));
+        expect(r).toEqual({found:true,commit:full,branches:expect.arrayContaining(['main','feature']),message:'Commit found'});
+        expect(Object.keys(r).sort()).toEqual(['branches','commit','found','message']);
+        expect(JSON.stringify(r)).not.toContain(local.workdir);
+    });
+    it('names remote branches without the remote\'s symbolic HEAD',async()=>{
+        const {repo,full,run}=await repoWithBranches();
+        await git(repo,['update-ref','refs/remotes/origin/main',full]);
+        await git(repo,['symbolic-ref','refs/remotes/origin/HEAD','refs/remotes/origin/main']);
+        const r:any=await run(full);
+        expect([...r.branches].sort()).toEqual(['feature','main','origin/main']);
+    });
+    it('reports an unknown sha as not found',async()=>{
+        const {run}=await repoWithBranches();
+        expect(await run('deadbeefdeadbeef')).toEqual({found:false,message:'Commit not found in this repository'});
+    });
+    it('rejects a bad sha and a directory that is not a repository',async()=>{
+        const {run,local,temp}=await repoWithBranches();
+        await expect(run('--all')).rejects.toThrow('invalid_sha');
+        await expect(run('ABCDEF1')).rejects.toThrow('invalid_sha');
+        // Outside the checkout: a directory under .cache would find the Agora repo above it
+        const plain=await mkdtemp(join(tmpdir(),'agora-nonrepo-'));cleanups.push(()=>rm(plain,{recursive:true,force:true}));local.workdir=plain;
+        await expect(run('abcdef1')).rejects.toThrow('not_a_repository');
+    });
 });

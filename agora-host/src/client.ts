@@ -94,13 +94,14 @@ export class Client implements HostApi {
         return z.array(z.string()).parse(await this.request('POST', 'workspaces/reconcile', { sessionIds }));
     }
     async claimWorkspaceCommand(signal?: AbortSignal): Promise<ReviewCommand | null> {
-        const data = await this.request('GET', 'workspace-commands/next', undefined, signal);
+        const data = await this.request('GET', 'workspace-commands/next?caps=commit_check', undefined, signal);
         if (data === null) return null;
         return z.object({ id: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/), claimToken: z.string().min(10),
             sessionId: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/), profile: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/),
-            workdirAlias: z.string(), action: z.enum(['diff','discard','commit','merge','pr','restore','fork','pr_status']),
+            workdirAlias: z.string(), action: z.enum(['diff','discard','commit','merge','pr','restore','fork','pr_status','commit_check']),
             payload: z.object({ path: z.string().max(4096).optional(), offset: z.number().int().min(0).max(131072).optional(),
                 revision: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+                sha: z.string().regex(/^[0-9a-f]{7,64}$/).optional(), receiptId: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/).optional(),
                 message: z.string().max(2000).optional(), forkSessionId: z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/).optional(),
                 checkpoint: z.object({ sha:z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),ref:z.string().max(128) }).optional() }),
         }).parse(data);

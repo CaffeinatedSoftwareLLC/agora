@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup as cleanupRender, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../lib/api';
 import { useAuthStore } from '../../stores/authStore';
@@ -87,7 +87,7 @@ describe('receipts panel', () => {
   it('marks what the agent reported as unchecked and never as part of the grade', async () => {
     receipts = [receipt(1, { evidence: { run: null, selfReported: [{ sha: 'f'.repeat(40), tested: true, note: 'npm test: 412 passed' }] }, grade: 'unverified', gradeReason: 'no_run', basis: 'assumed' })];
     await mount();
-    expect(screen.getByText(/not checked, never changes the grade/)).toBeTruthy();
+    expect(screen.getByText(/its own word, never changes the grade/)).toBeTruthy();
     expect(screen.getByText(/commit fffffff, says tests passed/)).toBeTruthy();
   });
 
@@ -297,3 +297,64 @@ describe('review fixes', () => {
     expect(cards()[0].textContent).toContain('The post was edited after this was recorded.');
   });
 });
+
+describe('checking a reported commit on a host (U5)', () => {
+  const SHA7 = 'abc1234';
+  const FULL = SHA7 + 'f'.repeat(33);
+  const reported = (hostChecks?: Record<string, unknown>) => receipt(1, { grade: 'unverified', gradeReason: 'no_run', basis: 'assumed',
+    evidence: { run: null, selfReported: [{ sha: SHA7 }, { sha: SHA7, note: 'again' }], ...(hostChecks ? { hostChecks } : {}) } } as never);
+  const check = (over: object) => ({ status: 'found', sha: SHA7, commit: FULL, branches: ['main'], profile: 'codex', workdirAlias: 'agora',
+    requestedBy: 'owner', requestedAt: '2026-12-04T10:00:00Z', checkedAt: '2026-12-04T10:00:05Z', error: null, ...over });
+
+  it('offers one Check on a host per reported sha to the owner, sends it, and shows the queued state', async () => {
+    receipts = [reported()];
+    post.mockResolvedValue({ commandId: 'X', receipt: reported({ [SHA7]: check({ status: 'queued', commit: null, branches: [], checkedAt: null }) }) });
+    await mount();
+    const buttons = screen.getAllByRole('button', { name: /^Check on a host/ });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`/channels/${CH}/receipts/${receipts[0].id}/commit-check`, { sha: SHA7 }));
+    expect(await screen.findByText(`Checking commit ${SHA7} in codex's repository (agora)…`)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Check/ })).toBeNull();
+  });
+
+  it('says what a found commit does not prove, scopes not found to that repository, and names a failure', async () => {
+    receipts = [reported({ [SHA7]: check({}) })];
+    await mount();
+    expect(screen.getByText(`Commit ${SHA7} exists in codex's repository (agora), on main. That does not show it does what the claim says.`)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Check again/ })).toBeTruthy();
+    // The grade line is unchanged by it
+    expect(screen.getByTestId('grade-reason').textContent).toContain('Unverified: not from a hosted run');
+
+    useReceiptStore.getState().reset();
+    receipts = [reported({ [SHA7]: check({ status: 'not_found', commit: null, branches: [] }) })];
+    cleanupRender();
+    await mount();
+    expect(screen.getByText(`Commit ${SHA7} is not in codex's repository (agora). It may be in a clone that host does not have.`)).toBeTruthy();
+
+    useReceiptStore.getState().reset();
+    receipts = [reported({ [SHA7]: check({ status: 'failed', commit: null, branches: [], error: 'host_timeout' }) })];
+    cleanupRender();
+    await mount();
+    expect(screen.getByText(`Could not check commit ${SHA7} in codex's repository (agora): the host did not answer in time.`)).toBeTruthy();
+  });
+
+  it('a plain member sees the answer and no button; a refusal is said in plain words', async () => {
+    receipts = [reported({ [SHA7]: check({}) })];
+    viewAs('member');
+    await mount(false);
+    await waitFor(() => expect(screen.getByText(/exists in codex's repository/)).toBeTruthy());
+    expect(screen.queryByRole('button', { name: /Check/ })).toBeNull();
+
+    cleanupRender();
+    useReceiptStore.getState().reset();
+    clearViewerAuthority();
+    viewAs('owner');
+    receipts = [reported()];
+    post.mockRejectedValue(new ApiError(409, 'no_host'));
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: /^Check on a host/ }));
+    expect((await screen.findByRole('alert')).textContent).toBe('No agent host that can check commits is online for this channel.');
+  });
+});
+

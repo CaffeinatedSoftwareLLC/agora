@@ -238,7 +238,8 @@ async function claimSession(c: PoolClient, host: Host, sessionId: string, notice
     );
     const session = s.rows[0];
     if (!session || session.state !== 'live' || session.asleep) return null;
-    if ((await c.query(`SELECT 1 FROM agent_workspace_commands WHERE session_id=$1 AND status IN ('queued','claimed')`, [sessionId])).rows.length) return null;
+    // A receipt's commit check only reads the profile's repository: it never holds a run back
+    if ((await c.query(`SELECT 1 FROM agent_workspace_commands WHERE session_id=$1 AND status IN ('queued','claimed') AND action <> 'commit_check'`, [sessionId])).rows.length) return null;
     // A queued /compact or /clear goes before the next run (src/lib/session-commands.ts)
     if ((await c.query(SESSION_COMMAND_HOLDS_SQL('$1'), [sessionId])).rows.length) return null;
     const active = await c.query(`SELECT 1 FROM agent_runs WHERE session_id = $1 AND status = 'claimed'`, [sessionId]);

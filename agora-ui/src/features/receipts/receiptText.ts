@@ -1,5 +1,5 @@
 import { ApiError } from '../../lib/api';
-import type { Grade, Receipt, ReceiptKind, VerdictResult } from '../../lib/contracts/receipts';
+import type { Grade, HostCheck, Receipt, ReceiptKind, VerdictResult } from '../../lib/contracts/receipts';
 
 /**
  * Plain words for the receipts ledger (docs/receipts.md). Everything here describes what Agora
@@ -122,3 +122,50 @@ export function disputeNote(content: string | null): string {
   const at = (content ?? '').indexOf(marker);
   return at >= 0 ? (content ?? '').slice(at + marker.length) : '';
 }
+
+const CHECK_FAILURES: Record<string, string> = {
+  host_timeout: 'the host did not answer in time',
+  host_did_not_claim: 'no host picked the check up',
+  not_a_repository: "the profile's folder is not a Git repository",
+  invalid_sha: 'the sha is not valid',
+  binding_or_authority_changed: 'the session moved or your permission changed',
+  workspace_mapping_changed: "the profile's folder changed on the host",
+};
+
+/**
+ * What an agent host said about a reported commit, in a sentence (src/lib/commit-check.ts). Always
+ * scoped to the repository it looked in: "not found" there is not "does not exist".
+ */
+export function hostCheckText(c: HostCheck): string {
+  const where = c.profile ? `${c.profile}'s repository${c.workdirAlias ? ` (${c.workdirAlias})` : ''}` : "the host's repository";
+  const sha = (c.commit ?? c.sha).slice(0, 7);
+  switch (c.status) {
+    case 'queued': return `Checking commit ${sha} in ${where}…`;
+    case 'found': {
+      const on = c.branches.length ? `on ${c.branches.join(', ')}` : 'on no branch';
+      return `Commit ${sha} exists in ${where}, ${on}. That does not show it does what the claim says.`;
+    }
+    case 'not_found': return `Commit ${sha} is not in ${where}. It may be in a clone that host does not have.`;
+    default: return `Could not check commit ${sha} in ${where}: ${CHECK_FAILURES[c.error ?? ''] ?? 'the host reported an error'}.`;
+  }
+}
+
+const COMMIT_CHECK_ERRORS: Record<string, string> = {
+  no_host: 'No agent host that can check commits is online for this channel.',
+  session_busy: "That agent's host is already running a command for its session. Try again in a moment.",
+  sha_not_reported: 'Only a commit the agent reported can be checked.',
+  not_a_claim: 'Only a claim has reported commits to check.',
+  receipt_not_found: 'That receipt is gone. Reload the thread.',
+};
+
+/** Why a commit check was not queued, in a sentence. */
+export function commitCheckErrorText(err: unknown): string {
+  if (err instanceof ApiError) {
+    if (COMMIT_CHECK_ERRORS[err.code]) return COMMIT_CHECK_ERRORS[err.code];
+    if (err.status === 403) return 'Only the owner and the people they allow to direct agents can ask a host to check.';
+    if (err.status === 429) return 'Too many requests. Wait a moment and try again.';
+    return `The check was not started (${err.code}).`;
+  }
+  return 'Could not reach the server. Try again.';
+}
+

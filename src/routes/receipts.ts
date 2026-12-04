@@ -6,6 +6,7 @@ import { asService } from '../lib/agent-sessions';
 import { postNotice, threadReplyCounted, type Notice } from '../lib/agent-runs';
 import { planNotice, PLAN_OWNER_SQL, WAKE_AUTH_SQL } from '../lib/provider-terms';
 import { sanitizeMessageText } from '../lib/sanitize-text';
+import { expireStaleChecks, pickTarget, queueCheck } from '../lib/commit-check';
 import {
     RECEIPT_KINDS, attachEvidence, listChannelReceipts, listThreadReceipts, readReceipt, receiptUpdate, setVerdict, settleFinishedRuns,
     type Receipt, type SelfReport,
@@ -19,7 +20,9 @@ import {
  * - the owner or a director gives a verdict (`accepted` or `disputed`); a dispute posts a
  *   message in the thread and wakes the claiming agent, under the same rule as any wake by a
  *   person (a plan-owned agent wakes for its plan owner only, src/lib/provider-terms.ts);
- * - a claim's own author attaches self-reported evidence, which never changes the grade.
+ * - a claim's own author attaches self-reported evidence, which never changes the grade;
+ * - the owner or a director asks an agent host whether a reported commit exists in its repository
+ *   (src/lib/commit-check.ts); the answer is kept beside the grade, never in it.
  */
 
 const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
@@ -258,5 +261,48 @@ export async function receiptRoutes(app: FastifyInstance) {
         if (!updated) return reply.status(409).send({ error: 'evidence_full' });
         emit(request, [receiptUpdate(updated)]);
         return reply.send({ receipt: updated });
+    });
+
+    // POST /channels/:id/receipts/:receiptId/commit-check { sha, sessionId? } → 202 { commandId, receipt }
+    // Ask an agent host whether a commit the claim's author reported exists in its profile's repository.
+    app.post('/channels/:id/receipts/:receiptId/commit-check', {
+        schema: {
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            body: {
+                type: 'object', additionalProperties: false, required: ['sha'],
+                properties: { sha: { type: 'string', pattern: '^[0-9a-f]{7,64}$' }, sessionId: ID },
+            },
+        },
+    }, async (request, reply) => {
+        const { id: channelId, receiptId } = request.params as any;
+        const body = request.body as { sha: string; sessionId?: string };
+        const userId = request.userId;
+        const db = request.dbClient!;
+        const access = await canViewChannel(db, channelId, userId, !!request.isBot);
+        if (!access.allowed) return reply.status(403).send({ error: 'Channel access denied' });
+        // It runs on someone's machine: the owner's or a director's request, never an agent's
+        if (request.isBot) return reply.status(403).send({ error: 'people_only' });
+        if (!await stampAuthority(db, channelId, userId, false)) return reply.status(403).send(await cannotDirect(db, channelId, userId));
+
+        const receipt = await readReceipt(db, receiptId, channelId);
+        if (!receipt) return reply.status(404).send({ error: 'receipt_not_found' });
+        if (receipt.kind !== 'claim') return reply.status(400).send({ error: 'not_a_claim' });
+        // Only a sha the claim's author reported: this checks their word, it is not a general repository probe
+        const reported = (receipt.evidence?.selfReported as SelfReport[] | undefined ?? []).some(r => r.sha === body.sha);
+        if (!reported) return reply.status(400).send({ error: 'sha_not_reported' });
+
+        const notices: Notice[] = [];
+        const result = await asService(db, async () => {
+            notices.push(...await expireStaleChecks(db, { sessionId: body.sessionId }));
+            const target = await pickTarget(db, receipt, body.sessionId);
+            if (!target) return { status: 409, body: { error: 'no_host' } };
+            notices.push(...await expireStaleChecks(db, { sessionId: target.sessionId }));
+            const queued = await queueCheck(db, receipt, body.sha, target, userId);
+            if ('busy' in queued) return { status: 409, body: { error: 'session_busy' } };
+            if (queued.receipt) notices.push(receiptUpdate(queued.receipt));
+            return { status: 202, body: { commandId: queued.commandId, receipt: queued.receipt } };
+        });
+        emit(request, notices);
+        return reply.status(result.status).send(result.body);
     });
 }

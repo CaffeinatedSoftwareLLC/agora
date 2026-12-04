@@ -200,3 +200,25 @@ describe('the session command loop', () => {
         expect(s.sent).toHaveLength(0);
     });
 });
+describe('commit_check while the session is running', () => {
+    it('runs a commit_check for an active session instead of refusing it', async () => {
+        vi.useRealTimers();
+        const sent: Array<{ success: boolean; result: any }> = [];
+        let n = 0; let scheduler!: Scheduler;
+        const cmd = { id: id(40), claimToken: 'claim-token', sessionId: id(2), profile: 'builder', workdirAlias: 'agora', action: 'commit_check', payload: { sha: 'abcdef1', receiptId: id(3) } };
+        const api: Partial<HostApi> = {
+            claim: vi.fn(async () => { await new Promise(r => setTimeout(r, 50)); return null; }),
+            claimWorkspaceCommand: vi.fn(async () => { if (n++ === 0) return cmd as any; void scheduler.stop(); return null; }),
+            workspaceCommandResult: vi.fn(async (_c, success, result) => { sent.push({ success, result }); }),
+            claimPreview: vi.fn(async () => { throw new HttpError(404); }), claimGithubCommand: vi.fn(async () => { throw new HttpError(404); }),
+            claimSessionCommand: vi.fn(async () => { throw new HttpError(404); }),
+        };
+        scheduler = new Scheduler(config(), api as HostApi, { start: vi.fn() } as any, { now: () => Date.now(), tickMs: 10, commandPollMs: 5 });
+        (scheduler as any).active.set(id(2), { done: Promise.resolve() });
+        await scheduler.run();
+        // Executed (not refused as busy): a result carrying found/message, or a commit_check error code
+        expect(sent).toHaveLength(1);
+        expect(sent[0].result.error).not.toBe('session_busy_or_profile_unavailable');
+        expect(sent[0].success || /^(not_a_repository|commit_check_failed)$/.test(sent[0].result.error)).toBe(true);
+    });
+});

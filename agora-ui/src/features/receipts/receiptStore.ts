@@ -22,6 +22,8 @@ interface ReceiptState {
   /** After a socket reconnect: events may have been missed. */
   reloadLoaded: () => void;
   giveVerdict: (channelId: string, receiptId: string, verdict: VerdictValue, note?: string) => Promise<VerdictResult>;
+  /** Ask an agent host whether a reported commit exists (U5, docs/receipts.md). */
+  checkCommit: (channelId: string, receiptId: string, sha: string) => Promise<void>;
   reset: () => void;
 }
 
@@ -101,6 +103,11 @@ export const useReceiptStore = create<ReceiptState>((set, get) => ({
     // The event does the same, but the person who pressed the button should not wait for it
     get().applyUpdate({ channelId, threadId: result.receipt.threadId, receipt: result.receipt });
     return result;
+  },
+
+  checkCommit: async (channelId, receiptId, sha) => {
+    const result = await api.post<{ commandId: string; receipt: Receipt | null }>(`/channels/${channelId}/receipts/${receiptId}/commit-check`, { sha });
+    if (result.receipt) get().applyUpdate({ channelId, threadId: result.receipt.threadId, receipt: result.receipt });
   },
 
   reset: () => { requests.clear(); set({ byThread: new Map(), errors: new Map(), loading: new Set(), channelByThread: new Map() }); },

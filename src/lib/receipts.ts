@@ -783,6 +783,39 @@ export async function setVerdict(db: any, input: { receiptId: string; channelId:
     return updated.rows.length > 0 ? readReceipt(db, input.receiptId) : null;
 }
 
+/**
+ * An agent host's answer to "does this reported commit exist?" (src/lib/commit-check.ts), kept under
+ * `evidence.hostChecks[<sha as reported>]`. Scoped to one profile's repository on one host: `not_found`
+ * means not in that repository, not that the commit does not exist. Never an input to the grade.
+ */
+export interface HostCheck {
+    status: 'queued' | 'found' | 'not_found' | 'failed';
+    sha: string;
+    /** The full sha the host resolved, when found. */
+    commit: string | null;
+    /** Branches containing it in that repository (at most 20), when found. */
+    branches: string[];
+    profile: string | null;
+    workdirAlias: string | null;
+    requestedBy: string | null;
+    requestedAt: string | null;
+    checkedAt: string | null;
+    error: string | null;
+}
+
+/** Write one host check onto a claim, with a history entry. Runs as the service role; propagates errors. */
+export async function recordHostCheck(db: any, receiptId: string, sha: string, check: HostCheck): Promise<Receipt | null> {
+    const entry = { type: 'host_check', at: new Date().toISOString(), sha, status: check.status, ...(check.error ? { error: check.error } : {}) };
+    const updated = await db.query(
+        `UPDATE thread_receipts
+         SET evidence = jsonb_set(evidence, '{hostChecks}', COALESCE(evidence->'hostChecks', '{}'::jsonb) || jsonb_build_object($2::text, $3::jsonb)),
+             history = history || $4::jsonb, updated_at = NOW()
+         WHERE id = $1 AND kind = 'claim' RETURNING id`,
+        [receiptId, sha, JSON.stringify(check), JSON.stringify([entry])]
+    );
+    return updated.rows.length > 0 ? readReceipt(db, receiptId) : null;
+}
+
 export interface SelfReport { sha?: string; paths?: string[]; tested?: boolean; note?: string }
 
 /**
