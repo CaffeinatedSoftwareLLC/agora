@@ -113,7 +113,7 @@ it('says in its own chrome that this is the agent\'s terminal, not the owner\'s 
 it('explains a refusal without saying whether the session exists', async () => {
   get.mockRejectedValue(new ApiError(404, 'not_found'));
   renderPage();
-  expect(await screen.findByTestId('live-blocked')).toHaveTextContent('Only the server owner and people who can direct agents');
+  expect(await screen.findByTestId('live-blocked')).toHaveTextContent('Only the owner of the agent');
   expect(sockets).toHaveLength(0);
 });
 
@@ -205,7 +205,7 @@ it('shows the owner that they have the controls while messages are held, and a l
 
 it('a watcher has no way to type, resize or take the keyboard, and the page says so', async () => {
   const s = await connect({ role: 'watcher' });
-  expect(screen.getByTestId('live-readonly')).toHaveTextContent('Only the server owner can type here');
+  expect(screen.getByTestId('live-readonly')).toHaveTextContent("Only this terminal's owner can type here");
   expect(screen.queryByTestId('live-take')).toBeNull();
   type(terms[0], 'rm -rf /\r');
   // Even if the widget produced data, nothing is emitted by a watcher's page

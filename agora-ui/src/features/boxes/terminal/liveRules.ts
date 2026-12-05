@@ -53,7 +53,7 @@ export const liveExitText = (reason: string | null | undefined) => (reason && EX
 
 const SOCKET_ERRORS: Record<string, string> = {
   too_many_viewers: 'Too many pages are open on this terminal. Close one and reconnect.',
-  forbidden: 'There is no live terminal here that you may watch. Only the server owner and people who can direct agents in the channel can.',
+  forbidden: 'There is no live terminal here that you may watch. Only the owner of the agent\'s box sees its terminal.',
   origin_not_allowed: 'Open the terminal from this site\'s own pages.',
   'Authentication required': 'Sign in again, then open the terminal.',
   token_expired: 'Your Agora session ended. Sign in again.',
@@ -62,7 +62,7 @@ export const liveSocketError = (message: string) => SOCKET_ERRORS[message] ?? 'T
 
 export function liveInfoError(err: unknown): string {
   return err instanceof ApiError && (err.status === 403 || err.status === 404)
-    ? 'There is no live terminal here that you may watch. Only the server owner and people who can direct agents in the channel can.'
+    ? 'There is no live terminal here that you may watch. Only the owner of the agent\'s box sees its terminal.'
     : 'Could not reach Agora.';
 }
 

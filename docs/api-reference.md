@@ -1503,9 +1503,13 @@ Error codes the UI maps to sentences: `forbidden`, `box_not_found`, `box_deleted
   "repos": ["acme/web"], "cpus": 2, "memoryMb": 4096, "pids": 1024,
   "lastError": null, "lastSeenAt": null, "createdAt": "...", "deletedAt": null, "volumePurgeAfter": null,
   "policies": [{ "channelId": "01HYX...", "autoPush": true, "autoPr": false }],
-  "loginError": null, "loginBlockedHosts": []
+  "loginError": null, "loginBlockedHosts": [],
+  "ownerId": "01HYX...", "ownerName": "ada"
 }
 ```
+
+- `ownerId`, `ownerName`: whose box it is ([agent-boxes.md](agent-boxes.md#whose-box-it-is)): the one person who opens its terminals and decides its edge requests. The server owner, unless the box was given to a member. `null` for a box with no owner (that person left the server, was suspended or is gone): nobody opens its terminals, and its edge requests go to the server owner.
+- `ownerWipePending`: the box changed hands and its wipe is not done yet; its terminals stay closed until then.
 
 - `state` is what boxd last saw (`creating`, `running`, `stopped`, `failed`, `deleted`); `desiredState` is what the owner asked for.
 - `loginState`: `none`, `pending` (a login is open), `logged_in`, `failed`.
@@ -1528,6 +1532,7 @@ Error codes the UI maps to sentences: `forbidden`, `box_not_found`, `box_deleted
 - `name`: `^[a-z0-9][a-z0-9_-]*$`, up to 32; it is the bot's username and the profile's name, so it must be free among users, bots and profiles (`409 name_taken`).
 - `adapter`: `claude`, `codex`, `opencode` or `devin` (the box adapter registry, `src/lib/boxes/adapters.ts`). `auth`: `subscription` (log in with **Log in**) or `api_key` with `apiKey` (stored encrypted; the box gets it as `ANTHROPIC_API_KEY`, `CODEX_API_KEY` or `OPENROUTER_API_KEY`). The default is the adapter's first mode: `subscription` for Claude and Codex; opencode signs in only with an OpenRouter key (`400 auth_not_supported` for `subscription`) and needs `model`, its OpenRouter model ID (`400 model_required`); Devin signs in only with the owner's own Devin login (`400 auth_not_supported` for `api_key`).
 - `homeChannelId`: a channel of this server. The box's bot gets access to it; edge request cards and box notices go there.
+- `ownerId` (optional): a member of this server to give the box to; the caller when left out. `400 unknown_owner` for someone who is not a person with an active account in this server; `409 subscription_box_owner` for anyone but the server owner on a `subscription` box. `PATCH /boxes/:boxId` takes `ownerId` too, with `confirm` set to the box's name (`400 confirm_required` without it): giving an existing box to someone else resets it in the same request (`pendingAction: "reset"`, `ownerWipePending: true`), ends its open terminals and clears its auto-allow settings and unused approvals. The same owner again changes nothing.
 - `repos`: up to 20 `owner/repo` on github.com.
 
 Creates the bot (with access to the home channel), the box host (no usable token yet), the profile, the box row with the adapter's default allowlist, and the repos. No token is returned: boxd mints the host and bot tokens when it creates the container.
@@ -1557,7 +1562,7 @@ Creates the bot (with access to the home channel), the box host (no usable token
 
 ### PUT /boxes/:boxId/policies/:channelId
 
-**Auth:** server owner. Body `{ "autoPush": boolean, "autoPr": boolean }`: pushes (never to the default branch, never deletes or tags) and pull requests from this box in that channel are allowed without a card. **Response** `200` `{ "policy": { "channelId", "autoPush", "autoPr" } }`.
+**Auth:** the box's owner (`ownerId`), or the server owner for a box with no owner. The channel must be one the caller can see; any other is `400 unknown_channel`. Body `{ "autoPush": boolean, "autoPr": boolean }`: pushes (never to the default branch, never deletes or tags) and pull requests from this box in that channel are allowed without a card. **Response** `200` `{ "policy": { "channelId", "autoPush", "autoPr" } }`.
 
 ### Logging the box's CLI in
 
@@ -1567,7 +1572,7 @@ Creates the bot (with access to the home channel), the box host (no usable token
 - `GET /boxes/:boxId/login` → `200 { "login": { "id", "status", "verificationUrl", "userCode", "error", "expiresAt", "blockedHosts" } | null }`, the latest one. `status`: `requested`, `claimed`, `awaiting_user` (Codex: open `verificationUrl`, enter `userCode`), `awaiting_code` (Claude: open `verificationUrl`, paste the code it shows), `code_sent`, `succeeded`, `failed`, `expired`, `cancelled`. `blockedHosts`: the CLI provider's domains the edge refuses this box right now (a pending card, or denied in the last 24 hours), while the login runs or after it failed on one; the login can't finish until the owner allows them. A login the CLI failed or timed out on while such a domain was blocked has `error: "needs_domain"`.
 - `POST /boxes/:boxId/login/code` `{ "code" }` → `200 { "login" }`: the code for a login in `awaiting_code` (`409 no_login_awaiting_code` otherwise). Stored encrypted until the host reads it, once.
 - `DELETE /boxes/:boxId/login` → `204`: cancel the open login.
-- **The terminal** ([box-terminal.md](box-terminal.md)); the server owner on a browser session only (a bot, host or box token gets `403`). `PATCH /boxes/:boxId` also takes `terminalIdleMinutes` (1–240), `terminalMaxHours` (1–24) and `terminalRateKbps` (16–8192), shown on every box.
+- **The terminal** ([box-terminal.md](box-terminal.md)); the box's owner on a browser session only (a bot, host or box token gets `403`). The status, the session list and ending an open terminal also answer the server owner of a box that is someone else's (`canOpen: false` in the status, with `noOwner` or `wipePending` when that is why nobody can open one); a ticket never does. `PATCH /boxes/:boxId` also takes `terminalIdleMinutes` (1–240), `terminalMaxHours` (1–24) and `terminalRateKbps` (16–8192), shown on every box.
   - `GET /boxes/:boxId/terminal` → `200 { "box", "supported", "hostConnected", "running", "open": { "id", "openedByName", "openedAt", "mine" } | null, "activeRun", "limits": { "idleMinutes", "maxHours", "rateKbps" }, "ticketTtlSeconds" }`. `supported: false`: the box's terminal relay never reported protocol 2 (an older box image).
   - `POST /boxes/:boxId/terminal/ticket` `{ "password", "takeover"? }` → `200 { "ticket", "expiresInSeconds": 30, "activeRun" }`. Needs a cookie session with `Origin` and `X-CSRF-Token` (`403 cookie_session_required`, `origin_not_allowed`, `csrf_failed`), the owner's password (`403 reauth_failed`, `429 too_many_attempts`), a running, connected box (`409 box_not_running`, `box_needs_update`, `box_not_ready`) and no terminal open (`409 terminal_in_use` with who and since; with `takeover: true` the open one is closed first). The ticket is single use, lasts 30 seconds and is bound to the person, the browser session and the box.
   - `DELETE /boxes/:boxId/terminal` → `204`: close the open terminal.
@@ -1584,7 +1589,7 @@ The URL, the device code and the pasted code are deleted when the login ends. Th
 
 ### POST /box-edge-requests/:requestId
 
-**Auth:** server owner. Body `{ "decision": "allow" | "deny" | "always" | "wildcard" }`. Decides a pending domain, push or pull request card (`system_event` `box_edge_request`). `allow` approves once (usable for 30 minutes) and, for a domain, adds it to the box's allowlist; `always` also turns on auto-push or auto-PR for the box in its home channel. `wildcard` (domain cards only) adds the card's `systemData.wildcard` instead, `*.` plus the host's registrable domain (`eu.files.example.org` → `*.example.org`; never one that covers another public suffix, [agent-boxes.md](agent-boxes.md) §4.2.2), and allows the box's other pending cards it covers; the server computes the entry from the stored host, so the body never names it. A host with no wider name to offer (`example.com`, `evil.github.io`, `sts.amazonaws.com`) gets `400 no_wildcard`. The card is updated (`MessageUpdate`). **Response** `200` `{ "status": "allowed" | "denied" | "expired" }`; `409 already_decided` if it was decided.
+**Auth:** the box's owner (`ownerId`), or the server owner for a box with no owner; `403 forbidden` for anyone else, the server owner included when the box is someone else's. Body `{ "decision": "allow" | "deny" | "always" | "wildcard" }`. Decides a pending domain, push or pull request card (`system_event` `box_edge_request`). `allow` approves once (usable for 30 minutes) and, for a domain, adds it to the box's allowlist; `always` also turns on auto-push or auto-PR for the box in its home channel. `wildcard` (domain cards only) adds the card's `systemData.wildcard` instead, `*.` plus the host's registrable domain (`eu.files.example.org` → `*.example.org`; never one that covers another public suffix, [agent-boxes.md](agent-boxes.md) §4.2.2), and allows the box's other pending cards it covers; the server computes the entry from the stored host, so the body never names it. A host with no wider name to offer (`example.com`, `evil.github.io`, `sts.amazonaws.com`) gets `400 no_wildcard`. The card is updated (`MessageUpdate`). **Response** `200` `{ "status": "allowed" | "denied" | "expired" }`; `409 already_decided` if it was decided.
 
 ### PUT /servers/:serverId/github-credential · GET · DELETE
 

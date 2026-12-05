@@ -247,6 +247,8 @@ const BOX_ERRORS: Record<string, string> = {
   forbidden: 'Only the server owner can do this.',
   verification_url_not_allowed: 'The box sent a sign-in link that is not on the provider’s own site, so it was not shown.',
   name_taken: 'An agent with that name already exists.',
+  unknown_owner: 'The owner must be a person who is a member of this server.',
+  subscription_box_owner: 'A box on a subscription login is yours. Only a box on an API key can be given to someone else.',
   confirm_required: 'Type the box\'s name exactly to confirm.',
   box_deleted: 'This box is deleted. Restore it first.',
   box_not_found: 'That box no longer exists.',

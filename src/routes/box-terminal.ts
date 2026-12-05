@@ -1,5 +1,5 @@
-import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { isServerOwner } from '../lib/direct-agents';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { asService } from '../lib/agent-sessions';
 import { originAllowed, originSchemeMatches, sessionTokenFromHeaders } from '../auth/session-cookie';
 import { verifyToken } from '../auth/tokens';
@@ -34,16 +34,22 @@ async function serve(request: FastifyRequest, reply: FastifyReply, fn: (db: any)
     return out.body === undefined ? reply.status(out.status).send() : reply.status(out.status).send(out.body);
 }
 
-/** The box's row for the terminal if the caller owns its server, else the refusal to return. */
-async function ownedShellBox(request: FastifyRequest, db: any): Promise<{ box: any } | { refusal: Out }> {
+/**
+ * The box's row for the terminal if the caller is the box's owner (src/lib/boxes/owner.ts), else the
+ * refusal to return. Only the box's owner opens a terminal. With `record`, the server's owner is let
+ * through as well: they see that a terminal is open and its history, and can end it, without ever
+ * seeing the screen.
+ */
+async function ownedShellBox(request: FastifyRequest, db: any, record = false): Promise<{ box: any } | { refusal: Out }> {
     if (!request.userId || request.isBot) return { refusal: { status: 403, body: { error: 'forbidden' } } };
     const { boxId } = request.params as { boxId: string };
     const box = await shellBox(db, boxId);
     // "No such box" and "not your box" answer the same, so the route is not a way to find boxes
     const notFound: Out = { status: 404, body: { error: 'box_not_found' } };
     if (!box) return { refusal: notFound };
-    if (!await isServerOwner(db, box.server_id.trim(), request.userId)) {
-        // A member, a director or another server's owner asked: on the record (once a minute per
+    const mine = box.owner_id?.trim() === request.userId.trim();
+    if (!mine && !(record && await isServerOwner(db, box.server_id.trim(), request.userId))) {
+        // A member, a director, another server's owner, or this server's owner for a box they gave away asked: on the record (once a minute per
         // person and box), with no detail back
         await shellRefusal(db, {
             serverId: box.server_id.trim(), actorId: request.userId.trim(), boxId: box.id.trim(), code: 'not_owner',
@@ -57,7 +63,7 @@ async function ownedShellBox(request: FastifyRequest, db: any): Promise<{ box: a
 export async function boxTerminalRoutes(app: FastifyInstance) {
     // GET /boxes/:boxId/terminal → what Settings needs to show the button and who has a terminal open
     app.get('/boxes/:boxId/terminal', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
-        const owned = await ownedShellBox(request, db);
+        const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         const box = owned.box;
         const open = await openSessionOf(db, box.id.trim());
@@ -66,6 +72,11 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
             body: {
                 protocol: SHELL_PROTOCOL,
                 box: { id: box.id.trim(), name: box.name, adapter: box.adapter },
+                // Only the box's owner opens its terminal; the server's owner sees this record of it
+                canOpen: box.owner_id?.trim() === request.userId!.trim(),
+                // Why nobody can: the box has no owner, or it is being wiped after a change of owner
+                noOwner: !box.owner_id && !box.owner_wipe_owed_at,
+                wipePending: !!box.owner_wipe_owed_at,
                 // supported: the box's agora-host has spoken the terminal protocol at least once.
                 // An older box image never has: it needs its update first.
                 supported: Number(box.shell_protocol) >= SHELL_PROTOCOL,
@@ -136,7 +147,7 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
 
     // DELETE /boxes/:boxId/terminal → 204: end the open terminal, if any
     app.delete('/boxes/:boxId/terminal', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
-        const owned = await ownedShellBox(request, db);
+        const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         const open = await openSessionOf(db, owned.box.id.trim());
         if (open) await shellHub()?.close(open.id, 'closed_by_owner');
@@ -145,7 +156,7 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
 
     // GET /boxes/:boxId/terminal/sessions → { sessions }: the owner's record (who, when, how long, bytes)
     app.get('/boxes/:boxId/terminal/sessions', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
-        const owned = await ownedShellBox(request, db);
+        const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         return { status: 200, body: { sessions: await recentSessions(db, owned.box.id.trim()) } };
     }));

@@ -140,7 +140,10 @@ export class DbBoxStore implements BoxStore {
     // or the action is never cleared and boxd redoes it every pass (found on a real stack)
     async clearAction(boxId: string, action: PendingAction, requestedAt: Date | null): Promise<void> {
         await this.db.query(
-            `UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, updated_at = NOW()
+            // A reset that was asked for at or after a change of owner is the wipe that change owed (migration 107)
+            `UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, updated_at = NOW(),
+                    owner_wipe_owed_at = CASE WHEN pending_action::text = 'reset' AND date_trunc('milliseconds', owner_wipe_owed_at) <= date_trunc('milliseconds', $3::timestamptz)
+                                              THEN NULL ELSE owner_wipe_owed_at END
              WHERE id = $1 AND pending_action = $2
                AND date_trunc('milliseconds', action_requested_at) IS NOT DISTINCT FROM date_trunc('milliseconds', $3::timestamptz)`,
             [boxId, action, requestedAt]

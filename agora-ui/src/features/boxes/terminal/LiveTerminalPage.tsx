@@ -16,7 +16,7 @@ import { liveExitText, liveInfoError, liveNoteText, liveSocketError, liveStateLa
  * owner's box terminal. This is the AGENT's terminal: its interactive CLI, running in its box as the
  * agent's own user. The page says so, in its own chrome, where nothing the screen prints can reach.
  *
- * Everyone who may watch (the server owner, and people who can direct agents in the channel) sees the
+ * Every page the box's owner has open (nobody else may watch a boxed agent's terminal) sees the
  * same screen, at the one size the owner's page last set, letterboxed. Only the owner can type, and
  * only after a deliberate confirmation the first time in a session that says the agent sees whatever
  * is typed. A watcher's page has no way to send a byte: it never emits input or a resize, and the
@@ -209,7 +209,7 @@ export function LiveTerminalPage() {
           {youHaveControls && <p className="border-b border-border bg-primary/10 px-4 py-2 text-xs" role="status" data-testid="live-controls">You have the controls. Chat messages to {name} are held while you type and delivered when you stop for a few seconds.</p>}
           {!youHaveControls && controls.held && controls.reason === 'wake_limit' && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-limit">{name} has reached its wake limit: chat messages to it are held until you lift the limit in Settings → Agents.</p>}
           {!youHaveControls && controls.held && controls.reason === 'token_limit' && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-token-limit">{name} has used its token limit: chat messages to it are held until you lift the limit in Settings → Agents.</p>}
-          {role === 'watcher' && <p className="border-b border-border bg-surface px-4 py-2 text-xs text-text-muted" data-testid="live-readonly">You are watching. Only the server owner can type here.</p>}
+          {role === 'watcher' && <p className="border-b border-border bg-surface px-4 py-2 text-xs text-text-muted" data-testid="live-readonly">You are watching. Only this terminal&apos;s owner can type here.</p>}
           {role === 'owner' && !typing && !confirming && phase === 'live' && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs">
               <span>You are watching. Typing is off until you take the keyboard.</span>

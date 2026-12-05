@@ -73,8 +73,22 @@ describe('edge request card', () => {
   it.each(['dir', 'member'])('shows no buttons to a non-owner (%s)', async who => {
     viewAs(who);
     render(<EdgeRequestCard message={card('pending')} />);
-    expect(await screen.findByText('The server owner decides.')).toBeInTheDocument();
+    expect(await screen.findByText("The box's owner decides.")).toBeInTheDocument();
     expect(buttons()).toEqual([]);
+  });
+
+  it('a card that names its owner shows the buttons to that person only, not to the server owner', async () => {
+    // The box was given to a member: they decide, and the server's owner does not
+    viewAs('member');
+    const { unmount } = render(<EdgeRequestCard message={card('pending', { ownerId: 'member' })} />);
+    await waitFor(() => expect(buttons()).toEqual(['Allow', 'Always allow from this box here', 'Deny']));
+    unmount();
+    viewAs('owner');
+    render(<EdgeRequestCard message={card('pending', { ownerId: 'member' })} />);
+    expect(await screen.findByText("The box's owner decides.")).toBeInTheDocument();
+    expect(buttons()).toEqual([]);
+    // Who decides came with the card: no lookup of the channel's directors
+    expect(get).not.toHaveBeenCalled();
   });
 
   it.each([['allowed', 'ALLOWED'], ['denied', 'DENIED'], ['expired', 'EXPIRED'], ['used', 'DONE'], ['unknown', 'OUTCOME UNKNOWN'], ['changed', 'DIFFERENT COMMIT']])(

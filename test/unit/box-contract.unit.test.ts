@@ -152,7 +152,9 @@ describe('edge request subjects', () => {
     it('the card carries the fixed system_data shape', () => {
         const card = edgeCard({ id: `${BOX} `, box_id: OTHER, kind: 'push', subject: push, status: 'pending' }, 'alpha');
         expect(card.content).toBe(`Box **alpha** wants to ${describeRequest('push', push)}. waits for the owner.`);
-        expect(card.systemData).toEqual({ requestId: BOX, boxId: OTHER, boxName: 'alpha', kind: 'push', status: 'pending', summary: describeRequest('push', push), subject: push, canAlways: true });
+        expect(card.systemData).toEqual({ requestId: BOX, boxId: OTHER, boxName: 'alpha', kind: 'push', status: 'pending', summary: describeRequest('push', push), subject: push, canAlways: true, ownerId: null });
+        // The box's owner, who decides the request, when the caller knows them
+        expect(edgeCard({ id: BOX, box_id: OTHER, kind: 'push', subject: push, status: 'pending' }, 'alpha', `${OTHER} `).systemData.ownerId).toBe(OTHER);
         expect(edgeCard({ id: BOX, box_id: OTHER, kind: 'domain', subject: { host: 'a.io' }, status: 'allowed' }, 'alpha').systemData.canAlways).toBe(false);
     });
 });
