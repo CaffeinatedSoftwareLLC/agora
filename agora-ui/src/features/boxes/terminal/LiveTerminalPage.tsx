@@ -205,10 +205,11 @@ export function LiveTerminalPage() {
 
       {live && (
         <>
-          {liveNoteText(note) && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-note">{liveNoteText(note)}</p>}
+          {liveNoteText(note, info?.delivery) && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-note">{liveNoteText(note, info?.delivery)}</p>}
           {typing && <p className="border-b border-danger/40 bg-danger/10 px-4 py-1 text-xs font-semibold text-danger" role="status" data-testid="live-typing-warning">The agent sees everything typed here. Never type a password, token or login code.</p>}
           {youHaveControls && <p className="border-b border-border bg-primary/10 px-4 py-2 text-xs" role="status" data-testid="live-controls">You have the controls. Chat messages to {name} are held while you type and delivered when you stop for a few seconds.</p>}
           {!youHaveControls && controls.held && controls.reason === 'wake_limit' && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-limit">{name} has reached its wake limit: chat messages to it are held until you lift the limit in Settings → Agents.</p>}
+          {!youHaveControls && controls.held && controls.reason === 'token_limit' && <p className="border-b border-warn/40 bg-warn/10 px-4 py-2 text-xs text-warn" role="status" data-testid="live-token-limit">{name} has used its token limit: chat messages to it are held until you lift the limit in Settings → Agents.</p>}
           {role === 'watcher' && <p className="border-b border-border bg-surface px-4 py-2 text-xs text-text-muted" data-testid="live-readonly">You are watching. Only this terminal&apos;s owner can type here.</p>}
           {role === 'owner' && !typing && !confirming && phase === 'live' && (
             <div className="flex flex-wrap items-center gap-2 border-b border-border bg-surface px-4 py-2 text-xs">
@@ -223,7 +224,8 @@ export function LiveTerminalPage() {
                 <li>Whatever you type here, the agent sees it. It runs as the agent, with the agent&apos;s login.</li>
                 <li>Never type a password, token or login code of your own here.</li>
                 <li>While you type, chat messages to {name} are held, and delivered when you stop for a few seconds.</li>
-                <li>Token use is not measured in live terminal mode, so token budgets do not apply.</li>
+                {info?.tokensMeasured ? <li>Its token use is counted, and its token limit applies: when it is used up, chat messages to it are held.</li>
+                  : <li>Token use is not measured in live terminal mode, so token budgets do not apply.</li>}
               </ul>
               <div className="flex gap-2">
                 <Button onClick={take} className="min-h-11 md:min-h-9" data-testid="live-confirm-take">I understand, take the keyboard</Button>
@@ -239,7 +241,7 @@ export function LiveTerminalPage() {
           {phase === 'connecting' && <p className="px-4 py-1 text-xs text-text-muted" role="status">Connecting…</p>}
           <TerminalCopy term={termRef} testId="live-copy" />
           <p className="px-4 py-1 text-[11px] text-text-muted" data-testid="live-footnote">
-            Token use is not measured in live terminal mode. What the screen shows is the agent&apos;s own output and is shown as text only; nothing it prints can write your clipboard, change this page or follow a link.
+            {info?.tokensMeasured ? 'Token use is counted from what the CLI reports.' : 'Token use is not measured in live terminal mode.'} What the screen shows is the agent&apos;s own output and is shown as text only; nothing it prints can write your clipboard, change this page or follow a link.
           </p>
           {typing && (
             <div className="flex flex-wrap gap-1 border-t border-border bg-surface p-1 md:hidden" data-testid="live-toolbar">

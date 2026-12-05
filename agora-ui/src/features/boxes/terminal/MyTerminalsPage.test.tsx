@@ -212,4 +212,12 @@ it('rules: a screen is only ever shrunk to its tile, and a tile\'s words follow 
   expect(tileStatus(terminal({ needsUpdate: true })).label).toBe('Needs an update');
   expect(tileStatus(terminal({ state: 'idle', note: 'channel_refused' })).detail).toContain('Chat messages are not reaching this agent');
   expect(tileStatus(terminal({ state: 'working' }))).toEqual({ label: 'Working', detail: null });
+  // A harness whose messages the box's host hands over has no Claude Code Channel: its tile must not name one
+  const host = tileStatus(terminal({ harness: 'opencode', delivery: 'host', note: 'channel_refused' })).detail!;
+  expect(host).toContain('its program did not take the message Agora handed to it');
+  expect(host).not.toContain('Claude Code');
+  expect(tileStatus(terminal({ delivery: 'host', note: 'channel_unavailable' })).detail).toContain('Its box is not connected to Agora');
+  expect(tileStatus(terminal({ delivery: 'mcp', note: 'channel_unavailable' })).detail).toContain('Claude Code Channel');
+  // A note with no words of its own for host delivery reads the same for both
+  expect(tileStatus(terminal({ delivery: 'host', note: 'wake_limit' })).detail).toBe(tileStatus(terminal({ note: 'wake_limit' })).detail);
 });

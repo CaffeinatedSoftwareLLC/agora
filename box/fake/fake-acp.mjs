@@ -28,6 +28,8 @@ import { createInterface } from 'node:readline';
 const CLI = basename(process.argv[1] ?? '').replace(/\.mjs$/, '') === 'devin' ? 'devin' : 'opencode';
 const VERSION = CLI === 'devin' ? '3000.14.30821' : '1.18.34';
 let args = process.argv.slice(2);
+// `opencode --port <n>`: the terminal UI of live terminal mode, played by its own file (the image puts it beside this one)
+if (CLI === 'opencode' && args.includes('--port')) { await import(new URL('./opencode-live.mjs', import.meta.url).href); await new Promise(() => {}); }
 // On Windows agora-host gives Devin a home of its own in the state directory instead (adapters.ts devinDirs)
 const windowsDevin = CLI === 'devin' && process.platform === 'win32' && !process.env.XDG_CONFIG_HOME;
 const stateDir = process.env.XDG_CONFIG_HOME ? dirname(process.env.XDG_CONFIG_HOME)

@@ -12,7 +12,7 @@ export interface MyTerminal {
   sessionId: string; serverId: string; serverName: string; channelId: string; channelName: string;
   profile: string; harness: string; boxId: string | null; boxName: string | null;
   state: LiveState; note: string | null; hostConnected: boolean; needsUpdate: boolean;
-  controlsBy: string | null; held: boolean; wakesUsed: number; tokensMeasured: boolean;
+  controlsBy: string | null; held: boolean; wakesUsed: number; tokensMeasured: boolean; tokensUsed?: number;
   /** How a chat message reaches this harness's CLI: through the CLI's own MCP server, or delivered by the box's host. Null: no live mode known */
   delivery: 'mcp' | 'host' | null;
 }
@@ -25,12 +25,13 @@ export const myTerminalsApi = {
 export const terminalPath = (t: { serverId: string; sessionId: string }) => `/live-terminal/${t.serverId}/${t.sessionId}`;
 
 /** What a tile says under the agent's name, in the same words as the chip and the terminal page. */
-export function tileStatus(t: Pick<MyTerminal, 'state' | 'note' | 'hostConnected' | 'needsUpdate' | 'controlsBy' | 'held'>): { label: string; detail: string | null } {
+export function tileStatus(t: Pick<MyTerminal, 'state' | 'note' | 'hostConnected' | 'needsUpdate' | 'controlsBy' | 'held'> & { delivery?: MyTerminal['delivery'] }): { label: string; detail: string | null } {
   if (t.needsUpdate) return { label: 'Needs an update', detail: 'This agent\'s box is older than live terminals. Rebuild the box.' };
   if (!t.hostConnected) return { label: 'Not connected', detail: 'The box is not connected to Agora.' };
   const label = liveStateLabel(t.state);
   if (t.controlsBy) return { label, detail: `${t.controlsBy} has the keyboard. Chat messages to this agent are held meanwhile.` };
-  return { label, detail: liveNoteText(t.note) };
+  // The words follow how a message reaches this harness: a Claude Code Channel, or the box's host handing it over
+  return { label, detail: liveNoteText(t.note, t.delivery) };
 }
 
 /** Why a tile shows no screen, as the hub names it. */

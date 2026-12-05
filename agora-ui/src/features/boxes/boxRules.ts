@@ -81,7 +81,7 @@ export const BOX_ADAPTER_OPTIONS: readonly BoxAdapterOption[] = [
     live: { delivery: 'mcp', tokens: false } },
   { value: 'codex', label: 'Codex', auth: ['subscription', 'api_key'], keyLabel: 'OpenAI API key', login: { kind: 'device', provider: 'OpenAI' } },
   { value: 'opencode', label: 'opencode', auth: ['api_key'], keyLabel: 'OpenRouter API key',
-    model: { label: 'OpenRouter model ID (required)', placeholder: 'qwen/qwen3-coder' } },
+    model: { label: 'OpenRouter model ID (required)', placeholder: 'qwen/qwen3-coder' }, live: { delivery: 'host', tokens: true } },
   // oh-my-pi: an OpenRouter key only, never one of its subscription logins
   { value: 'omp', label: 'oh-my-pi', auth: ['api_key'], keyLabel: 'OpenRouter API key',
     model: { label: 'OpenRouter model ID (required)', placeholder: 'qwen/qwen3-coder' } },

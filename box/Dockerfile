@@ -95,6 +95,8 @@ COPY box/fake/fake-cli.mjs /opt/agora/fake/claude.mjs
 COPY box/fake/fake-cli.mjs /opt/agora/fake/codex.mjs
 COPY box/fake/fake-acp.mjs /opt/agora/fake/opencode.mjs
 COPY box/fake/fake-acp.mjs /opt/agora/fake/devin.mjs
+# opencode's terminal UI with its local server, for live terminal mode (fake-acp.mjs hands over to it on --port)
+COPY box/fake/fake-opencode-live.mjs /opt/agora/fake/opencode-live.mjs
 RUN chmod 0755 /opt/agora/fake/claude.mjs /opt/agora/fake/codex.mjs /opt/agora/fake/opencode.mjs /opt/agora/fake/devin.mjs \
  && ln -s /opt/agora/fake/claude.mjs /opt/agora/bin/claude \
  && ln -s /opt/agora/fake/codex.mjs /opt/agora/bin/codex \

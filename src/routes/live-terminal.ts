@@ -23,7 +23,7 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
         if (!request.userId || request.isBot) return reply.status(403).send({ error: 'forbidden' });
         const userId = request.userId.trim();
         const rows = (await app.db.query(
-            `SELECT s.id, s.server_id, srv.name AS server_name, s.channel_id, c.name AS channel_name, s.live_state, s.live_note, s.wakes_used,
+            `SELECT s.id, s.server_id, srv.name AS server_name, s.channel_id, c.name AS channel_name, s.live_state, s.live_note, s.wakes_used, s.tokens_used,
                     p.name AS profile, p.adapter, b.id AS box_id, h.live_protocol
              FROM ${LIVE_SESSION_FROM_SQL} JOIN channels c ON c.id = s.channel_id JOIN users u ON u.id = $1
              LEFT JOIN agent_hosts h ON h.id = b.host_id
@@ -46,7 +46,7 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
                 controlsBy: live?.controlsBy ?? null, held: live?.held ?? false,
                 wakesUsed: Number(row.wakes_used),
                 // How a chat message reaches this harness's CLI, and whether its token use is measured in live mode (the registry says)
-                delivery: live_?.delivery ?? null, tokensMeasured: live_?.tokens ?? false,
+                delivery: live_?.delivery ?? null, tokensMeasured: live_?.tokens ?? false, tokensUsed: Number(row.tokens_used),
             };
         }) });
     });
@@ -62,7 +62,7 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
         const out = await asService(db, async () => {
             const role = await viewerRole(app.db, sessionId, request.userId!.trim());
             const row = role ? (await db.query(
-                `SELECT s.id, s.server_id, s.channel_id, s.live_state, s.live_note, s.wakes_used, c.name AS channel_name, p.name AS profile, p.wake_budget,
+                `SELECT s.id, s.server_id, s.channel_id, s.live_state, s.live_note, s.wakes_used, s.tokens_used, c.name AS channel_name, p.name AS profile, p.adapter, p.wake_budget,
                         b.id AS box_id, h.live_protocol
                  FROM agent_sessions s JOIN agent_profiles p ON p.id = s.profile_id JOIN channels c ON c.id = s.channel_id
                  LEFT JOIN agent_boxes b ON b.profile_id = p.id AND b.deleted_at IS NULL LEFT JOIN agent_hosts h ON h.id = b.host_id
@@ -76,8 +76,9 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
                 state: hub?.state ?? row.live_state ?? 'stopped', note: hub?.note ?? row.live_note ?? null,
                 controlsBy: hub?.controlsBy ?? null, held: hub?.held ?? false,
                 hostConnected, needsUpdate: !!row.box_id && !(Number(row.live_protocol) >= 1),
-                // Token use is not measured from an interactive CLI
-                tokensMeasured: false, wakesUsed: Number(row.wakes_used),
+                // Token use is measured only for a harness whose CLI reports it (boxes/adapters.ts `live.tokens`)
+                tokensMeasured: !!boxLive(row.adapter)?.tokens, tokensUsed: Number(row.tokens_used), wakesUsed: Number(row.wakes_used),
+                adapter: row.adapter, delivery: boxLive(row.adapter)?.delivery ?? 'mcp',
             } };
         });
         return reply.status(out.status).send(out.body);
