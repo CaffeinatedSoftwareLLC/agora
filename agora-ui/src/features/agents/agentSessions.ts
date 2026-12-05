@@ -537,11 +537,15 @@ export function ownSessionDetail(chip: OwnSessionChip): string {
   return chip.status === 'listening' ? 'Waiting in chat_wait for new messages.' : 'agora-mcp is running; the agent is not waiting for messages right now.';
 }
 
+/** A live terminal that runs but that chat messages do not reach: "idle" would be a false comfort, so the chip says it. */
+export const liveNotReceiving = (s: Pick<AgentSession, 'liveNote'>) => s.liveNote === 'channel_refused' || s.liveNote === 'channel_unavailable';
+
 /** What the box last reported for a live-terminal session, in a sentence (fixed codes only, never screen text). */
 export function liveStateText(s: Pick<AgentSession, 'liveState' | 'liveNote'>): string {
   const note = s.liveNote === 'no_signal' ? ' The CLI is showing a startup prompt: open the terminal and answer it.'
     : s.liveNote === 'notification' ? ' It is asking you something (a permission or a dialog): open the terminal.'
     : s.liveNote === 'channel_unavailable' ? ' Its Claude Code Channel is not connected, so chat messages cannot reach it (they are not typed in).'
+    : s.liveNote === 'channel_refused' ? ' Chat messages are not reaching it: its Claude Code did not accept the Agora Channel. They are kept; open the terminal and type /exit to start the CLI again.'
     : s.liveNote === 'box_disconnected' ? ' The box is not connected to Agora.' : '';
   switch (s.liveState) {
     case 'working': return `Working.${note}`;

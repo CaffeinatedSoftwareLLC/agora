@@ -23,6 +23,7 @@ const NOTE_TEXT: Record<string, string> = {
   no_signal: 'The CLI has not said it started: it is probably showing a startup prompt. Answer it here.',
   notification: 'The CLI is asking you something (a permission or a dialog). Answer it here.',
   channel_unavailable: 'Its Claude Code Channel is not connected, so chat messages cannot reach it. They are not typed into this terminal.',
+  channel_refused: 'Chat messages are not reaching this agent: its Claude Code did not accept the Agora Channel. Messages are kept and no wake is counted. Look for the reason above, answer a prompt if one is showing, then type /exit: the CLI starts again and Agora tries the messages again.',
   exited: 'The CLI ended. It is being started again with its conversation resumed.',
   box_disconnected: 'The box is not connected to Agora.',
   wake_limit: 'The wake limit was reached: new messages are held.',
