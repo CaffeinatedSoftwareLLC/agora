@@ -66,6 +66,27 @@ function setup(over: { auth?: 'subscription' | 'api_key' } = {}) {
     return { m, t, ptys, opts, logs, timers, setSha: (s: string) => { sha = s; } };
 }
 
+describe('a harness without a live terminal mode', () => {
+    it('is refused by name, starts no terminal and is not tried again', async () => {
+        const t = new FakeTransport(); const ptys: FakePty[] = []; const logs: string[] = []; const timers: unknown[] = [];
+        const config = configSchema.parse({ instance: 'http://edge:8080', hostToken: 'ah_host.secret',
+            mcp: { executable: process.execPath, entrypoint: join(dir, 'mcp.js') },
+            profiles: { cc: { adapter: 'codex', executable: process.execPath, workdir: dir, workdirAlias: 'w', stateDir: join(dir, 'state'), auth: 'subscription' } },
+            botTokens: { [BOT]: 'bot_selected.secret' } });
+        const m = new LiveManager({ config, runtimeDir: dir, hookSocket: false, log: c => logs.push(c),
+            spawnPty: () => { const p = new FakePty(); ptys.push(p); return p; },
+            workspace: async () => ({ cwd: dir, branch: 'b' }), readHead: async () => ({ branch: 'b', sha: SHA1 }),
+            setTimer: (fn, ms) => { timers.push([fn, ms]); return { cancel() {} }; } });
+        m.attach(t);
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        expect(ptys).toHaveLength(0);
+        expect(logs).toContain('live_start_failed live_not_supported codex');
+        expect(t.of('live:state').at(-1)).toMatchObject({ sessionId: SID, state: 'stopped', note: 'not_supported' });
+        expect(timers).toHaveLength(0);
+    });
+});
+
 describe('starting a session', () => {
     it('runs the interactive CLI with the channel flag, a fresh conversation id and the Agora MCP in channel mode', async () => {
         const { m, t, opts } = setup();

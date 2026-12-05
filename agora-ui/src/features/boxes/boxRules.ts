@@ -70,9 +70,15 @@ export interface BoxAdapterOption {
   keyLabel: string;
   model?: { label: string; placeholder: string };
   login?: { kind: 'paste' | 'device'; provider: string };
+  /**
+   * Live terminal mode (the server's registry, src/lib/boxes/adapters.ts `live`): how a chat message
+   * reaches the running CLI, and whether the CLI reports its token use. Absent: no live mode.
+   */
+  live?: { delivery: 'mcp' | 'host'; tokens: boolean };
 }
 export const BOX_ADAPTER_OPTIONS: readonly BoxAdapterOption[] = [
-  { value: 'claude', label: 'Claude Code', auth: ['subscription', 'api_key'], keyLabel: 'Anthropic API key', login: { kind: 'paste', provider: 'Anthropic' } },
+  { value: 'claude', label: 'Claude Code', auth: ['subscription', 'api_key'], keyLabel: 'Anthropic API key', login: { kind: 'paste', provider: 'Anthropic' },
+    live: { delivery: 'mcp', tokens: false } },
   { value: 'codex', label: 'Codex', auth: ['subscription', 'api_key'], keyLabel: 'OpenAI API key', login: { kind: 'device', provider: 'OpenAI' } },
   { value: 'opencode', label: 'opencode', auth: ['api_key'], keyLabel: 'OpenRouter API key',
     model: { label: 'OpenRouter model ID (required)', placeholder: 'qwen/qwen3-coder' } },
@@ -84,6 +90,8 @@ export const BOX_ADAPTER_OPTIONS: readonly BoxAdapterOption[] = [
 ];
 
 export const ADAPTER_LABEL: Record<string, string> = Object.fromEntries(BOX_ADAPTER_OPTIONS.map(o => [o.value, o.label]));
+/** An adapter's live terminal mode, or undefined when it has none. */
+export const adapterLive = (adapter: string) => BOX_ADAPTER_OPTIONS.find(o => o.value === adapter)?.live;
 /** How an adapter's Log in finishes, or undefined when it has none. */
 export const adapterLogin = (adapter: string) => BOX_ADAPTER_OPTIONS.find(o => o.value === adapter)?.login;
 

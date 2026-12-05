@@ -226,8 +226,16 @@ describe('the mode switch', () => {
             const id = bot.body.profile?.id ?? bot.body.id;
             const r = await api.patch(`/servers/${serverId}/agent-profiles/${id}`).set(owner.auth).send({ sessionMode: 'live' });
             expect(r.status).toBe(409);
-            expect(r.body.error).toBe('live_terminal_boxed_claude_only');
+            expect(r.body.error).toBe('live_terminal_not_supported');
         }
+        // Not for a boxed harness that has no live terminal mode: the refusal names it
+        const codexBox = await api.post(`/servers/${serverId}/boxes`).set(owner.auth).send({ name: 'cdx', adapter: 'codex', homeChannelId: channelId });
+        expect(codexBox.status, JSON.stringify(codexBox.body)).toBe(201);
+        const codexProfile = (await ctx.db.query(`SELECT profile_id FROM agent_boxes WHERE id = $1`, [codexBox.body.box.id])).rows[0].profile_id.trim();
+        const noLive = await api.patch(`/servers/${serverId}/agent-profiles/${codexProfile}`).set(owner.auth).send({ sessionMode: 'live' });
+        expect(noLive.status).toBe(409);
+        expect(noLive.body).toMatchObject({ error: 'live_terminal_not_supported' });
+        expect(noLive.body.message).toMatch(/^Codex has no live terminal mode\. It works for: Claude Code/);
         // Validation
         const bad = await api.patch(`/servers/${serverId}/agent-profiles/${other.profileId}`).set(owner.auth).send({ sessionMode: 'both' });
         expect(bad.status).toBe(400);
