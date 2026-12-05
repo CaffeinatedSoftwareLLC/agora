@@ -68,7 +68,7 @@ describe('box list', () => {
     // A member is not told to press a button they don't have
     const third = renderSection(false);
     row = await screen.findByTestId('box-builder');
-    expect(within(row).getByTestId('box-build-stale')).toHaveTextContent('its owner can rebuild it now.');
+    expect(within(row).getByTestId('box-build-stale')).toHaveTextContent('the server owner can rebuild it now.');
     third.unmount();
 
     // An older server sends neither field; a server whose image has no build ID sends the build alone

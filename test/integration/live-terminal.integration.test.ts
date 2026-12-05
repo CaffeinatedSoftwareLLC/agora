@@ -1200,7 +1200,8 @@ describe('whose terminal it is', () => {
         expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
         expect((await api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', ownerSession.cookie)).status).toBe(404);
         // ...and the old container cannot come back onto the hub to replay its screen
-        await expect(connectHost(given)).rejects.toThrow('box_changed');
+        // (its host token was revoked with the change, so it is refused before the hub's own `box_changed` check)
+        await expect(connectHost(given)).rejects.toThrow('Invalid host token');
         expect(await rows(`SELECT changes FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1`, [given.id]))
             .toEqual([{ changes: { name: 'beta', from: member.userId, to: owner.userId, wiped: true } }]);
 

@@ -1010,8 +1010,9 @@ describe('a box given to a member', () => {
         const exit = wait(term, 'shell:exit');
         expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).body.error).toBe('confirm_required');
         expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
-        // No sweep and no explicit refresh: the request's own commit ended it
-        expect(await exit).toEqual({ reason: 'access_changed' });
+        // No sweep and no explicit refresh: the request's own commit ended it. The reason is the
+        // box's (its host was revoked with the change), which is checked before the person's
+        expect(await exit).toEqual({ reason: 'box_changed' });
         expect((await ticketFor(given, memberSession)).status).toBe(404);
         // The home folder is still the member's until boxd has reset the box: the new owner waits too
         expect((await ticketFor(given, ownerSession)).status).toBe(404);

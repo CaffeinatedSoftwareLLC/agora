@@ -116,7 +116,7 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
       {build?.stale && upgradeTo === null && (
         <p className="mt-1 break-words text-xs text-warn" data-testid="box-build-stale">
           This box still runs {build.label}. It is rebuilt by itself once its agent is idle, within 15 minutes at most;
-          {isOwner ? ' Rebuild does it now.' : ' its owner can rebuild it now.'} Its home folder and logins are kept.
+          {isOwner ? ' Rebuild does it now.' : ' the server owner can rebuild it now.'} Its home folder and logins are kept.
         </p>
       )}
       {box.lastError && !deleted && upgradeTo === null && (
