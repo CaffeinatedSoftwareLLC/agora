@@ -95,6 +95,12 @@ A shell that prints faster than the output limit is slowed down (a flood just ta
 
 It never writes your clipboard, never changes the tab's title, never follows a link the shell prints, and answers no window queries. It shows no chat, no messages and no channel names.
 
+## Copying text
+
+**Copy**, under the terminal, copies what you selected, or the whole screen when nothing is selected. It is the only thing that writes your clipboard, and only when you press it. On a phone it is the way to copy.
+
+To select with the mouse, drag. A program that switches mouse reporting on (vim, less, an agent's CLI) receives the drag itself and nothing is selected: hold **Option** on a Mac, or **Shift** on Windows and Linux, while you drag. Until 2026-12 a Mac could not select at all in that case. The same goes for an agent's live terminal ([live terminals](planning/live-terminals.md)).
+
 ## If something goes wrong
 
 | It says | Means |

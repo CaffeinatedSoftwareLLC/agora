@@ -52,6 +52,13 @@ export interface Box {
   cliMissing?: { code: string; detail: string } | null;
   /** The box image version this server builds new boxes on (older servers leave it out) */
   currentImageVersion?: number;
+  /**
+   * The build of agora-host, agora-mcp and the box scripts its container runs (a hash; null: none
+   * recorded), and whether that is this server's current build: false means boxd rebuilds it once
+   * its agent is idle, null means it can't be told. Older servers leave both out.
+   */
+  build?: string | null;
+  buildCurrent?: boolean | null;
   lastSeenAt: string | null;
   createdAt: string;
   deletedAt: string | null;
