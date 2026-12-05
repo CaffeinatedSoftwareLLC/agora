@@ -25,6 +25,7 @@ const NOTE_TEXT: Record<string, string> = {
   channel_unavailable: 'Its Claude Code Channel is not connected, so chat messages cannot reach it. They are not typed into this terminal.',
   channel_refused: 'Chat messages are not reaching this agent: its Claude Code did not accept the Agora Channel. Messages are kept and no wake is counted. Look for the reason above, answer a prompt if one is showing, then type /exit: the CLI starts again and Agora tries the messages again.',
   exited: 'The CLI ended. It is being started again with its conversation resumed.',
+  not_supported: 'This agent\u2019s harness has no live terminal mode in the version its box runs, so no terminal was started. Rebuild the box to bring it up to date, or switch the agent back to per-wake runs in Settings → Agents.',
   box_disconnected: 'The box is not connected to Agora.',
   wake_limit: 'The wake limit was reached: new messages are held.',
   turn_limit: 'A turn passed its run-time limit and was interrupted.',

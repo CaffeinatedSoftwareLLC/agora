@@ -64,8 +64,13 @@ export type LiveSignal =
     | { kind: 'waiting' }
     /** The turn is over and the CLI is idle */
     | { kind: 'idle' }
-    /** Tokens used since the last report (only from an adapter with `tokensMeasured`) */
-    | { kind: 'usage'; tokens: number };
+    /**
+     * Tokens used since the last report (only from an adapter with `tokensMeasured`). `tokens` is the
+     * total; the split and the model are given when the CLI reports them, in the terms the price
+     * table uses (src/lib/model-prices.ts `TokenUsage`): input neither read from nor written to the
+     * prompt cache, everything the model produced, cache reads, cache writes.
+     */
+    | { kind: 'usage'; tokens: number; model?: string; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number };
 
 /** A chat message handed to the host for a `delivery: 'host'` adapter. */
 export interface LiveMessage {
@@ -74,25 +79,46 @@ export interface LiveMessage {
     text: string;
 }
 
+/**
+ * One start of a session's CLI: what runs in the terminal, and what belongs to that start alone (a
+ * port it listens on, a connection to its API, a second process beside it). A new start gets a new one.
+ */
+export interface LiveStart {
+    plan: LaunchPlan;
+    /**
+     * Watch the running CLI through its own API and report signals, until `alive()` turns false or
+     * cleanup() is called. Called once, right after the terminal started.
+     */
+    watch?(on: (signal: LiveSignal) => void, alive: () => boolean): void;
+    /** Hand one message to the CLI (`delivery: 'host'`). True: the CLI accepted it. Nothing is typed. */
+    deliver?(message: LiveMessage): Promise<boolean>;
+    /**
+     * Stop the turn in flight through the CLI's own API. True: done, and no key is written to the
+     * terminal for this step. Absent or false: Escape or Ctrl-C is written, as for Claude Code.
+     */
+    interrupt?(step: number): Promise<boolean>;
+    /** End what this start opened (connections, timers, a second process). Called when its terminal exits and when the session stops. */
+    cleanup?(): void | Promise<void>;
+}
+
 export interface LiveAdapter {
     /** The harness's name, for messages */
     label: string;
     delivery: 'mcp' | 'host';
     /** Token use is reported per turn */
     tokensMeasured: boolean;
+    /**
+     * The conversation id the server holds for the session, as this CLI takes it, or null when it
+     * is not one of this CLI's (each has its own form: a UUID for Claude Code, `ses_...` for
+     * opencode). A CLI that names its conversations itself returns null and keeps its own.
+     */
+    conversationId(value: string | null): string | null;
     /** Write the session's files and say what runs in the terminal. */
-    prepare(ctx: LiveContext): Promise<LaunchPlan>;
+    prepare(ctx: LiveContext): Promise<LiveStart>;
     /** A hook event the CLI sent to the session's hook socket, as signals. */
     hookSignals?(event: unknown, payload: any): LiveSignal[];
     /** Does this start-up output say the CLI will not take pushed messages? */
     startupRefused?(output: string): boolean;
-    /**
-     * Watch the running CLI through its own API and report signals; resolves to a function that
-     * stops watching. Called after each start of the CLI; `alive` turns false when that start ended.
-     */
-    watch?(ctx: LiveContext, on: (signal: LiveSignal) => void, alive: () => boolean): Promise<() => void>;
-    /** Hand one message to the CLI (`delivery: 'host'`). True: the CLI accepted it. Nothing is typed. */
-    deliver?(ctx: LiveContext, message: LiveMessage): Promise<boolean>;
 }
 
 // ─── Claude Code ───
@@ -177,6 +203,8 @@ export function channelMessageId(prompt: unknown): string | null {
 }
 
 
+const CLAUDE_CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Claude Code's hook events as the signals every harness reports. */
 export function claudeHookSignals(event: unknown, payload: any): LiveSignal[] {
     switch (event) {
@@ -203,6 +231,7 @@ export const claudeLive: LiveAdapter = {
     tokensMeasured: false,
     hookSignals: claudeHookSignals,
     startupRefused: channelRefused,
+    conversationId: value => (value && CLAUDE_CONVERSATION.test(value) ? value.toLowerCase() : null),
     async prepare(ctx) {
         const { config, local, spec } = ctx;
         await trustFolder(local.stateDir, ctx.cwd).catch(() => {});
@@ -230,7 +259,7 @@ export const claudeLive: LiveAdapter = {
             ...(spec.model ? ['--model', spec.model] : []),
             ...(spec.effort ? ['--effort', spec.effort] : []),
             ...(conversation ? [ctx.resume ? '--resume' : '--session-id', conversation] : [])];
-        return { command, env, cwd: ctx.cwd, branchCwd: ctx.cwd };
+        return { plan: { command, env, cwd: ctx.cwd, branchCwd: ctx.cwd } };
     },
 };
 

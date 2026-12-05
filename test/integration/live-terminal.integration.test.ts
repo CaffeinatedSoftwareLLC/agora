@@ -309,6 +309,18 @@ describe('the host connection', () => {
         expect(await refusal(bad2)).toBe('Invalid host token');
     });
 
+    test('a host that cannot run the harness in live mode says so, and the note reaches the viewers and the session row', async () => {
+        const w = await watch(ownerSession, sessionId);
+        hostSays('live:state', { state: 'stopped', note: 'not_supported' });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === 'not_supported');
+        expect(liveHub()!.stateOf(sessionId)!.state).toBe('stopped');
+        await until(() => w.events.some(e => e.event === 'live:state' && e.data.note === 'not_supported'));
+        await until(async () => (await rows(`SELECT live_note FROM agent_sessions WHERE id = $1`, [sessionId]))[0].live_note === 'not_supported');
+        // A note the hub does not know is still dropped
+        hostSays('live:state', { state: 'stopped', note: 'made_up' });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === null);
+    });
+
     test('ignores events about a session that is not this box\'s', async () => {
         const other = await makeBox('gamma');
         await api.patch(`/servers/${serverId}/agent-profiles/${other.profileId}`).set(owner.auth).send({ sessionMode: 'live' });

@@ -384,6 +384,10 @@ export function SessionModeControl({ serverId, profile, onChange }: { serverId: 
       if (err instanceof ApiError && err.code === 'end_sessions_before_changing_mode') {
         const said = (err.body as { message?: unknown } | undefined)?.message;
         setRefusal(typeof said === 'string' ? said : `End its session first (/end ${profile.name}), then change how it works.`);
+      } else if (err instanceof ApiError && (err.code === 'live_terminal_not_supported' || err.code === 'live_terminal_boxed_claude_only')) {
+        // The server's own sentence names the harness; a server from before it sent only the old code
+        const said = (err.body as { message?: unknown } | undefined)?.message;
+        setRefusal(typeof said === 'string' && said ? said : `${label} has no live terminal mode on this server.`);
       } else setRefusal(errorText(err));
     }
   };

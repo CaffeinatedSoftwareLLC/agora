@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { io, type Socket } from 'socket.io-client';
 import type { Config, LocalProfile } from './config.js';
 import { inBox } from './box.js';
-import { liveAdapterFor, type LaunchPlan, type LiveAdapter, type LiveContext, type LiveSignal, type LiveSpec } from './live-adapters.js';
+import { liveAdapterFor, type LaunchPlan, type LiveAdapter, type LiveContext, type LiveSignal, type LiveSpec, type LiveStart } from './live-adapters.js';
 import { ensureWorkspace, git } from './workspaces.js';
 import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-shell.js';
 
@@ -47,7 +47,7 @@ import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-s
 
 export { HOOK_COMMAND, HOOK_EVENTS, REFUSAL_SCAN_AFTER_START_MS, REFUSAL_SCAN_BYTES, channelMessageId, channelRefused, hookSettings, liveChildEnv, trustFolder,
     LIVE_ADAPTERS, liveAdapterFor } from './live-adapters.js';
-export type { LaunchPlan, LiveAdapter, LiveContext, LiveMessage, LiveSignal, LiveSpec } from './live-adapters.js';
+export type { LaunchPlan, LiveAdapter, LiveContext, LiveMessage, LiveSignal, LiveSpec, LiveStart } from './live-adapters.js';
 import { REFUSAL_SCAN_AFTER_START_MS, REFUSAL_SCAN_BYTES } from './live-adapters.js';
 
 export const LIVE_PROTOCOL = 1;
@@ -55,7 +55,8 @@ export const RING_BYTES = 256 * 1024;
 /** No SessionStart hook this long after the CLI started: it is showing a dialog (or is stuck) */
 export const STARTUP_MS = 25_000;
 const RESTART_BACKOFF = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A conversation id as any CLI may name one; which form a CLI takes is its adapter's business (LiveAdapter.conversationId) */
+const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 export type LiveStateName = 'starting' | 'idle' | 'working' | 'waiting' | 'restarting' | 'stopped';
@@ -92,6 +93,8 @@ export interface LiveOptions {
     backoff?: readonly number[];
     setTimer?: (fn: () => void, ms: number) => { cancel(): void };
     hookCommand?: string;
+    /** Tests: the live adapter of a harness, in place of the registry's */
+    adapterFor?: (adapter: string) => LiveAdapter | null;
     /** Tests: skip the Unix socket the hooks talk to (events are fed with hook()) */
     hookSocket?: boolean;
     /** How long after SessionStart the start-up output is still searched for the CLI's refusal of the Channel */
@@ -125,6 +128,8 @@ class LiveRun {
     /** The harness's live adapter and this session's context, set at each start */
     adapter: LiveAdapter | null = null;
     ctx: LiveContext | null = null;
+    /** What this start of the CLI opened (LiveStart), ended with it */
+    start: LiveStart | null = null;
     turnOpen = false;
     /** Hook events of this run, handled one after another */
     hookChain: Promise<unknown> = Promise.resolve();
@@ -176,9 +181,13 @@ export class LiveManager {
             const r = typeof m?.sessionId === 'string' ? this.runs.get(m.sessionId) : undefined;
             if (!r?.pty) return;
             const step = Number(m.step);
-            if (step === 1 || step === 2) r.pty.write(Buffer.from('\x1b'));
-            else if (step === 3) r.pty.write(Buffer.from('\x03'));
-            else if (step === 4) { r.confirmed = true; r.pty.kill(); }
+            if (step === 4) { r.confirmed = true; r.pty.kill(); return; }
+            if (step !== 1 && step !== 2 && step !== 3) return;
+            const pty = r.pty;
+            const keys = () => { if (r.pty === pty) pty.write(Buffer.from(step === 3 ? '\x03' : '\x1b')); };
+            // The CLI's own way to stop a turn, where it has one; the keys otherwise
+            if (r.start?.interrupt) void r.start.interrupt(step).then(done => { if (!done) keys(); }, keys);
+            else keys();
         });
         // A viewer joined: the CLI is asked to draw its screen again (a size change makes it redraw)
         socket.on('live:redraw', (m: { sessionId?: unknown }) => {
@@ -232,7 +241,7 @@ export class LiveManager {
                 || typeof s.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(s.profile)) continue;
             specs.push({
                 sessionId: s.sessionId, channelId: s.channelId, channelName: typeof s.channelName === 'string' ? s.channelName.slice(0, 100) : '', botId: s.botId,
-                conversation: typeof s.conversation === 'string' && UUID.test(s.conversation) ? s.conversation.toLowerCase() : null, profile: s.profile,
+                conversation: typeof s.conversation === 'string' && CONVERSATION.test(s.conversation) ? s.conversation : null, profile: s.profile,
                 cols: Number.isInteger(s.cols) && s.cols! >= 1 && s.cols! <= 500 ? s.cols! : 120, rows: Number.isInteger(s.rows) && s.rows! >= 1 && s.rows! <= 200 ? s.rows! : 32,
                 model: typeof s.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(s.model) ? s.model : null,
                 effort: typeof s.effort === 'string' && /^[a-z]{1,10}$/.test(s.effort) ? s.effort : null,
@@ -257,6 +266,7 @@ export class LiveManager {
         r.restartTimer?.cancel(); r.startupTimer?.cancel();
         if (r.paceTimer) clearTimeout(r.paceTimer);
         r.pty?.kill();
+        await this.endStart(r);
         r.hookServer?.close();
         if (r.hookPath) await unlink(r.hookPath).catch(() => {});
         this.runs.delete(id);
@@ -269,7 +279,7 @@ export class LiveManager {
         const local = config.profiles[r.spec.profile];
         const token = config.botTokens[r.spec.botId];
         if (!local || !token) throw new Error('live_profile_unavailable');
-        const adapter = liveAdapterFor(local.adapter);
+        const adapter = (this.o.adapterFor ?? liveAdapterFor)(local.adapter);
         // A harness with no live terminal mode: said by name (the server refuses the setting too)
         if (!adapter) throw new Error(`live_not_supported ${local.adapter}`);
         await mkdir(local.stateDir, { recursive: true, mode: 0o700 });
@@ -278,7 +288,9 @@ export class LiveManager {
         const dir = join(local.stateDir, `live-${r.spec.sessionId.slice(-10)}`);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         r.hookPath = join(this.runtimeDir, `live-${r.spec.sessionId.slice(-10)}.sock`);
-        return { adapter, ctx: { config, local, spec: r.spec, token, cwd: ws.cwd, dir, hookPath: r.hookPath, hookCommand: this.o.hookCommand, resume: r.confirmed || r.fastFailures % 2 === 1 } };
+        // (the conversation the server names, in the form this CLI takes; anything else is not passed to it)
+        const spec = { ...r.spec, conversation: adapter.conversationId(r.spec.conversation) };
+        return { adapter, ctx: { config, local, spec, token, cwd: ws.cwd, dir, hookPath: r.hookPath, hookCommand: this.o.hookCommand, resume: r.confirmed || r.fastFailures % 2 === 1 } };
     }
 
     private async launch(r: LiveRun): Promise<void> {
@@ -286,7 +298,9 @@ export class LiveManager {
         try {
             const { adapter, ctx } = await this.context(r);
             r.adapter = adapter; r.ctx = ctx;
-            r.plan = await adapter.prepare(ctx);
+            await this.endStart(r);
+            r.start = await adapter.prepare(ctx);
+            r.plan = r.start.plan;
             if (adapter.hookSignals && this.o.hookSocket !== false) await this.listenForHooks(r);
         } catch (err) {
             const code = (err as Error)?.message?.replace(/[^A-Za-z0-9_ ]/g, '').slice(0, 60) ?? '';
@@ -315,6 +329,7 @@ export class LiveManager {
         pty.onExit(code => {
             if (r.pty !== pty) return;
             r.pty = null;
+            void this.endStart(r);
             r.startupTimer?.cancel();
             if (r.hookServer) { r.hookServer.close(); r.hookServer = null; }
             if (!r.wanted) return;
@@ -324,6 +339,9 @@ export class LiveManager {
             this.setState(r, 'restarting', 'exited');
             this.scheduleRestart(r);
         });
+        // A CLI that is watched through its own API (not hooks): its signals come from this start's watch
+        const start = r.start;
+        start?.watch?.(sig => { if (r.start === start) void this.signal(r, sig).catch(() => {}); }, () => r.start === start && r.pty === pty);
         // A startup dialog (development-channel warning, trust folder, an update prompt) keeps the CLI from
         // reaching its first hook: nothing is typed for the owner; the session says it is waiting on them
         r.confirmedThisRun = false;
@@ -341,6 +359,13 @@ export class LiveManager {
             // Said at once if the CLI is already up; otherwise with its first idle (setState adds the note)
             if (r.state === 'idle' || r.state === 'working') this.setState(r, r.state, null);
         } else if (r.scan.length > REFUSAL_SCAN_BYTES) r.scan = null;
+    }
+
+    /** End what the current start of the CLI opened beside its terminal. */
+    private async endStart(r: LiveRun): Promise<void> {
+        const start = r.start;
+        r.start = null;
+        if (start?.cleanup) await Promise.resolve(start.cleanup()).catch(() => this.o.log('live_cleanup_failed'));
     }
 
     private scheduleRestart(r: LiveRun): void {
@@ -442,7 +467,10 @@ export class LiveManager {
                 this.setState(r, 'idle', null);
                 break;
             case 'usage':
-                if (r.adapter?.tokensMeasured && Number.isSafeInteger(signal.tokens) && signal.tokens > 0) this.send('live:usage', { sessionId: id, tokens: signal.tokens });
+                if (r.adapter?.tokensMeasured && Number.isSafeInteger(signal.tokens) && signal.tokens > 0) {
+                    const { kind: _kind, ...usage } = signal;
+                    this.send('live:usage', { sessionId: id, ...usage });
+                }
                 break;
         }
     }

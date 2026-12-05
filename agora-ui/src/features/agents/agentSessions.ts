@@ -546,7 +546,8 @@ export function liveStateText(s: Pick<AgentSession, 'liveState' | 'liveNote'>): 
     : s.liveNote === 'notification' ? ' It is asking you something (a permission or a dialog): open the terminal.'
     : s.liveNote === 'channel_unavailable' ? ' Its Claude Code Channel is not connected, so chat messages cannot reach it (they are not typed in).'
     : s.liveNote === 'channel_refused' ? ' Chat messages are not reaching it: its Claude Code did not accept the Agora Channel. They are kept; open the terminal and type /exit to start the CLI again.'
-    : s.liveNote === 'box_disconnected' ? ' The box is not connected to Agora.' : '';
+    : s.liveNote === 'box_disconnected' ? ' The box is not connected to Agora.'
+    : s.liveNote === 'not_supported' ? ' Its harness has no live terminal mode in the version its box runs: rebuild the box, or switch the agent back to per-wake runs.' : '';
   switch (s.liveState) {
     case 'working': return `Working.${note}`;
     case 'waiting': return `Waiting on you.${note}`;
