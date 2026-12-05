@@ -153,6 +153,18 @@ describe('How it works (live terminals, docs/planning/live-terminals.md)', () =>
     await screen.findByRole('checkbox', { name: 'Show live output for claude' });
     expect(screen.queryByTestId('session-mode-claude')).toBeNull();
   });
+  it('says the server own sentence when the harness has no live terminal mode, and plain words for the old code', async () => {
+    const patch = vi.spyOn(api, 'patch').mockRejectedValue(new ApiError(409, 'live_terminal_not_supported', {
+      error: 'live_terminal_not_supported', message: 'Codex has no live terminal mode. It works for: Claude Code.' }));
+    render(<SessionModeControl serverId="S" profile={prof()} onChange={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('radio', { name: 'Live terminal for claude' }));
+    expect(await screen.findByTestId('session-mode-error-claude')).toHaveTextContent('Codex has no live terminal mode. It works for: Claude Code.');
+    // An older server, during an upgrade: the old code, no sentence
+    patch.mockRejectedValue(new ApiError(409, 'live_terminal_boxed_claude_only', { error: 'live_terminal_boxed_claude_only' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Live terminal for claude' }));
+    await waitFor(() => expect(screen.getByTestId('session-mode-error-claude')).toHaveTextContent('Claude Code has no live terminal mode on this server.'));
+    expect(screen.getByTestId('session-mode-error-claude')).not.toHaveTextContent('live_terminal');
+  });
   it('shows a profile in live mode as chosen, and says right under the control which channel to /end it in when the server refuses', async () => {
     vi.spyOn(api, 'patch').mockRejectedValue(new ApiError(409, 'end_sessions_before_changing_mode', {
       error: 'end_sessions_before_changing_mode', channels: [{ id: 'C', name: 'agora' }], message: 'End its session in #agora first: /end claude' }));

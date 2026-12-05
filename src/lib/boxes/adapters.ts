@@ -66,6 +66,13 @@ export interface BoxAdapterSpec {
     loginOnly: readonly string[];
     /** Telemetry, metrics, error-report and share hosts the edge refuses without a card (§4.2.1). */
     telemetry: readonly BoxTelemetryHost[];
+    /**
+     * Live terminal mode (docs/planning/live-harnesses.md), or null when the harness has none; its
+     * twin is LIVE_ADAPTERS in agora-host/src/live-adapters.ts. `delivery`: how a chat message
+     * reaches the running CLI. "mcp": agora-mcp in the CLI pushes it. "host": the server hands it to
+     * the box's host, which passes it to the CLI's own API. `tokens`: the CLI reports its token use.
+     */
+    live: { delivery: 'mcp' | 'host'; tokens: boolean } | null;
 }
 
 export const BOX_ADAPTER_REGISTRY = {
@@ -86,6 +93,7 @@ export const BOX_ADAPTER_REGISTRY = {
             { domain: 'http-intake.logs.us5.datadoghq.com', what: 'operational metrics' },
             { domain: 'browser-intake-us5-datadoghq.com', what: 'error reports' },
         ],
+        live: { delivery: 'mcp', tokens: false },
     },
     codex: {
         label: 'Codex',
@@ -107,6 +115,7 @@ export const BOX_ADAPTER_REGISTRY = {
             { domain: 'ingest.us.sentry.io', what: 'feedback and crash reports (`o33249.ingest.us.sentry.io`)' },
             { domain: 'ingest.de.sentry.io', what: 'feedback and crash reports' },
         ],
+        live: null,
     },
     opencode: {
         label: 'opencode',
@@ -125,6 +134,7 @@ export const BOX_ADAPTER_REGISTRY = {
         telemetry: [
             { domain: 'opncd.ai', what: 'session sharing (off: `share: "disabled"`, `OPENCODE_DISABLE_SHARE`)' },
         ],
+        live: null,
     },
     omp: {
         label: 'oh-my-pi',
@@ -158,6 +168,7 @@ export const BOX_ADAPTER_REGISTRY = {
             { domain: 'cloud.stencil.so', what: 'Spotlight experiment (off: `spotlight.experiment.enabled: false`)' },
             { domain: 'catalog.stencil.so', what: 'model metadata (models.dev), fetched at start; omp runs without it' },
         ],
+        live: null,
     },
     devin: {
         label: 'Devin',
@@ -199,6 +210,7 @@ export const BOX_ADAPTER_REGISTRY = {
             { domain: 'static.devin.ai', what: 'update checks and downloads (`auto_update: false`; the CLI is pinned in the image)' },
             { domain: 'cli.devin.ai', what: 'the install script (updates)' },
         ],
+        live: null,
     },
     gemini: {
         label: 'Gemini CLI',
@@ -237,6 +249,22 @@ export function boxAdapterSpec(adapter: string): BoxAdapterSpec | null {
 }
 
 /** Whether the owner can press Log in on a box of this adapter (a CLI login to relay). */
+/** The harness's live terminal mode, or null when it has none (a harness that is not a box adapter has none). */
+export function boxLive(adapter: string): { delivery: 'mcp' | 'host'; tokens: boolean } | null {
+    return boxAdapterSpec(adapter)?.live ?? null;
+}
+
+/** What a refusal of live terminal mode says: the code, and a sentence that names the harness. */
+export function liveNotSupported(adapter: string, boxed: boolean): { error: string; message: string } {
+    const label = boxAdapterSpec(adapter)?.label ?? adapter;
+    const able = BOX_ADAPTERS.filter(a => BOX_ADAPTER_REGISTRY[a].live).map(a => BOX_ADAPTER_REGISTRY[a].label).join(', ');
+    return {
+        error: 'live_terminal_not_supported',
+        message: boxed ? `${label} has no live terminal mode. It works for: ${able}.`
+            : `Live terminal mode needs an agent in a box. It works for boxed: ${able}.`,
+    };
+}
+
 export function boxHasLogin(adapter: string): boolean {
     return boxAdapterSpec(adapter)?.authModes.includes('subscription') ?? false;
 }

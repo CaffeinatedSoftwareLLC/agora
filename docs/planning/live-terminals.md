@@ -46,8 +46,8 @@ Only boxed Claude Code can use it in this slice. Settings says plainly that toke
 
 ## What is built in this slice
 
-- Mode switch per agent (owner only, boxed Claude Code only, not while a session is live): `PATCH /servers/:id/agent-profiles/:id { sessionMode }`, Settings → Agents → "How it works".
-- Session in the box: `agora-host/src/live-terminal.ts`, `box/agora-live-hook`, the image's fake interactive CLI (`box/fake/fake-cli.mjs`) for tests.
+- Mode switch per agent (owner only, a boxed agent whose harness has a live mode, not while a session is live; any other harness is refused with `409 live_terminal_not_supported` and a sentence that names it): `PATCH /servers/:id/agent-profiles/:id { sessionMode }`, Settings → Agents → "How it works".
+- Session in the box: `agora-host/src/live-terminal.ts` (the terminal, the screen, the state and turn records, the same for every harness) and `agora-host/src/live-adapters.ts` (what differs per harness, behind `LiveAdapter`: the command, delivery, state signals; Claude Code is the first entry), `box/agora-live-hook`, the image's fake interactive CLI (`box/fake/fake-cli.mjs`) for tests.
 - Delivery and the controls hold: `live-hub.ts` `dispatch`, `agora-mcp/src/channel.ts` (`onLiveDeliver`).
 - Hub: `src/lib/boxes/live-hub.ts`, route `GET /servers/:id/live-terminals/:sessionId`, migration 104.
 - Viewer page `/live-terminal/:serverId/:sessionId` (`agora-ui/src/features/boxes/terminal/LiveTerminalPage.tsx`), opened from the agent's session sheet ("Open the agent's terminal", or "Open the agent's terminal to answer it" while it waits on you, which also shows in the panel and the chip; not to be confused with the owner's "Open maintenance shell" in "Box and login"); the chip says "terminal" and "waiting on you".

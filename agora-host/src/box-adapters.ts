@@ -36,11 +36,13 @@ export interface BoxAdapterRuntime {
      */
     quiet: { env: Readonly<Record<string, string>>; args: readonly string[] };
     /**
-     * Live terminal mode only (live-terminal.ts), for an adapter that has it: what its interactive CLI
-     * needs differently from a headless run. `unset` names `quiet.env` switches that must NOT be set,
-     * `env` is added in their place.
+     * Live terminal mode (live-terminal.ts, live-adapters.ts), for an adapter that has it. `delivery`
+     * and `tokens` are the server registry's `live` (how a chat message reaches the running CLI, and
+     * whether the CLI reports token use). The rest is what its interactive CLI needs differently from
+     * a headless run: `unset` names `quiet.env` switches that must NOT be set, `env` is added in
+     * their place.
      */
-    live?: { unset: readonly string[]; env: Readonly<Record<string, string>> };
+    live?: { delivery: 'mcp' | 'host'; tokens: boolean; unset: readonly string[]; env: Readonly<Record<string, string>> };
     /**
      * Hosts the CLI reaches without the edge's proxy, added to NO_PROXY (boxd sets `edge`): the
      * CLI's own local server, which it would otherwise ask the edge for and be refused.
@@ -95,6 +97,7 @@ export const BOX_ADAPTERS = {
         // MCP_PROTOCOL_NEGOTIATION: a channel server that negotiates MCP revision 2026-07-28 "can't deliver
         // channel messages" (code.claude.com/docs/en/mcp, Claude Code 2.1.274 and later).
         live: {
+            delivery: 'mcp', tokens: false,
             unset: ['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'DISABLE_TELEMETRY', 'CLAUDE_CODE_DISABLE_FEATURE_FLAGS', 'DISABLE_GROWTHBOOK'],
             env: { DISABLE_ERROR_REPORTING: '1', DISABLE_BUG_COMMAND: '1', DISABLE_FEEDBACK_COMMAND: '1', CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1',
                 MCP_PROTOCOL_NEGOTIATION: 'legacy' },
