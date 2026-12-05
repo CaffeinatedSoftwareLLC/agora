@@ -6,6 +6,7 @@ const navItems = [
   { to: '/admin/pending', label: 'Pending Users', end: false },
   { to: '/admin/users', label: 'All Users', end: false },
   { to: '/admin/provider-terms', label: 'Provider terms', end: false },
+  { to: '/admin/model-prices', label: 'Model prices', end: false },
 ];
 
 export function AdminLayout({ children }: { children: ReactNode }) {

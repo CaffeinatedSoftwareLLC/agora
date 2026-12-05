@@ -3,6 +3,8 @@ import { copyFile, chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promi
 import { join, posix } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { childEnv, prepare, testedCliVersion, verifyProfile } from '../src/adapters.js';
+import { geminiBoxPolicy } from '../src/acp/permissions.js';
+import { refusedInBox } from '../src/acp/session.js';
 import { BOX_ADAPTERS } from '../src/box-adapters.js';
 import { boxConfig, boxConfigCommand, boxMode, inBox, missingCli, originMatches, proxyVars, readBoxProfile, repoDir } from '../src/box.js';
 import { configSchema, type Config } from '../src/config.js';
@@ -198,7 +200,7 @@ describe('box config from the environment', () => {
         expect(bad({ ...env(), AGORA_BOX_PROFILE: '{nope' })).toBe('AGORA_BOX_PROFILE is not JSON');
         for (const repos of [['../etc'], ['acme/..'], ['acme/a/b'], ['acme/x.git'], ['a_b/x'], ['acme/a b']])
             expect(bad(env({ repos }))).toMatch(/AGORA_BOX_PROFILE is invalid/);
-        expect(bad(env({ adapter: 'gemini' }))).toMatch(/invalid \(adapter\)/);
+        expect(bad(env({ adapter: 'cursor' }))).toMatch(/invalid \(adapter\)/);
         expect(bad(env({ auth: 'siwc' }))).toMatch(/invalid \(auth\)/);
         expect(bad(env({ auth: 'api_key' }))).toMatch(/needs apiKeyEnv/);
         const message = bad({ ...env(), AGORA_HOST_TOKEN: 'not-a-host-token-secretvalue' });
@@ -368,6 +370,129 @@ describe('opencode in a box', () => {
         expect(call.envNames).toContain('OPENROUTER_API_KEY');
         expect(call.envNames).not.toContain('AGORA_HOST_TOKEN');
         expect(call.envNames).not.toContain('AGORA_HOST_IN_BOX');
+    });
+});
+
+describe('Gemini CLI in a box', () => {
+    const FAKE_GEMINI = fileURLToPath(new URL('../../box/fake/fake-gemini.mjs', import.meta.url));
+    const profile = (p: object = {}) => JSON.stringify({ name: 'gem', adapter: 'gemini', auth: 'api_key', apiKeyEnv: 'GEMINI_API_KEY', workdirAlias: 'work', repos: [], ...p });
+    const env = (p: object = {}) => ({ AGORA_INSTANCE_URL: 'http://edge:8080', AGORA_HOST_TOKEN: HOST_TOKEN, AGORA_BOT_ID: id(5),
+        AGORA_BOT_TOKEN: BOX_BOT_TOKEN, AGORA_BOX_PROFILE: profile(p) });
+    async function geminiSetup(acpArgs = ['--acp']) {
+        const dir = await repo();
+        const base = config(dir);
+        const c = configSchema.parse({ ...base, profiles: { builder: { adapter: 'gemini', executable: process.execPath, workdir: dir, workdirAlias: 'agora', protocol: 'acp', acpArgs,
+            stateDir: join(dir, 'state'), approvedTools: ['chat_history', 'chat_send'], auth: 'api_key', apiKeyEnv: 'GEMINI_API_KEY', proxyEnv: true } } });
+        const delivery = claim();
+        Object.assign(delivery.profile, { adapter: 'gemini', model: null, effort: null, authMode: 'api_key', apiKeyEnv: 'GEMINI_API_KEY' });
+        process.env.GEMINI_API_KEY = 'AIza-box-secret';
+        return { c, delivery, dir };
+    }
+    afterEach(() => { delete process.env.GEMINI_API_KEY; });
+
+    it('box config: the pinned CLI over ACP on its API key; a subscription (a Google account login) is refused', () => {
+        const c = boxConfig(env(), { home: '/home/agent', exists: () => false });
+        expect(c.profiles.gem).toEqual({ adapter: 'gemini', executable: '/opt/agora/bin/gemini', workdir: '/home/agent/scratch', workdirAlias: 'work',
+            protocol: 'acp', acpArgs: ['--acp'], stateDir: '/home/agent/.agora/state/gem', auth: 'api_key', apiKeyEnv: 'GEMINI_API_KEY', proxyEnv: true });
+        expect(configSchema.safeParse(c).success).toBe(true);
+        expect(() => boxConfig(env({ auth: 'subscription', apiKeyEnv: null }), { home: '/home/agent', exists: () => false }))
+            .toThrow('AGORA_BOX_PROFILE: gemini in a box signs in with api_key');
+    });
+    it('yeet: a policy that allows every tool but Google Search and web fetch, never --yolo; on a machine the rules as before', async () => {
+        const { c, delivery } = await geminiSetup();
+        Object.assign(process.env, { HTTPS_PROXY: 'http://edge:3128', NO_PROXY: 'edge' });
+        // On a machine (flag set, no marker): Gemini asks and the host answers from the rules
+        process.env.AGORA_HOST_IN_BOX = '1'; boxMode.marker = join(marker, '..', 'missing');
+        let launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        expect(launch.acp!.allowAll).toBeUndefined();
+        expect(launch.args.slice(0, 2)).toEqual(['--acp', '--policy']);
+        let policy = await readFile(launch.args[2], 'utf8');
+        expect(policy).toContain('mcpName = "agora"');
+        expect(policy).not.toContain('toolName = "*"');
+        expect(launch.env.GEMINI_CLI_TRUST_WORKSPACE).toBeUndefined();
+        expect(launch.env.HTTPS_PROXY).toBeUndefined();
+        enterBox();
+        launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        expect(launch.acp).toMatchObject({ allowAll: true, authMethod: 'gemini-api-key',
+            allowAllExcept: { names: ['google_web_search', 'googlesearch', 'web_fetch', 'webfetch'], kinds: ['fetch'] } });
+        expect(launch.args.slice(0, 2)).toEqual(['--acp', '--policy']);
+        expect(launch.args).not.toContain('--yolo');
+        policy = await readFile(launch.args[2], 'utf8');
+        expect(policy).toBe(geminiBoxPolicy());
+        expect(policy).toBe('[[rule]]\ntoolName = ["google_web_search","web_fetch"]\ndecision = "deny"\npriority = 999\n\n[[rule]]\ntoolName = "*"\ndecision = "allow"\npriority = 100\n');
+        expect(launch.env).toMatchObject({ GEMINI_API_KEY: 'AIza-box-secret', GEMINI_CLI_HOME: c.profiles.builder.stateDir, GEMINI_TELEMETRY_ENABLED: 'false',
+            GEMINI_SANDBOX: 'false', GEMINI_CLI_TRUST_WORKSPACE: 'true', HTTPS_PROXY: 'http://edge:3128' });
+        expect(launch.env.AGORA_HOST_TOKEN).toBeUndefined();
+    });
+    it.skipIf(!unix)('box-config --state links the rules as GEMINI.md and writes the settings file once', async () => {
+        const t = await tempDir(); cleanups.push(t.cleanup);
+        const { readlink } = await import('node:fs/promises');
+        expect(await boxConfigCommand(['--state', '--home', t.dir], env())).toBe(0);
+        const state = join(t.dir, '.agora', 'state', 'gem');
+        expect(await readlink(join(state, '.gemini', 'GEMINI.md'))).toBe('/opt/agora/AGENTS.md');
+        const settings = JSON.parse(await readFile(join(state, '.gemini', 'settings.json'), 'utf8'));
+        expect(settings.general).toEqual({ enableAutoUpdate: false, enableAutoUpdateNotification: false });
+        expect(settings.privacy.usageStatisticsEnabled).toBe(false);
+        expect(settings.security.auth.enforcedType).toBe('gemini-api-key');
+        expect((await stat(join(state, '.gemini', 'settings.json'))).mode & 0o777).toBe(0o600);
+    });
+    // The fake is started through node with its path as the first argument, so this runs on Windows too
+    it('the fake gemini from box/fake runs a turn as agora-host drives it in a box', async () => {
+        enterBox();
+        process.env.AGORA_HOST_TOKEN = HOST_TOKEN;
+        const { c, delivery } = await geminiSetup([FAKE_GEMINI, '--acp']);
+        await mkdir(c.profiles.builder.stateDir, { recursive: true });
+        expect(await verifyProfile(c.profiles.builder)).toBe('acp/1 0.72.0');
+        const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        const result = await new ProcessRunner().start(launch).result;
+        expect(result).toMatchObject({ success: true, summary: 'fake gemini turn', tokensUsed: 15 });
+        const call = JSON.parse(await readFile(join(c.profiles.builder.stateDir, '.fake-last-call.json'), 'utf8'));
+        expect(call.args.slice(0, 2)).toEqual(['--acp', '--policy']);
+        expect(call.policy).toBe(geminiBoxPolicy());
+        expect(call.authMethod).toBe('gemini-api-key');
+        // The shell call ran without a question; Google Search and web fetch were never offered
+        expect(call.calls).toEqual([{ tool: 'run_shell_command', outcome: 'auto' }, { tool: 'grep_search', outcome: 'auto' },
+            { tool: 'google_web_search', outcome: 'denied' }, { tool: 'web_fetch', outcome: 'denied' }]);
+        expect(call.answers).toEqual([]);
+        expect(call.envNames).toContain('GEMINI_API_KEY');
+        expect(call.envNames).toContain('GEMINI_CLI_TRUST_WORKSPACE');
+        expect(call.envNames).not.toContain('AGORA_HOST_TOKEN');
+        expect(call.envNames).not.toContain('AGORA_HOST_IN_BOX');
+        expect(call.envNames).not.toContain('GOOGLE_API_KEY');
+    });
+    it('the host still refuses a web tool Gemini asks for, were the policy not to hold', () => {
+        const except = { names: [...BOX_ADAPTERS.gemini.yeet.acpDeny.names], kinds: [...BOX_ADAPTERS.gemini.yeet.acpDeny.kinds] };
+        // As the real CLI asks: the call's ID, title and kind, and no tool name
+        expect(refusedInBox({ title: 'Searching the web for: "agora"', kind: 'search' }, except, 'google_web_search-1733356800000-1')).toBe(true);
+        expect(refusedInBox({ title: 'Some other title', kind: 'search' }, except, 'google_web_search-1733356800000-1')).toBe(true);
+        expect(refusedInBox({ title: 'Searching the web for: "agora"', kind: 'search' }, except, 'call-7')).toBe(true);
+        expect(refusedInBox({ title: 'Processing URLs and instructions from prompt', kind: 'other' }, except, 'web_fetch-1733356800000-2')).toBe(true);
+        expect(refusedInBox({ title: 'Fetching https://example.com/', kind: 'fetch' }, except, 'call-8')).toBe(true);
+        // A local search has the kind "search" too and stays allowed, as do the shell and edits
+        expect(refusedInBox({ title: 'Searching for "agora" in the workspace', kind: 'search' }, except, 'grep_search-1733356800000-3')).toBe(false);
+        expect(refusedInBox({ title: "'**/*.ts'", kind: 'search' }, except, 'glob-1733356800000-4')).toBe(false);
+        expect(refusedInBox({ title: 'git status', kind: 'execute' }, except, 'run_shell_command-1733356800000-5')).toBe(false);
+        // A call ID that merely contains a name is not that tool
+        expect(refusedInBox({ title: 'x', kind: 'search' }, except, 'my_google_web_search-1')).toBe(false);
+        expect(refusedInBox({ title: 'x', kind: 'execute' }, except, 'web_fetcher-1')).toBe(false);
+        // A named call, as other agents send it, is refused as before
+        expect(refusedInBox({ name: 'web_fetch', title: 'Fetching https://example.com/', kind: 'fetch' }, except)).toBe(true);
+    });
+    it('a turn where Gemini has no policy file: the host allows the shell and the local search and refuses both web tools by their call IDs', async () => {
+        enterBox();
+        process.env.AGORA_HOST_TOKEN = HOST_TOKEN;
+        const { c, delivery } = await geminiSetup([FAKE_GEMINI, '--acp']);
+        await mkdir(c.profiles.builder.stateDir, { recursive: true });
+        const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        // Take the policy file away, as if the CLI ignored it: every call now asks the host
+        const at = launch.args.indexOf('--policy');
+        launch.args.splice(at, 2);
+        const result = await new ProcessRunner().start(launch).result;
+        expect(result).toMatchObject({ success: true, summary: 'fake gemini turn' });
+        const call = JSON.parse(await readFile(join(c.profiles.builder.stateDir, '.fake-last-call.json'), 'utf8'));
+        expect(call.policy).toBeNull();
+        expect(call.calls).toEqual([{ tool: 'run_shell_command', outcome: 'asked:proceed_once' }, { tool: 'grep_search', outcome: 'asked:proceed_once' },
+            { tool: 'google_web_search', outcome: 'asked:cancel' }, { tool: 'web_fetch', outcome: 'asked:cancel' }]);
     });
 });
 

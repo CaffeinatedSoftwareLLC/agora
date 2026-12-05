@@ -200,6 +200,28 @@ export const BOX_ADAPTER_REGISTRY = {
             { domain: 'cli.devin.ai', what: 'the install script (updates)' },
         ],
     },
+    gemini: {
+        label: 'Gemini CLI',
+        // Google's own CLI (Apache-2.0), from npm. 0.72.0 was npm's `latest` on 2026-12-04
+        // (published 2026-12-02); `gemini --acp` is its ACP mode (docs/cli/acp-mode.md at that tag)
+        image: { npm: '@google/gemini-cli', version: '0.72.0', versionArg: 'GEMINI_CLI_VERSION' },
+        protocol: 'acp',
+        // A Gemini API key only (docs/provider-terms.md "Google"): Agora never hosts a Google
+        // account login, so there is no login to relay and none of Google's sign-in hosts is allowed
+        authModes: ['api_key'],
+        apiKeyEnv: 'GEMINI_API_KEY',
+        modelRequired: false,
+        // From the pinned version's source (packages/core/src/core/contentGenerator.ts, 2026-12-04):
+        // with GEMINI_API_KEY every model call goes to the Gemini API. Not checked against the
+        // running binary through a logging proxy yet: verify live. The account login's hosts
+        // (listed under "Google" in docs/provider-terms.md) are left out on purpose.
+        allowlist: ['generativelanguage.googleapis.com'],
+        loginDomains: [],
+        loginOnly: [],
+        telemetry: [
+            { domain: 'play.googleapis.com', what: 'usage statistics (Clearcut; off: `privacy.usageStatisticsEnabled: false`)' },
+        ],
+    },
 } as const satisfies Record<string, BoxAdapterSpec>;
 
 export type BoxAdapter = keyof typeof BOX_ADAPTER_REGISTRY;
