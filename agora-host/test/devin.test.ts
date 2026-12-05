@@ -193,7 +193,9 @@ describe('devin on a machine', () => {
         expect(launch.acp).toMatchObject({ sessionMode: 'accept-edits', authMethod: null, model: null });
         expect(launch.acp!.allowAll).toBeUndefined();
         expect(launch.acp!.mcpServers.map(s => s.name)).toEqual(['agora']);
-        expect(launch.env.AGORA_BOT_TOKEN).toBe('bot_selected.secret');
+        // On a machine the bot token reaches the Agora MCP server only, not the CLI's own environment
+        expect(launch.env.AGORA_BOT_TOKEN).toBeUndefined();
+        expect(launch.acp!.mcpServers[0].env.find(e => e.name === 'AGORA_BOT_TOKEN')?.value).toBe('bot_selected.secret');
         await launch.cleanup();
         expect(existsSync(file)).toBe(false);
     });

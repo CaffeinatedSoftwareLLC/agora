@@ -115,7 +115,7 @@ function startRpc(launch: Launch, env: NodeJS.ProcessEnv, timeoutMs: number, onR
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => {
         size += chunk.length;
-        if (size > 64 * 1024 * 1024) { child.kill(); return; }
+        if (size > 64 * 1024 * 1024) { void killTree(child, closed).catch(() => {}); return; }
         buffer += chunk;
         let nl: number;
         while ((nl = buffer.indexOf('\n')) >= 0) {
@@ -176,6 +176,18 @@ async function killTree(child: ChildProcessWithoutNullStreams, closed: Promise<u
 export function startAppServer(launch: Launch & { appServer: AppServerPlan }): RunningChild {
     const plan = launch.appServer;
     let current: Rpc | undefined;
+    let killing: { rpc: Rpc; done: Promise<void> } | undefined;
+    const killCurrent = async (): Promise<void> => {
+        const rpc = current;
+        if (!rpc) return;
+        if (killing?.rpc !== rpc) {
+            killing = {
+                rpc,
+                done: killTree(rpc.child, rpc.closed).catch(() => { throw new Error('process_tree_kill_failed'); }),
+            };
+        }
+        await killing.done;
+    };
     let stopped = false;
     let stopHeld = () => {};
     const denied: string[] = [];
@@ -281,7 +293,7 @@ export function startAppServer(launch: Launch & { appServer: AppServerPlan }): R
         let kind = outcome.status === 'completed' ? null : classifyTurnError(outcome.error);
         if (!stopped && kind?.kind === 'unauthorized') {
             // Codex doesn't refresh: renew, restart app-server with the new token, resume the thread
-            if (current) await killTree(current.child, current.closed).catch(() => {});
+            await killCurrent();
             try {
                 const token = await plan.refresh();
                 env = { ...env, ACCESS_TOKEN: token };
@@ -291,11 +303,11 @@ export function startAppServer(launch: Launch & { appServer: AppServerPlan }): R
                 }
             } catch (err: any) {
                 const code = typeof err?.code === 'string' && /^siwc_[a-z_]+$/.test(err.code) ? err.code : 'siwc_reauth_required';
-                if (current) await killTree(current.child, current.closed).catch(() => {});
+                await killCurrent();
                 return { success: false, nativeSessionId: threadId, tokensUsed: tokens, summary: null, changedPaths: [...changed], error: code };
             }
         }
-        if (current) await killTree(current.child, current.closed).catch(() => {});
+        await killCurrent();
         const parsed = summary(final);
         const success = !stopped && outcome.status === 'completed' && (parsed !== null || !!launch.lurk);
         let error: string | undefined; let rateLimit: RateLimit | undefined;
@@ -316,7 +328,7 @@ export function startAppServer(launch: Launch & { appServer: AppServerPlan }): R
 
     return {
         result,
-        async kill() { stopped = true; stopHeld(); if (current) await killTree(current.child, current.closed); },
+        async kill() { stopped = true; stopHeld(); await killCurrent(); },
         tokensUsed: () => tokens,
     };
 }

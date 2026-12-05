@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Claim, HostApi } from '../types.js';
-import { allowedCall, executableTrust, reportable, ruleForCall, type ToolCallInfo } from '../acp/permissions.js';
+import { allowedCall, executableTrust, isGitMetaPath, reportable, ruleForCall, type ToolCallInfo } from '../acp/permissions.js';
 
 /**
  * Codex app-server approvals (#93). With `approvalPolicy: "on-request"` Codex runs inside its
@@ -102,14 +102,16 @@ async function realTarget(target: string): Promise<string> {
         }
     }
 }
-/** Whether every path stays inside the worktree, links resolved. A missing or odd path is outside. */
+/** Whether every path stays inside the worktree (excluding .git metadata), links resolved. A missing or odd path is outside. */
 export async function insideWorktree(cwd: string, paths: unknown[]): Promise<boolean> {
     if (!paths.length) return false;
     const root = await realTarget(path.resolve(cwd));
     for (const p of paths) {
         if (typeof p !== 'string' || !p || p.includes('\0')) return false;
         const abs = path.resolve(root, p);
-        if (!within(root, abs) || !within(root, await realTarget(abs))) return false;
+        const real = await realTarget(abs);
+        if (!within(root, abs) || !within(root, real)) return false;
+        if (isGitMetaPath(root, abs) || isGitMetaPath(root, real)) return false;
     }
     return true;
 }
@@ -244,17 +246,30 @@ async function permissionsApproval(rpcId: unknown, params: unknown, ctx: Approva
     }
     const fs = p.permissions.fileSystem;
     if (fs && !signal.aborted) {
-        // Only plain paths inside the worktree: no globs, special paths or anything outside
+        // Only plain paths inside the worktree: no globs, special paths, or cwd escapes
+        const base = p.cwd ?? ctx.cwd;
         const entries = fs.entries ?? [];
         const plain = entries.every(e => e.path.type === 'path' && typeof e.path.path === 'string' && ['read', 'write'].includes(e.access));
-        const paths = [...(fs.read ?? []), ...(fs.write ?? []), ...entries.map(e => e.path.path)];
-        if (plain && await insideWorktree(ctx.cwd, paths)) {
+        const rawPaths = [...(fs.read ?? []), ...(fs.write ?? []), ...entries.map(e => e.path.path)];
+        const resolvedPaths = rawPaths.map(raw => (typeof raw === 'string' && raw && !raw.includes('\0') ? path.resolve(base, raw) : raw));
+        if (plain && await insideWorktree(ctx.cwd, [base]) && await insideWorktree(ctx.cwd, resolvedPaths)) {
             const write = (fs.write?.length ?? 0) > 0 || entries.some(e => e.access === 'write');
             const d = write
                 ? await decide('write', allowedCall({ kind: 'edit' }, ctx.rules), requestKey(ctx.nonce, 'item/permissions/requestApproval', rpcId, p, 'write'), 'write files in the worktree', ctx, signal)
                 : { allow: true };
-            if (d.allow) granted.fileSystem = { ...(fs.read ? { read: fs.read } : {}), ...(fs.write ? { write: fs.write } : {}), ...(fs.entries ? { entries: fs.entries } : {}) };
-            else denied ??= d.denied;
+            if (d.allow) {
+                const canon = (raw: string) => realTarget(path.resolve(base, raw));
+                const grantedFs: Record<string, unknown> = {};
+                if (fs.read) grantedFs.read = await Promise.all(fs.read.map(canon));
+                if (fs.write) grantedFs.write = await Promise.all(fs.write.map(canon));
+                if (fs.entries) {
+                    grantedFs.entries = await Promise.all(entries.map(async e => ({
+                        access: e.access,
+                        path: { type: 'path', path: await canon(e.path.path!) },
+                    })));
+                }
+                granted.fileSystem = grantedFs;
+            } else denied ??= d.denied;
         }
     }
     return { response: { result: { permissions: granted, scope: 'turn' } }, denied };
