@@ -1491,6 +1491,207 @@ describe('whose terminal it is', () => {
         expect(o.text()).toBe('');
         expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
     });
+
+    // ─── "My terminals": the list of a person's own terminals, and one socket that shows them all read-only ───
+
+    const mine = (who: Session) => api.get('/live-terminals').set('Cookie', who.cookie);
+    /** The page's one socket (auth `live-view-many`), with everything it is sent. */
+    async function previewer(session: Session | null, o: { origin?: string | null } = {}) {
+        const s = io(base, {
+            transports: ['websocket'], autoConnect: false, reconnection: false,
+            extraHeaders: { ...(session ? { cookie: session.cookie } : {}), ...(o.origin === null ? {} : { origin: o.origin ?? origin }) } as any,
+            auth: { type: 'live-view-many' },
+        });
+        sockets.push(s);
+        const events: Array<{ event: string; args: any[] }> = [];
+        s.onAny((event, ...args) => events.push({ event, args }));
+        const out = (id: string) => Buffer.concat(events.filter(e => (e.event === 'preview:output' || e.event === 'preview:replay') && e.args[0] === id).map(e => Buffer.from(e.args[1]))).toString();
+        const of = (event: string, id: string) => events.filter(e => e.event === event && e.args[0]?.sessionId === id).map(e => e.args[0]);
+        return { s, events, out, of };
+    }
+
+    test('the list holds a person\'s own terminals and nobody else\'s', async () => {
+        const { given, session } = await givenBox();
+        const own = await mine(ownerSession);
+        expect(own.status).toBe(200);
+        expect(own.body.terminals.map((t: any) => t.sessionId)).toEqual([sessionId]);
+        expect(own.body.terminals[0]).toMatchObject({
+            serverId, serverName: 'Live', channelId, channelName: 'general', profile: 'alpha', harness: 'claude', boxId: box.id, boxName: 'alpha',
+            hostConnected: true, controlsBy: null, held: false, wakesUsed: 0, tokensMeasured: false,
+        });
+        // The member's box is in the member's list, not in the server owner's who made it, and the other way round
+        const theirs = await mine(memberSession);
+        expect(theirs.body.terminals.map((t: any) => t.sessionId)).toEqual([session]);
+        expect(theirs.body.terminals[0]).toMatchObject({ profile: 'beta', boxId: given.id, hostConnected: true });
+        // A director may direct both agents and still has no terminal of their own
+        expect((await mine(directorSession)).body.terminals).toEqual([]);
+        // People only, signed in
+        expect((await api.get('/live-terminals')).status).toBe(401);
+        expect([401, 403]).toContain((await api.get('/live-terminals').set('Authorization', `Bot ${box.botToken}`)).status);
+        // Who has the keyboard shows in the list
+        const o = await watch(ownerSession, sessionId);
+        const taken = wait(o.s, 'live:taken');
+        o.s.emit('live:take', { ack: true });
+        await taken;
+        o.s.emit('live:input', 'x');
+        await until(async () => (await mine(ownerSession)).body.terminals[0].controlsBy === 'liveowner');
+    });
+
+    test('a box with no owner, or one still to be wiped, is in nobody\'s list', async () => {
+        const { given, session } = await givenBox();
+        expect((await mine(memberSession)).body.terminals.map((t: any) => t.sessionId)).toEqual([session]);
+        // Taken back: the wipe is owed, so it is neither the old owner's nor the new one's yet
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        expect((await mine(memberSession)).body.terminals).toEqual([]);
+        expect((await mine(ownerSession)).body.terminals.map((t: any) => t.sessionId)).toEqual([sessionId]);
+    });
+
+    test('a removed owner\'s terminal leaves their list and joins nobody else\'s', async () => {
+        const { session } = await givenBox();
+        expect((await mine(memberSession)).body.terminals.map((t: any) => t.sessionId)).toEqual([session]);
+        await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
+        expect((await mine(memberSession)).body.terminals).toEqual([]);
+        expect((await mine(ownerSession)).body.terminals.map((t: any) => t.sessionId)).toEqual([sessionId]);
+    });
+
+    test('one socket shows several of a person\'s screens: the replay first, then each screen\'s own output and state', async () => {
+        hostSays('live:output', { data: Buffer.from('alpha-before ') });
+        await until(() => liveHub()!.ringOf(sessionId)!.toString() === 'alpha-before ');
+        const p = await previewer(ownerSession);
+        const ready = wait(p.s, 'preview:ready');
+        await connected(p.s);
+        expect(await ready).toEqual({ max: 24 });
+        p.s.emit('preview:watch', { sessionIds: [sessionId] });
+        await until(() => p.of('preview:open', sessionId).length === 1);
+        expect(p.of('preview:open', sessionId)[0]).toMatchObject({ sessionId, cols: 120, rows: 32, hostConnected: true, held: false });
+        await until(() => p.out(sessionId) === 'alpha-before ');
+        hostSays('live:output', { data: Buffer.from('alpha-after') });
+        await until(() => p.out(sessionId) === 'alpha-before alpha-after');
+        hostSays('live:state', { state: 'working' });
+        await until(() => p.of('preview:state', sessionId).some(e => e.state === 'working'));
+        // A preview is not a viewer: it holds nothing back and the session does not count it
+        expect(liveHub()!.stateOf(sessionId)).toMatchObject({ viewers: 0, held: false, controlsBy: null });
+        // Asking again for the same screens sends nothing twice
+        const before = p.events.length;
+        p.s.emit('preview:watch', { sessionIds: [sessionId] });
+        await settle(200);
+        expect(p.events.slice(before).filter(e => e.event === 'preview:open' || e.event === 'preview:replay')).toEqual([]);
+        // Leaving a screen out of the next ask stops its bytes
+        p.s.emit('preview:watch', { sessionIds: [] });
+        await until(() => liveHub()!.previewWatching(p.s.id!).length === 0);
+        const cut = p.out(sessionId);
+        hostSays('live:output', { data: Buffer.from('unseen') });
+        await settle(200);
+        expect(p.out(sessionId)).toBe(cut);
+    });
+
+    test('a preview socket gets only its owner\'s screens: someone else\'s, a made-up one and a watcher\'s answer the same', async () => {
+        const { givenHost, session } = await givenBox();
+        givenHost.socket.emit('live:output', { sessionId: session, data: Buffer.from('the-members-screen') });
+        await until(() => liveHub()!.ringOf(session)?.toString() === 'the-members-screen');
+        const refusedBefore = liveHub()!.refusedViewers;
+        // The server owner asks for their own screen and for the member's
+        const o = await previewer(ownerSession);
+        await connected(o.s);
+        o.s.emit('preview:watch', { sessionIds: [session, ulid(), sessionId, 'not-an-id'] });
+        await until(() => o.of('preview:open', sessionId).length === 1);
+        expect(o.of('preview:gone', session)).toEqual([{ sessionId: session, reason: 'forbidden' }]);
+        expect(o.events.filter(e => e.event === 'preview:gone').map(e => e.args[0].reason)).toEqual(['forbidden', 'forbidden']);
+        expect(liveHub()!.refusedViewers).toBe(refusedBefore + 2);
+        expect(liveHub()!.previewWatching(o.s.id!)).toEqual([sessionId]);
+        givenHost.socket.emit('live:output', { sessionId: session, data: Buffer.from(' more') });
+        await settle(200);
+        expect(o.out(session)).toBe('');
+        // The member gets theirs, and not the server owner's
+        const m = await previewer(memberSession);
+        await connected(m.s);
+        m.s.emit('preview:watch', { sessionIds: [session, sessionId] });
+        await until(() => m.out(session) === 'the-members-screen more');
+        expect(m.of('preview:gone', sessionId)).toEqual([{ sessionId, reason: 'forbidden' }]);
+        // A director, who may direct both agents, gets neither
+        const d = await previewer(directorSession);
+        await connected(d.s);
+        d.s.emit('preview:watch', { sessionIds: [session, sessionId] });
+        await until(() => d.events.filter(e => e.event === 'preview:gone').length === 2);
+        expect(d.events.some(e => e.event === 'preview:open' || e.event === 'preview:replay' || e.event === 'preview:output')).toBe(false);
+        // No cookie, a foreign origin, a bearer token: no socket at all
+        expect(await refusal((await previewer(null)).s)).toBe('Authentication required');
+        expect(await refusal((await previewer(ownerSession, { origin: 'https://evil.example' })).s)).toBe('origin_not_allowed');
+        expect(await refusal((await previewer(ownerSession, { origin: null })).s)).toBe('origin_not_allowed');
+    });
+
+    test('a preview cannot type, take the keyboard or resize, and never holds deliveries back', async () => {
+        const p = await previewer(ownerSession);
+        await connected(p.s);
+        p.s.emit('preview:watch', { sessionIds: [sessionId] });
+        await until(() => p.of('preview:open', sessionId).length === 1);
+        const denied = liveHub()!.deniedInput;
+        p.s.emit('live:take', { ack: true });
+        p.s.emit('live:input', 'rm -rf ~\r');
+        p.s.emit('live:input', { sessionId, data: 'rm -rf ~\r' });
+        p.s.emit('live:resize', { cols: 10, rows: 5 });
+        await until(() => liveHub()!.deniedInput === denied + 4);
+        await settle(200);
+        expect(host.input).toEqual([]);
+        expect(host.resized).toEqual([]);
+        expect(p.events.some(e => e.event === 'live:taken')).toBe(false);
+        expect(liveHub()!.stateOf(sessionId)).toMatchObject({ held: false, controlsBy: null, cols: 120, rows: 32 });
+        expect(await rows(`SELECT 1 FROM audit_log WHERE action = 'live_terminal_take'`)).toEqual([]);
+    });
+
+    test('a screen leaves the preview at once when it changes hands, when its owner is removed, and the socket ends when its person is suspended', async () => {
+        const { given, givenHost, session } = await givenBox();
+        const m = await previewer(memberSession);
+        await connected(m.s);
+        m.s.emit('preview:watch', { sessionIds: [session] });
+        await until(() => m.of('preview:open', session).length === 1);
+        // Taken back by the server owner: gone with the commit, no sweep run, and no byte after it
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        await until(() => m.of('preview:gone', session).length === 1);
+        expect(m.of('preview:gone', session)).toEqual([{ sessionId: session, reason: 'access_changed' }]);
+        expect(liveHub()!.previewWatching(m.s.id!)).toEqual([]);
+        expect(m.s.connected).toBe(true);
+        m.s.emit('preview:watch', { sessionIds: [session] });
+        await until(() => m.of('preview:gone', session).length === 2);
+        expect(m.of('preview:gone', session)[1].reason).toBe('forbidden');
+        expect(givenHost.socket.connected).toBe(false);
+
+        // A second member-owned box: its owner is removed from the server
+        const o = await previewer(ownerSession);
+        await connected(o.s);
+        o.s.emit('preview:watch', { sessionIds: [sessionId] });
+        await until(() => o.of('preview:open', sessionId).length === 1);
+        await ctx.db.query(`UPDATE agent_profiles SET auth_mode = 'api_key' WHERE id = $1`, [box.profileId]);
+        await ctx.db.query(`UPDATE agent_boxes SET owner_id = $2 WHERE id = $1`, [box.id, director.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        await until(() => o.of('preview:gone', sessionId).length === 1);
+        expect(o.of('preview:gone', sessionId)[0].reason).toBe('access_changed');
+        // The new owner sees it; suspended, their whole preview socket ends
+        const d = await previewer(directorSession);
+        await connected(d.s);
+        d.s.emit('preview:watch', { sessionIds: [sessionId] });
+        await until(() => d.of('preview:open', sessionId).length === 1);
+        const exit = wait(d.s, 'live:exit');
+        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [director.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+    });
+
+    test('previews are capped per person, and a page that stops reading is dropped without touching the agent', async () => {
+        const open = [];
+        for (let i = 0; i < 3; i++) { const p = await previewer(ownerSession); await connected(p.s); open.push(p); }
+        expect(await refusal((await previewer(ownerSession)).s)).toBe('too_many_viewers');
+        open[0].s.emit('preview:watch', { sessionIds: [sessionId] });
+        await until(() => open[0].of('preview:open', sessionId).length === 1);
+        const exit = wait(open[0].s, 'live:exit');
+        const limit = liveHub()!.maxViewerBuffer;
+        liveHub()!.maxViewerBuffer = -1;
+        try {
+            hostSays('live:output', { data: Buffer.from('x') });
+            expect(await exit).toEqual({ reason: 'viewer_stalled' });
+        } finally { liveHub()!.maxViewerBuffer = limit; }
+        expect(host.socket.connected).toBe(true);
+    });
 });
 
 describe('backpressure and the ring', () => {

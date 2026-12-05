@@ -250,7 +250,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
 
     io.on('connection', (socket) => {
         if (socket.data.shell || socket.data.shellHost) { shellConnection(shell, socket); return; }
-        if (socket.data.liveView || socket.data.liveHost) { liveConnection(live, socket); return; }
+        if (socket.data.liveView || socket.data.livePreview || socket.data.liveHost) { liveConnection(live, socket); return; }
         // A live terminal's Channel (registered before anything is awaited: agora-mcp says hello the moment it connects)
         if ((socket as any).isBot && socket.handshake.auth?.mode === 'channel') {
             const botId = String((socket as any).userId).trim();

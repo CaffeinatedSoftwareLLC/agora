@@ -64,6 +64,9 @@ export const DEFAULT_ROWS = 32;
 export const LIVE_RATE_BYTES = 2 * 1024 * 1024;
 export const MAX_VIEWERS_PER_USER = 5;
 export const MAX_VIEWERS_PER_SESSION = 25;
+/** The "my terminals" page: one socket shows many screens read-only (attachPreview). */
+export const MAX_PREVIEW_SOCKETS_PER_USER = 3;
+export const MAX_PREVIEW_SESSIONS = 24;
 /** Turn rows kept per session (the oldest go). */
 export const MAX_TURNS_PER_SESSION = 500;
 const MAX_DB_IN_FLIGHT = 8;
@@ -142,6 +145,11 @@ interface Viewer {
     socket: Socket; info: LiveViewerInfo; confirmed: boolean; confirming?: boolean; inMeter: ByteMeter; bytesIn: number;
 }
 
+/** Who a preview socket belongs to. It names no session: the page asks for the ones it shows (`preview:watch`). */
+export interface LivePreviewInfo { userId: string; username: string; sessionEndsMs: number; jti?: string; tokenVersion?: number }
+
+interface Preview { socket: Socket; info: LivePreviewInfo; watching: Set<string>; asks: Bucket; busy: boolean }
+
 interface HostEntry { socket: Socket; info: LiveHostInfo; allowed: Set<string>; sent: string; bucket: Bucket; dbInFlight: number }
 
 interface Sess {
@@ -196,6 +204,8 @@ const hostBuckets = new Map<string, Bucket>();
 export class LiveHub {
     private hosts = new Map<string, HostEntry>();
     private sessions = new Map<string, Sess>();
+    /** Read-only screens of many sessions over one socket each (the "my terminals" page), by socket id */
+    private previews = new Map<string, Preview>();
     private timer: ReturnType<typeof setInterval> | null = null;
     private holdTimer: ReturnType<typeof setInterval> | null = null;
     private dispatchTimer: ReturnType<typeof setInterval> | null = null;
@@ -230,6 +240,7 @@ export class LiveHub {
         for (const t of [this.timer, this.holdTimer, this.dispatchTimer]) if (t) clearInterval(t);
         this.timer = this.holdTimer = this.dispatchTimer = null;
         for (const s of [...this.sessions.values()]) this.dropViewers(s, 'server_stopped');
+        for (const id of [...this.previews.keys()]) this.dropPreview(id, 'server_stopped');
         await this.drain();
     }
     async drain(): Promise<void> { while (this.pending.size) await Promise.allSettled([...this.pending]); }
@@ -338,6 +349,7 @@ export class LiveHub {
                 this.dropViewers(s, 'session_ended');
                 s.ring.clear();
                 this.sessions.delete(s.sessionId);
+                this.previewGone(s.sessionId, 'not_running');
             }
         }
     }
@@ -559,6 +571,12 @@ export class LiveHub {
             if (bufferedBytes(v.socket) > this.maxViewerBuffer) { this.dropViewer(s, id, 'viewer_stalled'); continue; }
             v.socket.emit('live:output', data);
         }
+        for (const [id, p] of this.previews) {
+            if (!p.watching.has(s.sessionId) || !p.socket.connected) continue;
+            // One stalled page must not hold every screen's bytes in memory: the same limit as a single viewer
+            if (bufferedBytes(p.socket) > this.maxViewerBuffer) { this.dropPreview(id, 'viewer_stalled'); continue; }
+            p.socket.emit('preview:output', s.sessionId, data);
+        }
     }
 
     // ─── State, controls and holds ───
@@ -609,6 +627,12 @@ export class LiveHub {
 
     private toViewers(s: Sess, event: string, payload: unknown): void {
         for (const v of s.viewers.values()) if (v.socket.connected) v.socket.emit(event, payload);
+        // A preview hears what changes on its tile: the state, the size, who has the keyboard
+        const tile = PREVIEW_EVENTS[event];
+        if (!tile) return;
+        for (const p of this.previews.values()) {
+            if (p.watching.has(s.sessionId) && p.socket.connected) p.socket.emit(tile, { sessionId: s.sessionId, ...(payload as object) });
+        }
     }
 
     // ─── Delivery: the server routes, the Channel carries ───
@@ -876,6 +900,80 @@ export class LiveHub {
     }
     private dropViewers(s: Sess, reason: string): void { for (const id of [...s.viewers.keys()]) this.dropViewer(s, id, reason); }
 
+    // ─── Previews: many screens, read-only, over one socket ───
+
+    /** Open preview sockets of one person (the handshake's cap). */
+    userPreviewCount(userId: string): number {
+        let n = 0;
+        for (const p of this.previews.values()) if (p.info.userId === userId) n++;
+        return n;
+    }
+    /** What a preview socket is watching right now (tests, metrics). */
+    previewWatching(socketId: string): string[] { return [...(this.previews.get(socketId)?.watching ?? [])]; }
+
+    /**
+     * The "my terminals" page. One socket per page; the page names the sessions it shows with
+     * `preview:watch { sessionIds }`, which REPLACES what it watched. Each id is checked with
+     * viewerRole and must be the caller's own terminal ('owner'); anything else is answered
+     * `preview:gone { reason: 'forbidden' }`, the same for "no such session" and "not yours".
+     * A preview is never a viewer: it is not in `s.viewers`, so it cannot take the keyboard, never
+     * holds deliveries back and never sets the terminal's size. It registers no input handler at
+     * all; `live:take`, `live:input` and `live:resize` on it are only counted.
+     */
+    attachPreview(socket: Socket, info: LivePreviewInfo): void {
+        if (!socket.connected) return;
+        const p: Preview = { socket, info, watching: new Set(), asks: new Bucket(1, 5), busy: false };
+        this.previews.set(socket.id, p);
+        socket.emit('preview:ready', { max: MAX_PREVIEW_SESSIONS });
+        for (const event of ['live:take', 'live:input', 'live:resize']) socket.on(event, () => { this.deniedInput++; });
+        socket.on('preview:watch', (m: { sessionIds?: unknown }) => {
+            const ids = Array.isArray(m?.sessionIds) ? m.sessionIds : null;
+            if (!ids || p.busy || !p.asks.take()) return;
+            const wanted = [...new Set(ids.filter((id): id is string => typeof id === 'string' && SESSION_ID.test(id)))].slice(0, MAX_PREVIEW_SESSIONS);
+            p.busy = true;
+            void this.track(this.watch(p, wanted)).catch(() => {}).finally(() => { p.busy = false; });
+        });
+        socket.on('disconnect', () => { this.previews.delete(socket.id); });
+    }
+
+    private async watch(p: Preview, wanted: string[]): Promise<void> {
+        for (const id of [...p.watching]) if (!wanted.includes(id)) p.watching.delete(id);
+        for (const sessionId of wanted) {
+            if (p.watching.has(sessionId)) continue;
+            // "No such session" and "not yours" answer the same. Only the terminal's owner gets a tile: a watcher has the terminal's own page
+            const role = await viewerRole(this.db, sessionId, p.info.userId).catch(() => null);
+            if (!p.socket.connected) return;
+            if (role !== 'owner') { this.refusedViewers++; p.socket.emit('preview:gone', { sessionId, reason: 'forbidden' }); continue; }
+            const s = this.sessions.get(sessionId);
+            if (!s) { p.socket.emit('preview:gone', { sessionId, reason: 'not_running' }); continue; }
+            p.watching.add(sessionId);
+            p.socket.emit('preview:open', {
+                sessionId, state: s.state, note: s.note, cols: s.cols, rows: s.rows,
+                controlsBy: s.controlsBy, held: s.held, hostConnected: this.hostConnected(s.boxId),
+            });
+            const snap = s.ring.snapshot();
+            if (snap.length) p.socket.emit('preview:replay', sessionId, snap);
+            const nowMs = Date.now();
+            if (nowMs - s.lastRedrawMs > 5_000) { s.lastRedrawMs = nowMs; this.hosts.get(s.boxId)?.socket.emit('live:redraw', { sessionId }); }
+        }
+    }
+
+    /** A session ended, or is no longer these people's to see: every preview of it is told and stops getting its bytes. */
+    private previewGone(sessionId: string, reason: string, onlySocketId?: string): void {
+        for (const [id, p] of this.previews) {
+            if (onlySocketId && id !== onlySocketId) continue;
+            if (!p.watching.delete(sessionId)) continue;
+            if (p.socket.connected) p.socket.emit('preview:gone', { sessionId, reason });
+        }
+    }
+
+    private dropPreview(socketId: string, reason: string): void {
+        const p = this.previews.get(socketId);
+        if (!p) return;
+        this.previews.delete(socketId);
+        if (p.socket.connected) { p.socket.emit('live:exit', { reason }); setTimeout(() => p.socket.disconnect(true), 50).unref(); }
+    }
+
     private async audit(s: Sess, userId: string, action: string): Promise<void> {
         const client = await this.db.connect();
         try {
@@ -941,8 +1039,9 @@ export class LiveHub {
             }
             this.applyHold(s);
             // Memory of a session whose host is gone for good (a deleted box) is let go
-            if (!this.hosts.has(s.boxId) && s.viewers.size === 0 && now - s.stateAtMs > 10 * 60_000) { s.ring.clear(); this.sessions.delete(s.sessionId); }
+            if (!this.hosts.has(s.boxId) && s.viewers.size === 0 && now - s.stateAtMs > 10 * 60_000) { s.ring.clear(); this.sessions.delete(s.sessionId); this.previewGone(s.sessionId, 'not_running'); }
         }
+        for (const [id, p] of [...this.previews]) if (p.info.sessionEndsMs <= now) this.dropPreview(id, 'session_ended');
         await this.warnUndelivered().catch(() => {});
         if (now - this.lastAccessCheckMs < accessRecheckMs()) return;
         this.lastAccessCheckMs = now;
@@ -981,6 +1080,7 @@ export class LiveHub {
         for (const s of [...this.sessions.values()]) {
             if (s.boxId !== boxId) continue;
             this.dropViewers(s, 'access_changed');
+            this.previewGone(s.sessionId, 'access_changed');
             s.ring.clear();
             this.sessions.delete(s.sessionId);
         }
@@ -1024,8 +1124,27 @@ export class LiveHub {
                 if (still !== v.info.role) this.dropViewer(s, id, 'access_changed');
             }
         }
+        // Previews: the same account check for the socket, and the owner check again for every screen it shows
+        for (const [id, p] of [...this.previews]) {
+            const key = `${p.info.userId}:${p.info.jti ?? ''}:${p.info.tokenVersion ?? 0}`;
+            let ok = checked.get(key);
+            if (ok === undefined) {
+                ok = !(await socketAccountError(this.db, p.info.userId, false, p.info.tokenVersion ?? 0).catch(() => 'error'))
+                    && !(p.info.jti && await isTokenBlacklisted(p.info.jti).catch(() => false));
+                checked.set(key, ok);
+            }
+            if (!ok) { this.dropPreview(id, 'access_changed'); continue; }
+            for (const sessionId of [...p.watching]) {
+                const still = await viewerRole(this.db, sessionId, p.info.userId).catch(() => null);
+                if (still !== 'owner') this.previewGone(sessionId, 'access_changed', id);
+            }
+        }
     }
 }
+
+const SESSION_ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+/** What a preview is told of a session's own events: the same payload, with the session it is about. */
+const PREVIEW_EVENTS: Record<string, string> = { 'live:state': 'preview:state', 'live:size': 'preview:size', 'live:controls': 'preview:controls' };
 
 // ─── Who may watch ───
 
@@ -1040,13 +1159,23 @@ export class LiveHub {
  * A session without a box (none exists in this slice; a machine-host agent later) keeps the server
  * owner as 'owner' and lets the people who can direct agents in its channel watch.
  */
+/**
+ * The one statement of whose live terminal a session is, shared by viewerRole and by the list of a
+ * person's own terminals (src/routes/live-terminal.ts), so the two cannot drift apart.
+ * LIVE_SESSION_FROM_SQL brings `s` (agent_sessions), `srv`, `b` (its box, if any) and `p` into scope;
+ * LIVE_SESSION_IS_LIVE_SQL is what makes a session a live terminal at all.
+ */
+export const LIVE_SESSION_FROM_SQL = `agent_sessions s JOIN servers srv ON srv.id = s.server_id
+         LEFT JOIN agent_boxes b ON b.profile_id = s.profile_id LEFT JOIN agent_profiles p ON p.id = s.profile_id`;
+export const LIVE_SESSION_OWNER_SQL = `(CASE WHEN b.id IS NULL THEN srv.owner_id ELSE ${BOX_TERMINAL_OWNER_SQL} END)`;
+export const LIVE_SESSION_IS_LIVE_SQL = `s.live_mode AND s.state = 'live'`;
+
 export async function viewerRole(db: Pool, sessionId: string, userId: string): Promise<'owner' | 'watcher' | null> {
     const row = (await db.query(
         `SELECT s.channel_id, s.server_id, u.account_status, u.bot, b.id AS box_id,
-                CASE WHEN b.id IS NULL THEN srv.owner_id ELSE ${BOX_TERMINAL_OWNER_SQL} END AS owner_id
-         FROM agent_sessions s JOIN servers srv ON srv.id = s.server_id JOIN users u ON u.id = $2
-         LEFT JOIN agent_boxes b ON b.profile_id = s.profile_id LEFT JOIN agent_profiles p ON p.id = s.profile_id
-         WHERE s.id = $1 AND s.live_mode AND s.state = 'live'`, [sessionId, userId])).rows[0];
+                ${LIVE_SESSION_OWNER_SQL} AS owner_id
+         FROM ${LIVE_SESSION_FROM_SQL} JOIN users u ON u.id = $2
+         WHERE s.id = $1 AND ${LIVE_SESSION_IS_LIVE_SQL}`, [sessionId, userId])).rows[0];
     if (!row || row.bot || row.account_status !== 'active') return null;
     if (row.owner_id?.trim() === userId.trim()) return 'owner';
     if (row.box_id) return null;
@@ -1070,7 +1199,7 @@ export interface LiveAuthDeps {
 
 export const isLiveHandshake = (auth: unknown) => {
     const t = (auth as { type?: unknown } | undefined)?.type;
-    return t === 'live' || t === 'live-view';
+    return t === 'live' || t === 'live-view' || t === 'live-view-many';
 };
 
 const HOST_TOKEN = /^ah_([0-9A-HJKMNP-TV-Z]{26})\.(.+)$/;
@@ -1079,7 +1208,8 @@ const intOrNull = (v: unknown) => v === null || v === undefined ? null : Number(
 export async function liveHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error) => void): Promise<void> {
     const type = (socket.handshake.auth as { type?: string })?.type;
     try {
-        return type === 'live' ? await hostHandshake(d, socket, next) : await viewerHandshake(d, socket, next);
+        if (type === 'live') return await hostHandshake(d, socket, next);
+        return type === 'live-view-many' ? await previewHandshake(d, socket, next) : await viewerHandshake(d, socket, next);
     } catch {
         return next(new Error('Invalid token'));
     }
@@ -1115,44 +1245,67 @@ async function hostHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error
     next();
 }
 
-async function viewerHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error) => void): Promise<void> {
+/** Who a browser socket is: the cookie session only, from an allowed origin. The error is what the handshake answers. */
+async function browserIdentity(d: LiveAuthDeps, socket: Socket): Promise<{ error: string } | { userId: string; username: string; payload: ReturnType<typeof verifyToken> }> {
     const h = socket.handshake;
-    const sessionId = (h.auth as { sessionId?: unknown })?.sessionId;
     // Only a browser watches: an Origin header is required, and the cookie session, never a bearer token
-    if (!h.headers.origin || !originAllowed(h.headers) || !originSchemeMatches(h.headers, h.secure)) return next(new Error('origin_not_allowed'));
+    if (!h.headers.origin || !originAllowed(h.headers) || !originSchemeMatches(h.headers, h.secure)) return { error: 'origin_not_allowed' };
     const token = sessionTokenFromHeaders(h.headers);
-    if (!token) return next(new Error('Authentication required'));
+    if (!token) return { error: 'Authentication required' };
     let payload;
-    try { payload = verifyToken(token, d.jwtSecret); } catch { return next(new Error('Invalid token')); }
-    if (!payload.jti) return next(new Error('Invalid token'));
+    try { payload = verifyToken(token, d.jwtSecret); } catch { return { error: 'Invalid token' }; }
+    if (!payload.jti) return { error: 'Invalid token' };
     const limit = sessionLimitError(payload);
-    if (limit) return next(new Error(limit));
-    if (await isTokenBlacklisted(payload.jti)) return next(new Error('Token revoked'));
+    if (limit) return { error: limit };
+    if (await isTokenBlacklisted(payload.jti)) return { error: 'Token revoked' };
     const refused = await d.provenanceRefused(h.headers, { kind: 'user', id: payload.userId, serverId: null, boxId: null, generation: null, currentGeneration: null });
-    if (refused) return next(new Error(refused));
+    if (refused) return { error: refused };
     const user = (await d.db.query(`SELECT username, account_status, token_version, bot FROM users WHERE id = $1`, [payload.userId])).rows[0];
-    if (!user || user.bot || (payload.tokenVersion ?? 0) !== user.token_version) return next(new Error('Token revoked'));
-    if (user.account_status !== 'active') return next(new Error(`account_${user.account_status}`));
-    const userId = payload.userId.trim();
-    if (typeof sessionId !== 'string' || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(sessionId)) { d.hub.refusedViewers++; return next(new Error('forbidden')); }
-    // "No such session" and "not yours to watch" answer the same
-    const role = await viewerRole(d.db, sessionId, userId);
-    if (!role) { d.hub.refusedViewers++; return next(new Error('forbidden')); }
-    // Caps: a person and a session can only hold so many open pages
-    if (d.hub.viewerCount(sessionId, userId) >= MAX_VIEWERS_PER_USER || d.hub.viewerCount(sessionId) >= MAX_VIEWERS_PER_SESSION) { d.hub.refusedViewers++; return next(new Error('too_many_viewers')); }
-    socket.data.liveView = { sessionId, userId, username: user.username, role, sessionEndsMs: Number(sessionEndsAt(payload)), jti: payload.jti, tokenVersion: payload.tokenVersion ?? 0 } satisfies LiveViewerInfo;
-    // The same fields the chat socket carries, so a logout, a password change or a suspension drops this socket too
+    if (!user || user.bot || (payload.tokenVersion ?? 0) !== user.token_version) return { error: 'Token revoked' };
+    if (user.account_status !== 'active') return { error: `account_${user.account_status}` };
+    return { userId: payload.userId.trim(), username: user.username, payload };
+}
+
+/** The same fields the chat socket carries, so a logout, a password change or a suspension drops this socket too */
+function carryAccount(socket: Socket, userId: string, payload: ReturnType<typeof verifyToken>): void {
     socket.data.userId = userId;
     socket.data.isBot = false;
     socket.data.tokenVersion = payload.tokenVersion ?? 0;
     socket.data.jti = payload.jti;
     socket.data.cookieSession = true;
     socket.data.tokenExpiresAt = sessionEndsAt(payload);
+}
+
+async function viewerHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error) => void): Promise<void> {
+    const sessionId = (socket.handshake.auth as { sessionId?: unknown })?.sessionId;
+    const who = await browserIdentity(d, socket);
+    if ('error' in who) return next(new Error(who.error));
+    const { userId, payload } = who;
+    if (typeof sessionId !== 'string' || !SESSION_ID.test(sessionId)) { d.hub.refusedViewers++; return next(new Error('forbidden')); }
+    // "No such session" and "not yours to watch" answer the same
+    const role = await viewerRole(d.db, sessionId, userId);
+    if (!role) { d.hub.refusedViewers++; return next(new Error('forbidden')); }
+    // Caps: a person and a session can only hold so many open pages
+    if (d.hub.viewerCount(sessionId, userId) >= MAX_VIEWERS_PER_USER || d.hub.viewerCount(sessionId) >= MAX_VIEWERS_PER_SESSION) { d.hub.refusedViewers++; return next(new Error('too_many_viewers')); }
+    socket.data.liveView = { sessionId, userId, username: who.username, role, sessionEndsMs: Number(sessionEndsAt(payload)), jti: payload.jti, tokenVersion: payload.tokenVersion ?? 0 } satisfies LiveViewerInfo;
+    carryAccount(socket, userId, payload);
+    next();
+}
+
+/** The "my terminals" page's one socket. It names no session here: each screen is authorised when the page asks for it. */
+async function previewHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error) => void): Promise<void> {
+    const who = await browserIdentity(d, socket);
+    if ('error' in who) return next(new Error(who.error));
+    if (d.hub.userPreviewCount(who.userId) >= MAX_PREVIEW_SOCKETS_PER_USER) { d.hub.refusedViewers++; return next(new Error('too_many_viewers')); }
+    socket.data.livePreview = { userId: who.userId, username: who.username, sessionEndsMs: Number(sessionEndsAt(who.payload)), jti: who.payload.jti, tokenVersion: who.payload.tokenVersion ?? 0 } satisfies LivePreviewInfo;
+    carryAccount(socket, who.userId, who.payload);
     next();
 }
 
 export function liveConnection(hub: LiveHub, socket: Socket): void {
     if (socket.data.liveHost) { hub.registerHost(socket, socket.data.liveHost as LiveHostInfo); return; }
+    const preview = socket.data.livePreview as LivePreviewInfo | undefined;
+    if (preview) { hub.attachPreview(socket, preview); return; }
     const info = socket.data.liveView as LiveViewerInfo | undefined;
     if (info) hub.attachViewer(socket, info);
 }
