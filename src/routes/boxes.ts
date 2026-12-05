@@ -8,6 +8,8 @@ import { DOMAIN_ENTRY } from '../lib/boxes/contract';
 import { BOX_APPROVER_SQL, BOX_OWNER_SQL, isBoxApprover } from '../lib/boxes/owner';
 import { canViewChannel } from '../lib/channel-access';
 import { BOX_IMAGE_VERSION } from '../boxes/boxd/version';
+import { boxBuildFields, readBoxBuilds } from '../lib/boxes/builds';
+import { getRedis } from '../auth/token-blacklist';
 import { boxHasLogin } from '../lib/boxes/adapters';
 import { decideEdgeRequest, EdgeDecisionError, loginBlockedHosts, refreshCard } from '../lib/boxes/edge-requests';
 import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, changeBoxOwner, createBox, deleteBox, patchBox, purgeBox, restoreBox } from '../lib/boxes/service';
@@ -169,7 +171,9 @@ export async function boxRoutes(app: FastifyInstance) {
             const rows = await db.query(`${BOX_SELECT} WHERE b.server_id = $1 ORDER BY b.created_at`, [serverId]);
             return boxesJson(db, rows.rows);
         });
-        return reply.send({ boxes });
+        // Which build each box runs, as boxd last saw it (display only; absent when boxd said nothing lately)
+        const builds = await readBoxBuilds(getRedis());
+        return reply.send({ boxes: boxes.map(b => ({ ...b, ...boxBuildFields(builds, b.id) })) });
     });
 
     // POST /servers/:serverId/boxes → 201 { box }

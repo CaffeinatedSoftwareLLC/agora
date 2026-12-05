@@ -7,6 +7,7 @@ import type { Socket } from 'socket.io-client';
 import { ApiError } from '../../../lib/api';
 import { createShellSocket } from '../../../lib/socketFactory';
 import { Button } from '../../../components/ui/Button';
+import { TerminalCopy } from './TerminalCopy';
 import { boxApi, type TerminalLimits, type TerminalStatus } from '../api';
 import { INPUT } from '../boxRules';
 import { GESTURE_EVENTS, GESTURE_WINDOW_MS, TOOLBAR_KEYS, binaryToBytes, closeText, inputChunks, needsPasteConfirm, plainHttpProblem, readiness, socketError, ticketError } from './terminalRules';
@@ -115,6 +116,8 @@ export function BoxTerminalPage() {
     const term = new Terminal({
       cursorBlink: true, scrollback: 5000, fontSize: 14, convertEol: false, allowProposedApi: false, theme: THEME,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', macOptionIsMeta: true,
+      // A program that switches mouse reporting on (vim, less, a CLI): a Mac then selects only with Option held, and only with this set
+      macOptionClickForcesSelection: true,
       // Links the shell prints are shown, never followed: the default would offer to open them
       linkHandler: { activate: () => {}, allowNonHttpProtocols: false },
       windowOptions: {},
@@ -274,6 +277,7 @@ export function BoxTerminalPage() {
             </div>
           )}
           {phase === 'connecting' && <p className="px-4 py-1 text-xs text-text-muted" role="status">Starting the shell…</p>}
+          {phase === 'live' && <TerminalCopy term={termRef} />}
           {limits && phase === 'live' && (
             <p className="px-4 py-1 text-[11px] text-text-muted" data-testid="terminal-limits">
               Closes after {limits.idleMinutes} min without a keystroke, {limits.maxHours} h at most, output limit {limits.rateKbps} KiB/s.

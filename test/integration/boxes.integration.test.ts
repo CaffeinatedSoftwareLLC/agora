@@ -18,6 +18,8 @@ import { Permissions } from '../../src/permissions';
 const EDGE_SECRET = 'ab'.repeat(32);
 process.env.AGORA_EDGE_SECRET = EDGE_SECRET;
 
+import { BOX_BUILDS_KEY, writeBoxBuilds } from '../../src/lib/boxes/builds';
+import { getRedis } from '../../src/auth/token-blacklist';
 let ctx: Awaited<ReturnType<typeof setupTestApp>>;
 let owner: Awaited<ReturnType<typeof authedUser>>;
 let member: Awaited<ReturnType<typeof authedUser>>;
@@ -169,6 +171,40 @@ describe('create and list', () => {
         expect((await ctx.request.patch(`/servers/${serverId}/agent-profiles/${profileId}`).set(owner.auth).send({ model: 'x' })).status).toBe(409);
         expect((await ctx.request.delete(`/servers/${serverId}/agent-profiles/${profileId}`).set(owner.auth)).status).toBe(409);
         expect((await ctx.db.query(`SELECT 1 FROM agent_boxes WHERE id = $1`, [box.id])).rows).toHaveLength(1);
+    });
+});
+
+describe('which build a box runs', () => {
+    // boxd reports it after each pass (src/lib/boxes/builds.ts); the list shows it, display only
+    test('the list carries the build of each box and whether it is the current one', async () => {
+        const res = await createBox({ name: 'buildbox' });
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        const id = res.body.box.id as string;
+        const fields = async () => {
+            const list = await ctx.request.get(`/servers/${serverId}/boxes`).set(owner.auth);
+            const b = list.body.boxes.find((x: any) => x.id === id);
+            return { build: b.build, buildCurrent: b.buildCurrent };
+        };
+        const redis = getRedis();
+        await redis.del(BOX_BUILDS_KEY);
+        // boxd has said nothing: unknown, not "old"
+        expect(await fields()).toEqual({ build: null, buildCurrent: null });
+        await writeBoxBuilds(redis, { current: 'aaaa1111', boxes: { [id]: 'aaaa1111' } });
+        expect(await fields()).toEqual({ build: 'aaaa1111', buildCurrent: true });
+        await writeBoxBuilds(redis, { current: 'bbbb2222', boxes: { [id]: 'aaaa1111' } });
+        expect(await fields()).toEqual({ build: 'aaaa1111', buildCurrent: false });
+        // A container with no build label under an image that has one: an older build
+        await writeBoxBuilds(redis, { current: 'bbbb2222', boxes: { [id]: null } });
+        expect(await fields()).toEqual({ build: null, buildCurrent: false });
+        // An image without a build ID: boxd can't tell
+        await writeBoxBuilds(redis, { current: null, boxes: { [id]: 'aaaa1111' } });
+        expect(await fields()).toEqual({ build: 'aaaa1111', buildCurrent: null });
+        // Anything that is not a build ID is dropped, never shown
+        await redis.set(BOX_BUILDS_KEY, JSON.stringify({ current: '<b>x</b>', boxes: { [id]: 'ok-1', 'not a box': 'y' } }), 'EX', 60);
+        expect(await fields()).toEqual({ build: 'ok-1', buildCurrent: null });
+        await redis.set(BOX_BUILDS_KEY, 'not json', 'EX', 60);
+        expect(await fields()).toEqual({ build: null, buildCurrent: null });
+        await redis.del(BOX_BUILDS_KEY);
     });
 });
 

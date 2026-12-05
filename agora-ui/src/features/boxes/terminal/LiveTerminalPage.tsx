@@ -7,6 +7,7 @@ import type { Socket } from 'socket.io-client';
 import { api } from '../../../lib/api';
 import { createLiveSocket } from '../../../lib/socketFactory';
 import { Button } from '../../../components/ui/Button';
+import { TerminalCopy } from './TerminalCopy';
 import { LIVE_GESTURE_EVENTS, GESTURE_WINDOW_MS, TOOLBAR_KEYS, binaryToBytes, inputChunks, isTerminalReport, plainHttpProblem } from './terminalRules';
 import { liveExitText, liveInfoError, liveNoteText, liveSocketError, liveStateLabel, type LiveInfo, type LiveState } from './liveRules';
 
@@ -28,7 +29,7 @@ import { liveExitText, liveInfoError, liveNoteText, liveSocketError, liveStateLa
  * itself sized by the terminal loses two columns on every call until nothing is left.
  *
  * What the page does with what the agent's screen prints: it never writes the clipboard (no clipboard
- * addon, so OSC 52 is ignored), never changes this page's title, never follows a link, and never
+ * addon, so OSC 52 is ignored; the Copy button writes it, on the person's own click), never changes this page's title, never follows a link, and never
  * answers a terminal query: data from the terminal widget is sent only within a moment of a
  * browser event of the owner's (a key, paste, pointer or touch), and the widget's automatic answers
  * to queries the screen printed are dropped, not sent.
@@ -108,6 +109,8 @@ export function LiveTerminalPage() {
     const term = new Terminal({
       cursorBlink: true, scrollback: 5000, fontSize: 14, convertEol: false, allowProposedApi: false, theme: THEME,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', macOptionIsMeta: true,
+      // The agent's CLI switches mouse reporting on; a Mac then selects only with Option held, and only with this set
+      macOptionClickForcesSelection: true,
       linkHandler: { activate: () => {}, allowNonHttpProtocols: false },
       windowOptions: {},
     });
@@ -233,6 +236,7 @@ export function LiveTerminalPage() {
             <div ref={container} className={typing ? 'min-h-0 min-w-0 flex-1' : 'inline-block'} data-testid="live-terminal-container" aria-label={`${name}'s terminal`} />
           </div>
           {phase === 'connecting' && <p className="px-4 py-1 text-xs text-text-muted" role="status">Connecting…</p>}
+          <TerminalCopy term={termRef} testId="live-copy" />
           <p className="px-4 py-1 text-[11px] text-text-muted" data-testid="live-footnote">
             Token use is not measured in live terminal mode. What the screen shows is the agent&apos;s own output and is shown as text only; nothing it prints can write your clipboard, change this page or follow a link.
           </p>

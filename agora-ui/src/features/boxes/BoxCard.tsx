@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button';
 import { boxApi, boxUpgradeTarget, type Box, type BoxAction, type BoxPatch } from './api';
 import {
   ADAPTER_LABEL, INPUT, cliMissingText, LIMITS, LOGIN_LABEL, TOUCH, boxError, daysLeft, domainProblem, loginHint, normalizeDomain, parseRepos,
-  resourceProblem, stateChip,
+  resourceProblem, stateChip, buildInfo,
 } from './boxRules';
 import { LoginDialog } from './LoginDialog';
 import { ResetBoxDialog } from './ResetBoxDialog';
@@ -34,6 +34,7 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
   const upgradeTo = boxUpgradeTarget(box);
   const hint = loginHint(box);
   const missingCli = cliMissingText(box);
+  const build = buildInfo(box);
   const deleted = !!box.deletedAt || box.desiredState === 'deleted';
   const home = channels.find(c => c.id === box.homeChannelId);
 
@@ -79,6 +80,7 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
         <span className="text-xs text-text-muted">{ADAPTER_LABEL[box.adapter] ?? box.adapter}</span>
         <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase leading-none ${chip.tone}`} data-testid="box-state">{chip.label}</span>
         <span className="text-xs text-text-muted">{box.imageVersion != null ? `image v${box.imageVersion}` : 'no image yet'}</span>
+        {build && !build.stale && <span className="text-xs text-text-muted" data-testid="box-build">· {build.label}</span>}
         {/* The chip already says the login state when that is what's wrong */}
         {!chip.login && (
           <span className="text-xs text-text-muted">
@@ -109,6 +111,12 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
       {upgradeTo !== null && !deleted && (
         <p className="mt-1 break-words text-xs text-text-muted" data-testid="box-upgrading">
           Upgrading to box image v{upgradeTo}. Its home folder and logins are kept.
+        </p>
+      )}
+      {build?.stale && upgradeTo === null && (
+        <p className="mt-1 break-words text-xs text-warn" data-testid="box-build-stale">
+          This box still runs {build.label}. It is rebuilt by itself once its agent is idle, within 15 minutes at most;
+          {isOwner ? ' Rebuild does it now.' : ' its owner can rebuild it now.'} Its home folder and logins are kept.
         </p>
       )}
       {box.lastError && !deleted && upgradeTo === null && (

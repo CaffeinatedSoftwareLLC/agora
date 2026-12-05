@@ -3,7 +3,7 @@ import { api, ApiError } from '../../lib/api';
 import type { Channel, Member } from '../../lib/contracts/server';
 import { Button } from '../../components/ui/Button';
 import { boxApi, type Box, type GithubCredential as Credential } from './api';
-import { boxError } from './boxRules';
+import { boxError, boxSettling as settling } from './boxRules';
 import { BoxCard } from './BoxCard';
 import { CreateBoxDialog } from './CreateBoxDialog';
 import { GithubCredential } from './GithubCredential';
@@ -12,11 +12,6 @@ import { LoginDialog } from './LoginDialog';
 /** While a box is changing state the list refreshes itself, so the owner sees boxd's progress. */
 const SETTLING_POLL_MS = 5000;
 
-function settling(b: Box): boolean {
-  if (b.deletedAt) return false;
-  return !!b.pendingAction || b.state === 'creating' || b.loginState === 'pending'
-    || (b.state === 'running') !== (b.desiredState === 'running');
-}
 
 /**
  * Settings → Agents → Boxes (docs/agent-boxes.md): one persistent container per agent, reached
