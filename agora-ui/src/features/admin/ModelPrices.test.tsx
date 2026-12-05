@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { api, ApiError } from '../../lib/api';
-import { dollars, ModelPrices, type ModelPriceRow } from './ModelPrices';
+import { ModelPrices, type ModelPriceRow } from './ModelPrices';
+import { dollars } from './modelPriceText';
 
 const sonnet: ModelPriceRow = {
   id: 'A'.repeat(26), provider: 'anthropic', model: 'claude-sonnet-5-5', inputPriceMicrosPerMtok: 2_000_000, outputPriceMicrosPerMtok: 10_000_000,

@@ -214,7 +214,7 @@ export const BOX_ADAPTER_REGISTRY = {
         // From the pinned version's source (packages/core/src/core/contentGenerator.ts, 2026-12-04):
         // with GEMINI_API_KEY every model call goes to the Gemini API. Not checked against the
         // running binary through a logging proxy yet: verify live. The account login's hosts
-        // (accounts.google.com, oauth2.googleapis.com, cloudcode-pa.googleapis.com) are left out on purpose.
+        // (listed under "Google" in docs/provider-terms.md) are left out on purpose.
         allowlist: ['generativelanguage.googleapis.com'],
         loginDomains: [],
         loginOnly: [],

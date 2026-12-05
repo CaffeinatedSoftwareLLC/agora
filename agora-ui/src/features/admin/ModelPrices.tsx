@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '../../lib/api';
 import { dollarsToMicros, microsToDollars } from '../settings/ai/format';
+import { dollars } from './modelPriceText';
 
 /**
  * Instance settings → Model prices (docs/model-prices.md): what each provider charges per one
@@ -35,11 +36,6 @@ const draftOf = (r: ModelPriceRow): Draft => ({
   note: r.note ?? '', sourceUrl: r.sourceUrl ?? '', checkedOn: r.checkedOn ?? '',
 });
 
-/** Dollars per one million tokens, as the provider's page writes it: "$0.075", "$4". */
-export function dollars(micros: number | null): string {
-  if (micros === null) return 'as input';
-  return `$${String(micros / 1_000_000)}`;
-}
 
 /** A link only for an https page; anything else is shown as text. */
 function safeHttps(url: string | null): string | null {

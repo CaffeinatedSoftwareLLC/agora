@@ -116,7 +116,7 @@ export function normalizeModel(model: string): { model: string; provider: string
  * `claude-haiku-4-5` row, and `claude-opus-5-5` is NOT priced by the `claude-opus-5` row: a model
  * with no row of its own has no price, which is better than a wrong one.
  */
-const VERSION_SUFFIX = /^(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{2}-\d{2,4}|-\d{3}|-latest|-preview|-exp|@[a-z0-9.-]+|\[[a-z0-9]+\])+$/;
+const VERSION_SUFFIX = /^(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{2}-\d{2,4}|-\d{3}|-latest|-preview|-exp|@[a-z0-9.]+|\[[a-z0-9]+\])+$/;
 
 /**
  * The row that prices `model`, or null. An exact match first; otherwise the longest row whose ID
