@@ -4,6 +4,7 @@ import { checkBaseUrl } from '../lib/url-guard';
 import { generateUlid } from '../utils/ulid';
 import { config } from '../config';
 import { loadAgentBudget } from './model-agent-budget';
+import { costMicros } from '../lib/model-prices';
 
 /** Anything with pg's `query` (Pool or PoolClient). */
 export interface Queryable {
@@ -102,7 +103,8 @@ export function computeCostMicros(route: RouteRow, usage: Usage): number | null 
     const inPrice = num(route.input_price_micros_per_mtok);
     const outPrice = num(route.output_price_micros_per_mtok);
     if (inPrice === null && outPrice === null) return null;
-    return Math.round((usage.inputTokens * (inPrice ?? 0) + usage.outputTokens * (outPrice ?? 0)) / 1_000_000);
+    // The same arithmetic as the price table per model (src/lib/model-prices.ts)
+    return costMicros({ inputPriceMicrosPerMtok: inPrice, outputPriceMicrosPerMtok: outPrice }, usage);
 }
 
 export type BudgetResult = { ok: true } | { ok: false; error: string };

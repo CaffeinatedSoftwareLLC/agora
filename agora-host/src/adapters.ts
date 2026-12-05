@@ -17,7 +17,7 @@ import { DEFAULT_DIR } from './siwc/store.js';
 import { PROVIDER_ARGS, type AppServerPlan } from './siwc/appserver.js';
 import { sessionPorts } from './preview.js';
 import { probeAcp, SESSION_ID, type AcpPlan } from './acp/session.js';
-import { geminiPolicy } from './acp/permissions.js';
+import { geminiBoxPolicy, geminiPolicy } from './acp/permissions.js';
 import { OMP_HOST_APPROVAL, ompArgs, ompDirs, ompModel, ompSettings } from './acp/omp.js';
 import { CODEX_BOX_QUIET, inBox, proxyVars } from './box.js';
 import { BOX_ADAPTERS, boxAdapter } from './box-adapters.js';
@@ -483,7 +483,8 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             };
             // In a box, after the ACP arguments: the adapter's yeet and quiet arguments (box-adapters.ts)
             let args = box ? [...local.acpArgs, ...box.yeet.args, ...box.quiet.args] : local.acpArgs;
-            const policy = local.adapter === 'gemini' ? geminiPolicy(acpRules) : '';
+            // Gemini: the rules as a policy file; in a box, the box policy instead (every tool but its web tools)
+            const policy = local.adapter !== 'gemini' ? '' : allowAll ? geminiBoxPolicy() : geminiPolicy(acpRules);
             if (policy) { await writeFile(paths[3], policy, { mode: 0o600 }); args = [...args, '--policy', paths[3]]; }
             if (local.adapter === 'omp') {
                 // Its settings overlay for this run and its switches (acp/omp.ts). On a machine its
