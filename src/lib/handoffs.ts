@@ -189,8 +189,8 @@ async function resolveRecipient(db: any, serverId: string, name: string, senderB
          WHERE u.bot = true AND u.id <> $3 AND (
              lower(u.username) = $2
              OR EXISTS (SELECT 1 FROM agent_profiles p WHERE p.bot_id = u.id AND p.server_id = $1 AND lower(p.name) = $2))
-           AND (EXISTS (SELECT 1 FROM agent_profiles p WHERE p.bot_id = u.id AND p.server_id = $1)
-                OR EXISTS (SELECT 1 FROM server_members m WHERE m.user_id = u.id AND m.server_id = $1))
+           AND (u.server_id = $1
+                OR EXISTS (SELECT 1 FROM agent_profiles p WHERE p.bot_id = u.id AND p.server_id = $1))
          ORDER BY (lower(u.username) = $2) DESC, u.id LIMIT 1`,
         [serverId, wanted, senderBot]
     )).rows[0];

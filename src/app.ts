@@ -145,8 +145,8 @@ export async function buildApp(opts?: {
         // A refusal was sent: end the chain here. An async hook that sent a reply must return
         // it, or Fastify runs the next hooks and the handler, whose own reply can replace it.
         if (reply.sent) return reply;
-        // Enrich request logger with authenticated user context
-        if (request.userId) {
+        // Enrich request logger with authenticated user context if not already done by requireAuth
+        if (request.userId && !request.rlsApplied) {
             request.log = request.log.child({ userId: request.userId, requestId: request.id });
         }
     });
@@ -189,11 +189,12 @@ export async function buildApp(opts?: {
         request.idempotencyKey = cacheKey;
     });
 
-    // RLS context: after auth sets userId, switch to app_user role
+    // RLS context: safety net if a route set userId without going through requireAuth
     app.addHook('preHandler', async (request) => {
         const client = request.dbClient;
         const userId = request.userId;
-        if (client && userId) {
+        if (client && userId && !request.rlsApplied) {
+            request.rlsApplied = true;
             await client.query('SET LOCAL ROLE app_user');
             await client.query(
                 `SELECT set_config('app.current_user_id', $1, true)`,
@@ -246,6 +247,7 @@ export async function buildApp(opts?: {
 
         request.pendingEvents = [];
         request.pendingDisconnects = [];
+        request.pendingBlobRemovals = [];
         request.idempotencyResponseBody = undefined;
         const unavailable = isServiceUnavailable(request.txFailure);
         reply.code(unavailable ? 503 : 500);

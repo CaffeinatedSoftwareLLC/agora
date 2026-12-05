@@ -16,6 +16,8 @@ declare module 'fastify' {
         agentHost?: { id: string; serverId: string };
         /** True when the user has instance admin privileges. Set by requireInstanceAdmin. */
         isInstanceAdmin: boolean;
+        /** True once SET LOCAL ROLE app_user + app.current_user_id have been applied to this request. */
+        rlsApplied?: boolean;
         /** Set when the request's transaction ends: true after COMMIT, false if the COMMIT failed. */
         txCommitted?: boolean;
         /** Original COMMIT failure, used to distinguish a dependency outage from a constraint failure. */

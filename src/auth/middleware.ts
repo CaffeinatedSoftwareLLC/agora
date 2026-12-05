@@ -133,6 +133,16 @@ function replyFinished(reply: FastifyReply): Promise<void> {
 
 const intOrNull = (v: unknown) => v === null || v === undefined ? null : Number(v);
 
+async function applyAuthContext(request: FastifyRequest): Promise<void> {
+    const client = request.dbClient;
+    const userId = request.userId;
+    if (!client || !userId || request.rlsApplied) return;
+    request.rlsApplied = true;
+    request.log = request.log.child({ userId, requestId: request.id });
+    await client.query('SET LOCAL ROLE app_user');
+    await client.query(`SELECT set_config('app.current_user_id', $1, true)`, [userId]);
+}
+
 export async function requireAuth(request: FastifyRequest, reply: FastifyReply) {
     const authHeader = request.headers.authorization;
 
@@ -161,7 +171,7 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
             return reply.status(403).send({ error: 'Host tokens cannot access this endpoint' });
         }
         request.agentHost = { id: row.rows[0].id.trim(), serverId: row.rows[0].server_id.trim() };
-        db.query('UPDATE agent_hosts SET last_seen_at = NOW() WHERE id = $1', [parsed.hostId]);
+        await db.query('UPDATE agent_hosts SET last_seen_at = NOW() WHERE id = $1', [parsed.hostId]);
         return;
     }
     if (isAgentHostRoute(request)) {
@@ -247,6 +257,7 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
         request.userId = tokenRow.rows[0].bot_id;
         request.isBot = true;
         request.botTokenId = parsed.tokenId;
+        await applyAuthContext(request);
         return;
     }
 
@@ -321,6 +332,8 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply) 
         );
         setSessionCookies(reply, renewed.token, renewed.jti, renewed.exp, request.server.jwtSecret);
     }
+
+    await applyAuthContext(request);
 }
 
 export async function requireInstanceAdmin(request: FastifyRequest, reply: FastifyReply) {
