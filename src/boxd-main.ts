@@ -11,7 +11,8 @@ import { config } from './config';
 import { publishEvents } from './lib/event-bridge';
 import { DEFAULT_BOX_SUBNETS, LABEL_BOX_VERSION, instanceName } from './lib/boxes/contract';
 import { BoxDocker, boxDockerFromEnv, type BoxDockerApi } from './boxes/boxd/docker';
-import { Reconciler } from './boxes/boxd/reconcile';
+import { Reconciler, settleWithin } from './boxes/boxd/reconcile';
+import { REDIS_COMMAND_TIMEOUT_MS } from './db/request-timeouts';
 import { DbBoxStore } from './boxes/boxd/store';
 import { writeBoxBuilds } from './lib/boxes/builds';
 import { parsePools } from './boxes/boxd/subnets';
@@ -81,7 +82,18 @@ async function main() {
 
     const db = new Pool({ connectionString: config.dbUrl, max: 4 });
     const lock = await retryWhileUnavailable('boxd', () => holdLock(db));
-    const redis = new Redis(config.redisUrl, { maxRetriesPerRequest: null });
+    // Redis carries only side reports here (the heartbeat, each box's build, bridged events): a
+    // command fails fast instead of queueing while Redis is down, so a pass never waits on it
+    const redis = new Redis(config.redisUrl, {
+        commandTimeout: REDIS_COMMAND_TIMEOUT_MS, connectTimeout: REDIS_COMMAND_TIMEOUT_MS, maxRetriesPerRequest: 1,
+    });
+    // ioredis reconnects itself; errors must not become an unhandled event
+    let redisDown = false;
+    redis.on('error', err => {
+        if (!redisDown) console.warn('[boxd] Redis is not reachable (the heartbeat and build report wait for it):', err instanceof Error ? err.message : err);
+        redisDown = true;
+    });
+    redis.on('ready', () => { redisDown = false; });
     const store = new DbBoxStore(db, config.encryptionKey, events => publishEvents(redis, events));
     const reconciler = new Reconciler({
         docker, store,
@@ -102,7 +114,7 @@ async function main() {
     const loop = async () => {
         try {
             await reconciler.pass();
-            await redis.set(HEARTBEAT_KEY, String(Date.now()), 'EX', 120).catch(() => { /* Redis down: the doctor falls back to last_seen_at */ });
+            await settleWithin(redis.set(HEARTBEAT_KEY, String(Date.now()), 'EX', 120)).catch(() => { /* Redis down: the doctor falls back to last_seen_at */ });
         } catch (err) {
             console.error('[boxd] pass failed:', err instanceof Error ? err.message : err);
         }

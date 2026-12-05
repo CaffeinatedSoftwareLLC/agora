@@ -89,7 +89,20 @@ const errText = (err: unknown) => {
     return String(e?.json?.message ?? e?.reason ?? e?.message ?? err).replace(/\s+/g, ' ').slice(0, 300);
 };
 
+/**
+ * A side report (to Redis) must never hold boxd up: with Redis down, a client that queues
+ * commands neither answers nor rejects. Rejects with a timeout after `ms` if `p` has not settled.
+ */
+export const REPORT_TIMEOUT_MS = 2000;
+export function settleWithin<T>(p: Promise<T>, ms = REPORT_TIMEOUT_MS): Promise<T> {
+    let timer: NodeJS.Timeout;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms); });
+    return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 export class Reconciler {
+    /** The build report failed last time: said once, not on every pass. */
+    private reportFailing = false;
     private track = new Map<string, Track>();
     private stopping = false;
     /** The current image's build label, read at the start of each pass. */
@@ -103,6 +116,8 @@ export class Reconciler {
         now?: () => number;
         /** Told after every pass which build each box runs (boxd-main puts it where the API reads it). */
         reportBuilds?: (builds: BoxBuilds) => Promise<void>;
+        /** How long that report may take (default REPORT_TIMEOUT_MS). */
+        reportTimeoutMs?: number;
     }) {}
 
     private now() { return this.d.now ? this.d.now() : Date.now(); }
@@ -149,7 +164,14 @@ export class Reconciler {
                 const t = this.track.get(box.id);
                 if (t && t.build !== undefined) seen[box.id] = t.build;
             }
-            await this.d.reportBuilds({ current: this.build, boxes: seen }).catch(err => this.d.log.warn(`reporting builds failed: ${errText(err)}`));
+            // Display only, so it is given two seconds and never retried within the pass
+            try {
+                await settleWithin(Promise.resolve().then(() => this.d.reportBuilds!({ current: this.build, boxes: seen })), this.d.reportTimeoutMs);
+                this.reportFailing = false;
+            } catch (err) {
+                if (!this.reportFailing) this.d.log.warn(`reporting builds failed (Settings shows no build until it works again): ${errText(err)}`);
+                this.reportFailing = true;
+            }
         }
     }
 

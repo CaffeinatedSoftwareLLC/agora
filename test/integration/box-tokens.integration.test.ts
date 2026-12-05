@@ -232,4 +232,44 @@ describe('boxd store', () => {
         await ctx.db.query(`UPDATE agent_sessions SET state = 'ended', ended_at = NOW() WHERE id = $1`, [sessionId]);
         expect(await store.hasActiveRun(row)).toBe(false);
     });
+
+    // A rebuild in the middle of a CLI login ends it half-way; one under an open maintenance shell closes it
+    it('counts a login in progress and an open maintenance shell as busy', async () => {
+        const box = await makeBox('busy2');
+        const store = new DbBoxStore(ctx.db, Buffer.alloc(32), async () => {});
+        const row = (await store.listBoxes()).find(b => b.id === box.boxId)!;
+        expect(await store.hasActiveRun(row)).toBe(false);
+
+        const loginId = generateUlid();
+        await ctx.db.query(
+            `INSERT INTO box_login_requests (id, box_id, status, requested_by, expires_at) VALUES ($1, $2, 'awaiting_code', $3, NOW() + INTERVAL '10 minutes')`,
+            [loginId, box.boxId, ownerId]
+        );
+        expect(await store.hasActiveRun(row)).toBe(true);
+        for (const status of ['requested', 'claimed', 'awaiting_user', 'code_sent']) {
+            await ctx.db.query(`UPDATE box_login_requests SET status = $2 WHERE id = $1`, [loginId, status]);
+            expect(await store.hasActiveRun(row), status).toBe(true);
+        }
+        // Past its time, or over: nothing to wait for
+        await ctx.db.query(`UPDATE box_login_requests SET expires_at = NOW() - INTERVAL '1 second' WHERE id = $1`, [loginId]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+        await ctx.db.query(`UPDATE box_login_requests SET status = 'succeeded', expires_at = NOW() + INTERVAL '10 minutes' WHERE id = $1`, [loginId]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+
+        const shellId = generateUlid();
+        await ctx.db.query(
+            `INSERT INTO box_shell_sessions (id, box_id, server_id, opened_by, generation, state) VALUES ($1, $2, $3, $4, 0, 'open')`,
+            [shellId, box.boxId, serverId, ownerId]
+        );
+        expect(await store.hasActiveRun(row)).toBe(true);
+        await ctx.db.query(`UPDATE box_shell_sessions SET state = 'closed', closed_at = NOW() WHERE id = $1`, [shellId]);
+        expect(await store.hasActiveRun(row)).toBe(false);
+        // Another box's login holds this one up no longer
+        const other = await makeBox('busy3');
+        await ctx.db.query(
+            `INSERT INTO box_login_requests (id, box_id, status, requested_by, expires_at) VALUES ($1, $2, 'requested', $3, NOW() + INTERVAL '10 minutes')`,
+            [generateUlid(), other.boxId, ownerId]
+        );
+        expect(await store.hasActiveRun(row)).toBe(false);
+    });
 });

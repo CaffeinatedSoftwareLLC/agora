@@ -550,6 +550,34 @@ describe('boxd reconcile', () => {
             expect(t.store.minted).toHaveLength(2);
         });
 
+        it('a build report that never answers, or fails, does not hold a pass up and is warned about once', async () => {
+            const warned: string[] = [];
+            const docker = new FakeDocker();
+            const store = new MemoryStore();
+            let mode: 'hang' | 'reject' | 'ok' = 'hang';
+            const got: BoxBuilds[] = [];
+            const r = new Reconciler({
+                docker, store, log: { ...quietLog, warn: (...a: unknown[]) => { warned.push(a.join(' ')); } },
+                config: { ...t.config }, reportTimeoutMs: 20,
+                reportBuilds: b => (mode === 'hang' ? new Promise<void>(() => {}) : mode === 'reject' ? Promise.reject(new Error('redis down')) : (got.push(b), Promise.resolve())),
+            });
+            const box = store.add();
+            await r.pass();
+            // The pass came back, and did its work
+            expect(store.get(box.id).state).toBe('running');
+            mode = 'reject';
+            await r.pass();
+            await r.pass();
+            expect(warned.filter(w => w.includes('reporting builds failed'))).toHaveLength(1);
+            mode = 'ok';
+            await r.pass();
+            expect(got).toHaveLength(1);
+            // Failing again after it worked is said again
+            mode = 'reject';
+            await r.pass();
+            expect(warned.filter(w => w.includes('reporting builds failed'))).toHaveLength(2);
+        });
+
         it('rebuilds nothing when the image has no build label, or the image inspect fails', async () => {
             t.docker.imageBuild = 'build-2';
             const labelled = t.store.add();

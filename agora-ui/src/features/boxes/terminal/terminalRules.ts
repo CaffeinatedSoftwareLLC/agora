@@ -160,19 +160,26 @@ export function formatDuration(seconds: number | null): string {
 export interface CopySource {
   rows: number;
   getSelection(): string;
-  buffer: { active: { viewportY: number; getLine(y: number): { translateToString(trimRight?: boolean): string } | undefined } };
+  buffer: { active: { viewportY: number; getLine(y: number): { isWrapped?: boolean; translateToString(trimRight?: boolean): string } | undefined } };
 }
 
 /**
  * What the Copy button takes: the selection if there is one, else the text on the screen now
- * (the rows in view, without the blank lines under the last one). Text only, as the screen shows it.
+ * (the rows in view, without the blank lines under the last one). A row that only continues the
+ * one above it (a long line the terminal wrapped) is joined to it, so a wrapped URL or command
+ * comes out in one piece. Text only.
  */
 export function terminalCopyText(term: CopySource): { text: string; what: 'selection' | 'screen' } {
   const selected = term.getSelection();
   if (selected) return { text: selected, what: 'selection' };
   const lines: string[] = [];
   const top = term.buffer.active.viewportY;
-  for (let y = 0; y < term.rows; y++) lines.push(term.buffer.active.getLine(top + y)?.translateToString(true) ?? '');
+  for (let y = 0; y < term.rows; y++) {
+    const line = term.buffer.active.getLine(top + y);
+    // The row above a wrapped row is full width, so nothing was trimmed from it
+    if (line?.isWrapped && lines.length) lines[lines.length - 1] += line.translateToString(true);
+    else lines.push(line?.translateToString(true) ?? '');
+  }
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   return { text: lines.join('\n'), what: 'screen' };
 }

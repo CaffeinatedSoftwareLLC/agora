@@ -5,11 +5,11 @@ import { TerminalCopy } from './TerminalCopy';
 import { selectHint, terminalCopyText, type CopySource } from './terminalRules';
 
 /** A screen of `lines`, scrolled so the first is in view, with an optional selection. */
-function source(lines: string[], selection = '', rows = lines.length, viewportY = 0): CopySource {
+function source(lines: string[], selection = '', rows = lines.length, viewportY = 0, wrapped: number[] = []): CopySource {
   return {
     rows,
     getSelection: () => selection,
-    buffer: { active: { viewportY, getLine: (y: number) => (lines[y] === undefined ? undefined : { translateToString: () => lines[y] }) } },
+    buffer: { active: { viewportY, getLine: (y: number) => (lines[y] === undefined ? undefined : { isWrapped: wrapped.includes(y), translateToString: () => lines[y] }) } },
   };
 }
 
@@ -23,6 +23,15 @@ test('takes the selection when there is one, else the rows in view without the b
   expect(terminalCopyText(source(['old 1', 'old 2', 'new 1', 'new 2'], '', 2, 2))).toEqual({ text: 'new 1\nnew 2', what: 'screen' });
   // A blank line between text is kept
   expect(terminalCopyText(source(['a', '', 'b'])).text).toBe('a\n\nb');
+});
+
+test('a line the terminal wrapped is copied as one line', () => {
+  // A long URL over three rows, then an ordinary line
+  const rows = ['Open https://example.com/login?code=', 'abcdefghijklmnopqrstuvwxyz0123456789', 'ABCDEF to sign in', 'next line'];
+  expect(terminalCopyText(source(rows, '', 4, 0, [1, 2])).text)
+    .toBe('Open https://example.com/login?code=abcdefghijklmnopqrstuvwxyz0123456789ABCDEF to sign in\nnext line');
+  // The view starts in the middle of a wrapped line: its rows in view are still one line
+  expect(terminalCopyText(source(rows, '', 3, 1, [1, 2])).text).toBe('abcdefghijklmnopqrstuvwxyz0123456789ABCDEF to sign in\nnext line');
 });
 
 test('says which key forces a selection on this platform', () => {
