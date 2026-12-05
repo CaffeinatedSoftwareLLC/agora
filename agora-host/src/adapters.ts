@@ -22,6 +22,7 @@ import { OMP_HOST_APPROVAL, ompArgs, ompDirs, ompModel, ompSettings } from './ac
 import { CODEX_BOX_QUIET, inBox, proxyVars } from './box.js';
 import { BOX_ADAPTERS, boxAdapter } from './box-adapters.js';
 import type { StreamSink } from './stream.js';
+import { claudeUsage, codexTurnUsage, mergeUsage, type ModelUsage } from './usage.js';
 
 export interface Launch {
     lurk?: boolean;
@@ -596,6 +597,8 @@ function summary(value: unknown): string | null {
 export function parseOutput(adapter: 'codex' | 'claude', stdout: string, exitCode: number | null, sandbox?: string, lurk = false): Result {
     const changedPaths = new Set<string>();
     let nativeSessionId: string | null = null; let tokensUsed: number | null = null; let final: string | null = null; let success = false;
+    // The same tokens by model and kind, for pricing; left out when a turn gave no split (usage.ts)
+    let usage: ModelUsage[] | undefined; let split = true;
     try {
         if (adapter === 'claude') {
             const events: any[] = [];
@@ -612,6 +615,7 @@ export function parseOutput(adapter: 'codex' | 'claude', stdout: string, exitCod
                 }
             }
             if (messages.size) tokensUsed = [...messages.values()].reduce((a, b) => a + b, 0);
+            usage = claudeUsage(events);
             nativeSessionId = typeof r.session_id === 'string' ? r.session_id : null;
             tokensUsed = sumUsage(r.usage, ['input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens']) ?? tokensUsed;
             final = summary(r.structured_output ?? r.result);
@@ -628,6 +632,8 @@ export function parseOutput(adapter: 'codex' | 'claude', stdout: string, exitCod
                 if (e.type === 'turn.completed') {
                     const used = sumUsage(e.usage, ['input_tokens', 'output_tokens']);
                     tokensUsed = used === null ? null : (tokensUsed ?? 0) + used; success = true;
+                    const turn = codexTurnUsage(e.usage);
+                    if (turn) usage = mergeUsage(usage, [turn]); else split = false;
                 }
                 if (e.type === 'turn.failed') success = false;
             }
@@ -637,6 +643,6 @@ export function parseOutput(adapter: 'codex' | 'claude', stdout: string, exitCod
     success &&= exitCode === 0;
     // Only for a finished process; heartbeats parse partial output just for usage
     const { deniedTools, rateLimit } = exitCode === null ? { deniedTools: [], rateLimit: null } : detectSignals(adapter, stdout, !success, sandbox);
-    return { success, nativeSessionId, tokensUsed, summary: final === '[pass]' ? null : final, changedPaths: [...changedPaths], ...(success ? {} : { error: 'cli_failed_or_invalid_output' }),
+    return { success, nativeSessionId, tokensUsed, ...(split && usage?.length ? { usage } : {}), summary: final === '[pass]' ? null : final, changedPaths: [...changedPaths], ...(success ? {} : { error: 'cli_failed_or_invalid_output' }),
         ...(deniedTools.length ? { deniedTools } : {}), ...(rateLimit ? { rateLimit } : {}) };
 }

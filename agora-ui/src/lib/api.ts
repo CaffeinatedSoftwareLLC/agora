@@ -360,7 +360,8 @@ export interface AIRoute extends AIRouteLimits {
 
 export interface AICapabilityUsage {
   /** `model_agents`: every model agent's calls, on their own row. */
-  capability: AICapability | 'model_agents';
+  /** `agent`: hosted agents' runs (boxes and agent hosts), priced from the model price table. */
+  capability: AICapability | 'model_agents' | 'agent';
   requests: number;
   inputTokens: number;
   outputTokens: number;

@@ -19,6 +19,7 @@ import { MODEL_PATTERN } from '../lib/boxes/service';
 import { boxLive, liveNotSupported } from '../lib/boxes/adapters';
 import { LIMIT_SCHEMA, limitOf } from '../lib/agent-budget-notice';
 import { SESSION_COMMAND_HOLDS_SQL } from '../lib/session-commands';
+import { usageSchema } from '../lib/agent-usage';
 import { serverSubscriptionWakes, SUBSCRIPTION_WAKES, type SubscriptionWakes } from '../lib/provider-terms';
 
 /**
@@ -702,7 +703,7 @@ export async function agentHostRoutes(app: FastifyInstance) {
 
     // POST /agent-hosts/@me/runs/:runId/heartbeat → 200 { cancel, leaseUntil? | reason? }
     app.post('/agent-hosts/@me/runs/:runId/heartbeat', {
-        schema: { body: { type: 'object', required: ['claimToken'], properties: { ...claimBody, tokensUsed: { type: ['integer', 'null'], minimum: 0, maximum: 9007199254740991 },
+        schema: { body: { type: 'object', required: ['claimToken'], properties: { ...claimBody, tokensUsed: { type: ['integer', 'null'], minimum: 0, maximum: 9007199254740991 }, usage: usageSchema,
             // What an ACP run is doing now (agora-host src/acp/session.ts); relayed live, not stored
             progress: { type: 'object', additionalProperties: false, required: ['step', 'toolCalls'], properties: {
                 step: { type: ['string', 'null'], maxLength: 200 },
@@ -715,7 +716,7 @@ export async function agentHostRoutes(app: FastifyInstance) {
         const notices: Notice[] = [];
         const { runId } = request.params as any;
         const body = request.body as any;
-        const r = await heartbeat(app.db, request.agentHost!, runId, body.claimToken, notices, body.tokensUsed, body.progress);
+        const r = await heartbeat(app.db, request.agentHost!, runId, body.claimToken, notices, body.tokensUsed, body.progress, body.usage);
         queueNotices(request, notices);
         if (r.status === 200 && (r.body as any).cancel) await endStream(request, app.db, runId);
         return reply.status(r.status).send(r.body);
@@ -821,6 +822,8 @@ export async function agentHostRoutes(app: FastifyInstance) {
                     ...claimBody,
                     nativeSessionId: { type: ['string', 'null'], maxLength: 128 },
                     tokensUsed: { type: ['integer', 'null'], minimum: 0, maximum: 9007199254740991 },
+                    // The same tokens by model and kind, from a host that reports them (lib/agent-usage.ts)
+                    usage: usageSchema,
                     // Same limit as agora-host's result parser
                     summary: { type: ['string', 'null'], maxLength: 16000 },
                     branch: { type: 'string', pattern: '^agora/[a-z0-9][a-z0-9_-]{0,31}/[0-9A-HJKMNP-TV-Z]{26}$' },
@@ -853,6 +856,8 @@ export async function agentHostRoutes(app: FastifyInstance) {
                     error: { type: 'string', minLength: 1, maxLength: 64 },
                     message: { type: 'string', maxLength: 2000 },
                     tokensUsed: { type: ['integer', 'null'], minimum: 0, maximum: 9007199254740991 },
+                    // The same tokens by model and kind, from a host that reports them (lib/agent-usage.ts)
+                    usage: usageSchema,
                     retryable: { type: 'boolean' },
                     changedPaths: { type: 'array', maxItems: 1000, items: { type: 'string', minLength: 1, maxLength: 4096 } },
                     deniedTools: deniedToolsSchema,

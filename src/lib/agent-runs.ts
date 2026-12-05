@@ -14,6 +14,7 @@ import { claimProject, ownerAuthoredProject, readProject, verificationNotice, ty
 import { reportSubtask } from './agent-subtasks';
 import { budgetShelveNotice, creditShelveNotice, limitOf, type ExhaustedBudget } from './agent-budget-notice';
 import { notifySession, type SessionAlert } from './notifications';
+import { bookRunUsage, readUsage } from './agent-usage';
 
 /**
  * Runs: an agent host claims a batch of inbox rows, runs the agent, and reports back
@@ -773,12 +774,12 @@ export async function checkRun(c: PoolClient, host: Host, runId: string, claimTo
     return { ok: true, run };
 }
 
-export async function heartbeat(pool: Pool, host: Host, runId: string, claimToken: string, notices: Notice[], tokensUsed?: number | null, progress?: RunProgress) {
+export async function heartbeat(pool: Pool, host: Host, runId: string, claimToken: string, notices: Notice[], tokensUsed?: number | null, progress?: RunProgress, usage?: unknown) {
     return inTx(pool, async c => {
         const check = await checkRun(c, host, runId, claimToken, null, notices);
         if (!check.ok) return { status: check.status, body: check.body };
         const run = check.run;
-        await chargeUsage(c, run, tokensUsed);
+        await chargeUsage(c, run, tokensUsed, usage);
         await enforceTokenBudget(c, run.session_id.trim(), notices);
 
         const reason = await cancelReason(c, run);
@@ -865,7 +866,7 @@ export async function cancelReason(c: PoolClient, run: any): Promise<string | nu
     return null;
 }
 
-export interface CompleteBody { checkpoint?: CheckpointReport; claimToken: string; nativeSessionId?: string | null; tokensUsed?: number | null; summary?: string | null; changedPaths?: string[]; branch?: string; baseSha?: string; headSha?: string; deniedTools?: string[]; verification?: VerificationReport }
+export interface CompleteBody { checkpoint?: CheckpointReport; claimToken: string; nativeSessionId?: string | null; tokensUsed?: number | null; usage?: unknown; summary?: string | null; changedPaths?: string[]; branch?: string; baseSha?: string; headSha?: string; deniedTools?: string[]; verification?: VerificationReport }
 
 export async function complete(pool: Pool, host: Host, runId: string, body: CompleteBody, notices: Notice[]) {
     return inTx(pool, async c => {
@@ -878,7 +879,7 @@ export async function complete(pool: Pool, host: Host, runId: string, body: Comp
             || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(body.baseSha ?? '')
             || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(body.headSha ?? ''))) return { status: 400, body: { error: 'invalid_workspace_report' } };
         if (!await recordCheckpoint(c,run,body.checkpoint,notices)) return { status:400,body:{error:'invalid_checkpoint_binding'} };
-        const tokens = await chargeUsage(c, run, body.tokensUsed);
+        const tokens = await chargeUsage(c, run, body.tokensUsed, body.usage);
 
         await c.query(
             `UPDATE agent_runs SET status = 'succeeded', finished_at = NOW(), tokens_used = $2,
@@ -934,7 +935,7 @@ export async function complete(pool: Pool, host: Host, runId: string, body: Comp
     });
 }
 
-export interface FailBody { checkpoint?: CheckpointReport; claimToken: string; error: string; message?: string; tokensUsed?: number | null; retryable?: boolean; changedPaths?: string[]; deniedTools?: string[]; rateLimit?: { resetAt?: string | null }; verification?: VerificationReport }
+export interface FailBody { checkpoint?: CheckpointReport; claimToken: string; error: string; message?: string; tokensUsed?: number | null; usage?: unknown; retryable?: boolean; changedPaths?: string[]; deniedTools?: string[]; rateLimit?: { resetAt?: string | null }; verification?: VerificationReport }
 
 export async function fail(pool: Pool, host: Host, runId: string, body: FailBody, notices: Notice[]) {
     return inTx(pool, async c => {
@@ -942,7 +943,7 @@ export async function fail(pool: Pool, host: Host, runId: string, body: FailBody
         if (!check.ok) return { status: check.status, body: check.body };
         const run = check.run;
         if (!await recordCheckpoint(c,run,body.checkpoint,notices)) return { status:400,body:{error:'invalid_checkpoint_binding'} };
-        const tokens = await chargeUsage(c, run, body.tokensUsed);
+        const tokens = await chargeUsage(c, run, body.tokensUsed, body.usage);
 
         await c.query(
             `UPDATE agent_runs SET status = 'failed', finished_at = NOW(), tokens_used = $2, error = $3, error_message = $4, changed_paths = $5
@@ -1085,11 +1086,20 @@ export async function sweepExpiredRuns(pool: Pool, notices: Notice[]): Promise<n
     return n;
 }
 
-/** Hosts report cumulative usage for this run. Repeated or older reports never double charge. */
-async function chargeUsage(c: PoolClient, run: any, reported?: number | null): Promise<number | null> {
+/**
+ * Hosts report cumulative usage for this run. Repeated or older reports never double charge.
+ * `split` is the same tokens by model and kind, from a host that reports them; it goes to the
+ * usage ledger with the total (lib/agent-usage.ts) and changes nothing about the session's count.
+ */
+async function chargeUsage(c: PoolClient, run: any, reported?: number | null, split?: unknown): Promise<number | null> {
     const previous = Number(run.tokens_used ?? 0);
-    if (reported == null) return run.tokens_used == null ? null : previous;
+    const usage = readUsage(split);
+    if (reported == null) {
+        if (usage) await bookRunUsage(c, run, run.tokens_used == null ? null : previous, usage);
+        return run.tokens_used == null ? null : previous;
+    }
     const total = Math.max(previous, reported);
+    await bookRunUsage(c, run, total, usage);
     await c.query('UPDATE agent_runs SET tokens_used = $2 WHERE id = $1', [run.id, total]);
     await c.query('UPDATE agent_sessions SET tokens_used = tokens_used + $2 WHERE id = $1', [run.session_id, total - previous]);
     run.tokens_used = total;

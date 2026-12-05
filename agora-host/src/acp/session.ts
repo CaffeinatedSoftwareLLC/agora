@@ -10,6 +10,7 @@ import type { Progress, RateLimit, Result } from '../types.js';
 import { allowedCall, locationsInside, outcome, reportable, ruleForCall, type ToolCallInfo } from './permissions.js';
 import { approveChoice, ompApproval, ompRuleName, type OmpCall } from './omp.js';
 import { AUTH_REQUIRED, Connection, METHOD_NOT_FOUND, RpcError } from './rpc.js';
+import { acpUsage, type ModelUsage } from '../usage.js';
 
 /**
  * One Agora turn with an Agent Client Protocol agent (agentclientprotocol.com):
@@ -370,6 +371,8 @@ export function startAcp(launch: Launch & { acp: AcpPlan }): RunningChild {
 
     const result = (async (): Promise<Result> => {
         let failure: AcpFailure | null = null, stopReason: string | null = null, tokensUsed: number | null = null;
+        // The same tokens by kind, when the agent's report can be split with certainty (usage.ts)
+        let usage: ModelUsage | null = null;
         try {
             const init = initSchema.parse(await conn.request('initialize', initParams(!!plan.elicitation), timeout));
             if (init.protocolVersion !== PROTOCOL_VERSION) throw new AcpFailure('acp_protocol_unsupported');
@@ -428,6 +431,7 @@ export function startAcp(launch: Launch & { acp: AcpPlan }): RunningChild {
             const response = await conn.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: plan.prompt }] });
             stopReason = typeof response?.stopReason === 'string' && /^[a-z_]{1,40}$/.test(response.stopReason) ? response.stopReason : 'invalid';
             tokensUsed = usageTokens(response?.usage);
+            usage = acpUsage(response?.usage, plan.model);
         } catch (err) { failure = classify(err); }
         try {
             // Most agents exit when stdin closes; otherwise stop the tree as for a cancelled run
@@ -442,7 +446,7 @@ export function startAcp(launch: Launch & { acp: AcpPlan }): RunningChild {
         const final = summaryOf(text);
         const success = !failure && stopReason === 'end_turn' && (final !== null || !!launch.lurk);
         const error = failure?.code ?? (stopReason && stopReason !== 'end_turn' ? `acp_${stopReason}` : 'cli_failed_or_invalid_output');
-        return { success, nativeSessionId: sessionId, tokensUsed, summary: final === '[pass]' ? null : final, changedPaths: [...changed],
+        return { success, nativeSessionId: sessionId, tokensUsed, ...(usage ? { usage: [usage] } : {}), summary: final === '[pass]' ? null : final, changedPaths: [...changed],
             ...(success ? {} : { error }), ...(failure?.detail ? { errorMessage: failure.detail } : {}),
             ...(denied.length ? { deniedTools: denied } : {}), ...(failure?.rateLimit ? { rateLimit: failure.rateLimit } : {}) };
     })();

@@ -6,10 +6,11 @@ import { promisify } from 'node:util';
 import { parseOutput, type Launch } from './adapters.js';
 import { startAppServer } from './siwc/appserver.js';
 import type { Progress, Result } from './types.js';
+import type { ModelUsage } from './usage.js';
 import { startAcp } from './acp/session.js';
 import { claudeStream, codexStream, lineSplitter } from './stream.js';
 
-export interface RunningChild { result: Promise<Result>; kill(): Promise<void>; tokensUsed?(): number | null; progress?(): Progress | null }
+export interface RunningChild { result: Promise<Result>; kill(): Promise<void>; tokensUsed?(): number | null; usage?(): ModelUsage[] | undefined; progress?(): Progress | null }
 export interface Runner { start(launch: Launch): RunningChild }
 
 /** Stop a child and all its descendants, then wait for it to close. */
@@ -102,7 +103,8 @@ export class ProcessRunner implements Runner {
             return killed;
         };
         child.stdin.end(launch.stdin);
-        return { result, kill, tokensUsed: () => parseOutput(adapter, stdout.slice(0, stdout.lastIndexOf('\n') + 1), null).tokensUsed };
+        const soFar = () => parseOutput(adapter, stdout.slice(0, stdout.lastIndexOf('\n') + 1), null);
+        return { result, kill, tokensUsed: () => soFar().tokensUsed, usage: () => soFar().usage };
     }
 }
 

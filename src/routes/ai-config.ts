@@ -345,7 +345,9 @@ export async function aiConfigRoutes(app: FastifyInstance) {
                 COALESCE(AVG(latency_ms), 0)::int AS avg_latency_ms,
                 COUNT(CASE WHEN error IS NOT NULL THEN 1 END)::int AS error_count
              FROM ai_usage_events
-             WHERE server_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval`,
+             WHERE server_id = $1 AND created_at >= NOW() - ($2 || ' days')::interval
+               -- The server's own model calls only: hosted agents' rows (capability 'agent') are counted on their own
+               AND capability <> 'agent'`,
             [serverId, days]
         );
 

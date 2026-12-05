@@ -16,6 +16,7 @@ import { hopLimitOf } from './lib/agent-budget-notice';
 import { checkProvenance, recordRefusal, type ProvenanceCredential } from './lib/boxes/provenance';
 import { ShellHub, isShellHandshake, setShellHub, shellConnection, shellHandshake } from './lib/boxes/shell-hub';
 import { Bucket, LiveHub, isLiveHandshake, liveConnection, liveHandshake, setLiveHub } from './lib/boxes/live-hub';
+import { bookLiveReport } from './lib/agent-usage';
 
 /** How often open human sockets are re-checked against revocation and account state. */
 const SESSION_SWEEP_MS = 5 * 60 * 1000;
@@ -56,6 +57,8 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
     // Live terminals (src/lib/boxes/live-hub.ts): the agent's own interactive CLI, watched from the web
     const live = new LiveHub(db, emitNotices, {
         emitToBot: (botId, event, payload) => { io.to(`user:${botId}`).emit(event, payload); },
+        // Each token report of a live CLI goes to the usage ledger, priced when it can be (lib/agent-usage.ts)
+        usageHook: u => bookLiveReport(db, u.sessionId, u.tokens, u),
     });
     setLiveHub(live);
     void live.start().catch(err => { console.error(`[agora] ${(err as Error).message}`); });
