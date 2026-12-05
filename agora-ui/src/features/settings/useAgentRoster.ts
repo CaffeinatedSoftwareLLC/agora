@@ -3,10 +3,14 @@ import { api, aiApi, botApi, serverApi, ApiError } from '../../lib/api';
 import type { ModelAgent } from '../../lib/api';
 import type { Channel } from '../../lib/contracts/server';
 import { boxApi, type Box } from '../boxes/api';
+import { boxSettling } from '../boxes/boxRules';
 import { listSessions, type AgentSession } from '../agents/agentSessions';
 import type { PlanConnection } from './ChatGPTPlanConnect';
 import type { Host, Profile } from './AgentSessionsSettings';
 import { buildRoster, type AgentRow } from './agentRoster';
+
+/** While a box is changing state the roster refreshes itself, so the owner sees boxd's progress. */
+const SETTLING_POLL_MS = 5000;
 
 /** Sessions are read per channel; a very large server shows the first channels' sessions only. */
 const SESSION_CHANNELS = 30;
@@ -77,6 +81,15 @@ export function useAgentRoster(serverId: string | null) {
     })().catch(() => { if (!cancelled) setError('Failed to load agents'); });
     return () => { cancelled = true; };
   }, [serverId, reloadKey]);
+
+  // While boxd works on a box (a rebuild, a start, a login) the roster reloads itself, as the
+  // Boxes list does: the agent's page showed "rebuild pending" until a manual refresh
+  const anySettling = !!data?.boxes.some(boxSettling);
+  useEffect(() => {
+    if (!anySettling) return;
+    const t = setTimeout(reload, SETTLING_POLL_MS);
+    return () => clearTimeout(t);
+  }, [anySettling, reloadKey, reload]);
 
   return useMemo(() => ({ data, error, reload }), [data, error, reload]);
 }

@@ -46,6 +46,7 @@ import { artifactRoutes } from './routes/artifacts';
 import { browserPreviewRoutes } from './routes/browser-previews';
 import { voiceRoutes } from './routes/voice';
 import { accountDeletionRoutes } from './routes/account-deletion';
+import { accountPasswordRoutes } from './routes/account-password';
 import { notificationRoutes } from './routes/notifications';
 import { boxRoutes } from './routes/boxes';
 import { boxHostRoutes } from './routes/box-hosts';
@@ -235,6 +236,7 @@ export async function buildApp(opts?: {
         const committed = accessChange
             ? await writeGatewayAccess(app.io, async () => {
                 if (!await commitRequest(request)) return false;
+                for (const fn of request.beforeGatewayRefresh ?? []) fn();
                 invalidateGatewayAccess(app.io);
                 await refreshGatewayAccess(app.io, db);
                 return true;
@@ -249,6 +251,8 @@ export async function buildApp(opts?: {
         reply.code(unavailable ? 503 : 500);
         if (unavailable) reply.header('Retry-After', '5');
         reply.removeHeader('content-length');
+        // A session cookie the handler set belongs to a change that did not happen
+        reply.removeHeader('set-cookie');
         reply.header('content-type', 'application/json; charset=utf-8');
         return JSON.stringify({ error: unavailable ? 'service_unavailable' : 'commit_failed' });
     });
@@ -398,6 +402,7 @@ export async function buildApp(opts?: {
     await app.register(modelPriceRoutes);
     await app.register(userRoutes);
     await app.register(accountDeletionRoutes);
+    await app.register(accountPasswordRoutes);
     await app.register(fileRoutes);
     await app.register(botRoutes);
     await app.register(botAttentionRoutes);

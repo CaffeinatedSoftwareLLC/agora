@@ -425,7 +425,7 @@ say "${BOLD}Agora is running.${RESET}"
 say "  Open:      $URL   (a local certificate: your browser will warn once)"
 say "  Log in as: $ADMIN_USER"
 if [ "${GENERATED_PW:-0}" = 1 ]; then
-    say "  Password:  $(cat "$ADMIN_PW_FILE")   (shown once; change it in Settings)"
+    say "  Password:  $(cat "$ADMIN_PW_FILE")   (shown once; change it in Settings → Account & security)"
 fi
 [ -z "$pw_tmp" ] || rm -f "$pw_tmp"
 if [ -n "$BOX_ID" ]; then say "  Then open Settings → Agents and press Log in on $AGENT_NAME's box."; fi

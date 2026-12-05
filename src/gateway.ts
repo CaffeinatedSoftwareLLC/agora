@@ -143,7 +143,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                 }
 
                 const tokenRow = await db.query(
-                    `SELECT t.id, t.bot_id, t.secret_hash, u.server_id, ${TOKEN_BINDING_COLUMNS},
+                    `SELECT t.id, t.bot_id, t.secret_hash, t.purpose, u.server_id, ${TOKEN_BINDING_COLUMNS},
                             t.box_id, t.box_generation, xb.generation AS box_current_generation
                      FROM bot_tokens t JOIN users u ON u.id = t.bot_id
                      LEFT JOIN agent_boxes xb ON xb.id = t.box_id
@@ -183,6 +183,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                 socket.data.userId = botId;
                 socket.data.isBot = true;
                 socket.data.botTokenId = parsed.tokenId;
+                socket.data.botTokenPurpose = tokenRow.rows[0].purpose ?? null;
                 (socket as any).userId = botId;
                 (socket as any).isBot = true;
 
@@ -313,8 +314,11 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
 
                 // Bring-your-own-session presence (src/lib/agent-presence.ts): agora-mcp says
                 // whether it is the Claude Code Channel or the plain MCP server.
+                // Not for a box's own token: the CLI in a box is a hosted (or live) session that Agora started, and
+                // its agora-mcp is that session's Channel (handled above). Giving it a terminal session as well put a
+                // second, empty session beside every live one.
                 const mode = socket.handshake.auth?.mode;
-                if (mode === 'channel' || mode === 'mcp') {
+                if ((mode === 'channel' || mode === 'mcp') && socket.data.botTokenPurpose !== 'box') {
                     const botId = userId.trim();
                     const name = await db.query('SELECT username FROM users WHERE id = $1', [botId]);
                     if (!socket.connected) return;

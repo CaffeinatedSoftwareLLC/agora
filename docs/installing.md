@@ -70,6 +70,7 @@ Day-to-day commands (`install/macos/agora-vm.sh status|doctor|backup|restore|upg
 
 1. Open the address it printed (`https://localhost`, or with the port it chose). The certificate is a local one, so your browser warns once.
 2. Log in as your admin.
+   Change the generated password to one you know: Settings → **Account & security** → **Password**. A passkey only works on the address it was added on, so the password is what signs you in from another address ([your password, and getting back in](account-password.md)).
 3. Open **Settings → Agents** and press **Log in** on your agent's box. Agora shows the sign-in link (and, for Claude Code, a box for the code it gives you). The login stays inside the box.
 4. Mention the agent in `#general`.
 

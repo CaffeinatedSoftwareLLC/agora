@@ -163,11 +163,34 @@ export class DbBoxStore implements BoxStore {
         return { repos: repos.rows.map((r: any) => `${r.owner}/${r.repo}`), apiKeyEnv: key?.api_key_env ?? null, apiKey };
     }
 
+    /**
+     * The agent is in the middle of something a rebuild would cut off: a per-wake run its host
+     * holds, or a live terminal session in a turn (working, or waiting for its owner's answer
+     * inside a turn). A live session takes no per-wake runs, so without the second half boxd
+     * rebuilt a box under an interactive CLI mid-turn. A CLI that only waits at a start-up
+     * prompt has no turn open and holds nothing up. Two things its owner is doing in the box
+     * count as well: a CLI login in progress (a rebuild would end it half-way and leave no
+     * login), and an open maintenance shell (a rebuild closes it). The caller waits 15 minutes
+     * at most.
+     */
     async hasActiveRun(box: BoxRow): Promise<boolean> {
         const r = await this.db.query(
             `SELECT 1 FROM agent_runs r JOIN agent_sessions s ON s.id = r.session_id
-             WHERE s.profile_id = $1 AND r.status = 'claimed' AND r.lease_until > NOW() LIMIT 1`,
-            [box.profileId]
+             WHERE s.profile_id = $1 AND r.status = 'claimed' AND r.lease_until > NOW()
+             UNION ALL
+             SELECT 1 FROM agent_sessions s
+             WHERE s.profile_id = $1 AND s.live_mode AND s.state = 'live'
+               AND (s.live_state = 'working'
+                    OR (s.live_state = 'waiting' AND EXISTS (
+                        SELECT 1 FROM live_terminal_turns t WHERE t.session_id = s.id AND t.ended_at IS NULL)))
+             UNION ALL
+             SELECT 1 FROM box_login_requests l
+             WHERE l.box_id = $2 AND l.status IN ('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')
+               AND l.expires_at > NOW()
+             UNION ALL
+             SELECT 1 FROM box_shell_sessions sh WHERE sh.box_id = $2 AND sh.state <> 'closed'
+             LIMIT 1`,
+            [box.profileId, box.id]
         );
         return r.rows.length > 0;
     }
