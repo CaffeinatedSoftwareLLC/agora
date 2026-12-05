@@ -115,6 +115,12 @@ export async function accountPasswordRoutes(app: FastifyInstance) {
                         view.tokenVersion = tokenVersion;
                         if (fresh.jti) view.jti = fresh.jti;
                     }
+                    // ...and the "my terminals" page of this session (its one preview socket) the same way
+                    const preview = d.livePreview;
+                    if (preview && preview.userId?.trim() === userId && preview.jti === oldJti) {
+                        preview.tokenVersion = tokenVersion;
+                        if (fresh.jti) preview.jti = fresh.jti;
+                    }
                 }
             });
         }

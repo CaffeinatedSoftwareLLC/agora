@@ -148,7 +148,11 @@ interface Viewer {
 /** Who a preview socket belongs to. It names no session: the page asks for the ones it shows (`preview:watch`). */
 export interface LivePreviewInfo { userId: string; username: string; sessionEndsMs: number; jti?: string; tokenVersion?: number }
 
-interface Preview { socket: Socket; info: LivePreviewInfo; watching: Set<string>; asks: Bucket; busy: boolean }
+interface Preview {
+    id: string; socket: Socket; info: LivePreviewInfo; watching: Set<string>; asks: Bucket; busy: boolean;
+    /** The newest ask that has not been carried out yet (one is in flight, or the page asked faster than the rate allows) */
+    next: string[] | null; retry: ReturnType<typeof setTimeout> | null;
+}
 
 interface HostEntry { socket: Socket; info: LiveHostInfo; allowed: Set<string>; sent: string; bucket: Bucket; dbInFlight: number }
 
@@ -206,6 +210,8 @@ export class LiveHub {
     private sessions = new Map<string, Sess>();
     /** Read-only screens of many sessions over one socket each (the "my terminals" page), by socket id */
     private previews = new Map<string, Preview>();
+    /** Counts the access re-checks: an ask that was being authorised while one ran is authorised again */
+    private accessRev = 0;
     private timer: ReturnType<typeof setInterval> | null = null;
     private holdTimer: ReturnType<typeof setInterval> | null = null;
     private dispatchTimer: ReturnType<typeof setInterval> | null = null;
@@ -922,30 +928,62 @@ export class LiveHub {
      */
     attachPreview(socket: Socket, info: LivePreviewInfo): void {
         if (!socket.connected) return;
-        const p: Preview = { socket, info, watching: new Set(), asks: new Bucket(1, 5), busy: false };
-        this.previews.set(socket.id, p);
+        const p: Preview = { id: socket.id, socket, info, watching: new Set(), asks: new Bucket(1, 5), busy: false, next: null, retry: null };
+        this.previews.set(p.id, p);
         socket.emit('preview:ready', { max: MAX_PREVIEW_SESSIONS });
         for (const event of ['live:take', 'live:input', 'live:resize']) socket.on(event, () => { this.deniedInput++; });
         socket.on('preview:watch', (m: { sessionIds?: unknown }) => {
             const ids = Array.isArray(m?.sessionIds) ? m.sessionIds : null;
-            if (!ids || p.busy || !p.asks.take()) return;
-            const wanted = [...new Set(ids.filter((id): id is string => typeof id === 'string' && SESSION_ID.test(id)))].slice(0, MAX_PREVIEW_SESSIONS);
-            p.busy = true;
-            void this.track(this.watch(p, wanted)).catch(() => {}).finally(() => { p.busy = false; });
+            if (!ids) return;
+            // The newest ask wins. It is kept while an earlier one is in flight or the rate is used up: dropping it
+            // would leave the page getting the bytes of screens it no longer shows
+            p.next = [...new Set(ids.filter((id): id is string => typeof id === 'string' && SESSION_ID.test(id)))].slice(0, MAX_PREVIEW_SESSIONS);
+            this.pumpPreview(p);
         });
-        socket.on('disconnect', () => { this.previews.delete(socket.id); });
+        socket.on('disconnect', () => { this.forgetPreview(p); });
+    }
+
+    /** Is this still the registered, connected preview? Checked after every wait: it may have been dropped meanwhile. */
+    private previewAlive(p: Preview): boolean { return this.previews.get(p.id) === p && p.socket.connected; }
+
+    private forgetPreview(p: Preview): void {
+        if (this.previews.get(p.id) === p) this.previews.delete(p.id);
+        if (p.retry) { clearTimeout(p.retry); p.retry = null; }
+        p.next = null; p.watching.clear();
+    }
+
+    /** Carries out the newest ask, one at a time, at the socket's rate; an ask that came meanwhile runs next. */
+    private pumpPreview(p: Preview): void {
+        if (p.busy || p.next === null || !this.previewAlive(p)) return;
+        if (!p.asks.take()) {
+            p.retry ??= setTimeout(() => { p.retry = null; this.pumpPreview(p); }, 1_000);
+            p.retry.unref?.();
+            return;
+        }
+        const wanted = p.next;
+        p.next = null;
+        p.busy = true;
+        void this.track(this.watch(p, wanted)).catch(() => {}).finally(() => { p.busy = false; this.pumpPreview(p); });
     }
 
     private async watch(p: Preview, wanted: string[]): Promise<void> {
         for (const id of [...p.watching]) if (!wanted.includes(id)) p.watching.delete(id);
         for (const sessionId of wanted) {
             if (p.watching.has(sessionId)) continue;
-            // "No such session" and "not yours" answer the same. Only the terminal's owner gets a tile: a watcher has the terminal's own page
-            const role = await viewerRole(this.db, sessionId, p.info.userId).catch(() => null);
-            if (!p.socket.connected) return;
+            // "No such session" and "not yours" answer the same. Only the terminal's owner gets a tile: a watcher has the terminal's own page.
+            // An access re-check that ran while this was being looked up did not see this screen on the socket yet: look again after it
+            let role: Awaited<ReturnType<typeof viewerRole>>;
+            let rev: number;
+            do {
+                rev = this.accessRev;
+                role = await viewerRole(this.db, sessionId, p.info.userId).catch(() => null);
+                if (!this.previewAlive(p)) return;
+            } while (rev !== this.accessRev);
             if (role !== 'owner') { this.refusedViewers++; p.socket.emit('preview:gone', { sessionId, reason: 'forbidden' }); continue; }
             const s = this.sessions.get(sessionId);
             if (!s) { p.socket.emit('preview:gone', { sessionId, reason: 'not_running' }); continue; }
+            // A page that is not reading gets no replay on top of what it has not read: the same limit as live output
+            if (bufferedBytes(p.socket) > this.maxViewerBuffer) { this.dropPreview(p.id, 'viewer_stalled'); return; }
             p.watching.add(sessionId);
             p.socket.emit('preview:open', {
                 sessionId, state: s.state, note: s.note, cols: s.cols, rows: s.rows,
@@ -970,7 +1008,8 @@ export class LiveHub {
     private dropPreview(socketId: string, reason: string): void {
         const p = this.previews.get(socketId);
         if (!p) return;
-        this.previews.delete(socketId);
+        // Off the map and emptied at once: an ask still in flight sees that and sends it nothing more
+        this.forgetPreview(p);
         if (p.socket.connected) { p.socket.emit('live:exit', { reason }); setTimeout(() => p.socket.disconnect(true), 50).unref(); }
     }
 
@@ -1088,6 +1127,7 @@ export class LiveHub {
 
     /** Hosts and viewers are checked again against the database (a revoked host, a rebuilt box, a viewer whose access or cookie session ended). */
     private async revalidate(): Promise<void> {
+        this.accessRev++;
         const boxIds = [...new Set([...this.hosts.keys(), ...[...this.sessions.values()].map(s => s.boxId)])];
         if (boxIds.length) {
             const owed = (await this.db.query(`SELECT id FROM agent_boxes WHERE id = ANY($1) AND owner_wipe_owed_at IS NOT NULL`, [boxIds])).rows;

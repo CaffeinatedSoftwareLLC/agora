@@ -40,7 +40,7 @@ const A = 'A'.repeat(26), B = 'B'.repeat(26), SRV = 'S'.repeat(26);
 const terminal = (over: Partial<MyTerminal> = {}): MyTerminal => ({
   sessionId: A, serverId: SRV, serverName: 'Home', channelId: 'C'.repeat(26), channelName: 'general', profile: 'cc', harness: 'claude',
   boxId: 'X'.repeat(26), boxName: 'cc', state: 'idle', note: null, hostConnected: true, needsUpdate: false, controlsBy: null, held: false,
-  wakesUsed: 0, tokensMeasured: false, ...over,
+  wakesUsed: 0, tokensMeasured: false, delivery: 'mcp', ...over,
 });
 const renderPage = () => render(
   <MemoryRouter initialEntries={['/terminals']}>
@@ -182,6 +182,27 @@ it('asks for the screens again when the list changes', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   await waitFor(() => expect(screen.getAllByTestId('terminal-tile')).toHaveLength(2));
   await waitFor(() => expect(sent(s, 'preview:watch')).toEqual([{ sessionIds: [A] }, { sessionIds: [A, B] }]));
+});
+
+it('a list that empties and fills again gets its screens: the new socket asks on its own ready', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const first = await open([terminal()]);
+  expect(sent(first, 'preview:watch')).toEqual([{ sessionIds: [A] }]);
+  // The last terminal ended: the tiles go, and so does the socket
+  get.mockResolvedValue({ terminals: [] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(await screen.findByTestId('my-terminals-empty')).toBeInTheDocument();
+  expect(first.connected).toBe(false);
+  // One starts again: a new socket, which must ask for it although the page never left its "connected" state
+  get.mockResolvedValue({ terminals: [terminal()] });
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  await waitFor(() => expect(sockets).toHaveLength(2));
+  await waitFor(() => expect(sockets[1].connected).toBe(true));
+  expect(sent(sockets[1], 'preview:watch')).toEqual([]);
+  act(() => sockets[1].fire('preview:ready', { max: 24 }));
+  expect(sent(sockets[1], 'preview:watch')).toEqual([{ sessionIds: [A] }]);
+  act(() => sockets[1].fire('preview:open', { sessionId: A, state: 'idle', note: null, cols: 80, rows: 24, controlsBy: null, held: false, hostConnected: true }));
+  expect(within(tile(A)).queryByTestId('tile-noscreen')).toBeNull();
 });
 
 it('rules: a screen is only ever shrunk to its tile, and a tile\'s words follow the state', () => {

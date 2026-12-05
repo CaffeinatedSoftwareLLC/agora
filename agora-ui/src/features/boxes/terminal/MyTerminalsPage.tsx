@@ -44,6 +44,8 @@ export function MyTerminalsPage() {
   const screens = useRef(new Map<string, Screen>());
   const socketRef = useRef<Socket | null>(null);
   const idsRef = useRef<string[]>([]);
+  // True between the hub's `preview:ready` on the current socket and that socket's end
+  const readyRef = useRef(false);
 
   const load = useCallback(async () => {
     try {
@@ -71,13 +73,15 @@ export function MyTerminalsPage() {
     const end = (text: string) => {
       if (finished) return;
       finished = true;
+      readyRef.current = false;
       setLink('ended'); setLinkMessage(text); setShown({}); setConnectKey(0);
     };
     const socket = createLivePreviewSocket();
     socketRef.current = socket;
     const bytes = (d: ArrayBuffer | Uint8Array) => new Uint8Array(d);
-    // Ready: the effect below asks for the screens (and asks again whenever the list changes)
-    socket.on('preview:ready', () => setLink('live'));
+    // Ready: ask for the screens the page shows now. Every socket asks on its own ready, whatever the page's state was before
+    // (a list that went empty and filled again starts a new socket while `link` still says 'live')
+    socket.on('preview:ready', () => { readyRef.current = true; setLink('live'); socket.emit('preview:watch', { sessionIds: idsRef.current }); });
     socket.on('preview:open', (m: { sessionId: string; cols: number; rows: number } & Live) => {
       screens.current.get(m.sessionId)?.open(m.cols, m.rows);
       setShown(s => ({ ...s, [m.sessionId]: true }));
@@ -107,6 +111,7 @@ export function MyTerminalsPage() {
     socket.connect();
     return () => {
       finished = true;
+      readyRef.current = false;
       socket.disconnect();
       socketRef.current = null;
     };
@@ -116,8 +121,8 @@ export function MyTerminalsPage() {
   useEffect(() => {
     idsRef.current = idsKey ? idsKey.split(',') : [];
     const socket = socketRef.current;
-    if (socket?.connected && link === 'live') socket.emit('preview:watch', { sessionIds: idsRef.current });
-  }, [idsKey, link]);
+    if (socket?.connected && readyRef.current) socket.emit('preview:watch', { sessionIds: idsRef.current });
+  }, [idsKey]);
 
   const register = useCallback((sessionId: string, screen: Screen | null) => {
     if (screen) screens.current.set(sessionId, screen); else screens.current.delete(sessionId);

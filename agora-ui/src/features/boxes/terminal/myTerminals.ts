@@ -13,6 +13,8 @@ export interface MyTerminal {
   profile: string; harness: string; boxId: string | null; boxName: string | null;
   state: LiveState; note: string | null; hostConnected: boolean; needsUpdate: boolean;
   controlsBy: string | null; held: boolean; wakesUsed: number; tokensMeasured: boolean;
+  /** How a chat message reaches this harness's CLI: through the CLI's own MCP server, or delivered by the box's host. Null: no live mode known */
+  delivery: 'mcp' | 'host' | null;
 }
 
 export const myTerminalsApi = {

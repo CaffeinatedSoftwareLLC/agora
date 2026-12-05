@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { asService } from '../lib/agent-sessions';
+import { boxLive } from '../lib/boxes/adapters';
 import { LIVE_SESSION_FROM_SQL, LIVE_SESSION_IS_LIVE_SQL, LIVE_SESSION_OWNER_SQL, liveHub, viewerRole } from '../lib/boxes/live-hub';
 
 /**
@@ -34,6 +35,7 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
             const sessionId = row.id.trim();
             const live = hub?.stateOf(sessionId) ?? null;
             const boxId = row.box_id?.trim() ?? null;
+            const live_ = boxLive(row.adapter);
             return {
                 sessionId, serverId: row.server_id.trim(), serverName: row.server_name,
                 channelId: row.channel_id.trim(), channelName: row.channel_name,
@@ -43,8 +45,8 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
                 hostConnected: !!boxId && !!hub?.hostConnected(boxId), needsUpdate: !!boxId && !(Number(row.live_protocol) >= 1),
                 controlsBy: live?.controlsBy ?? null, held: live?.held ?? false,
                 wakesUsed: Number(row.wakes_used),
-                // Token use is not measured from an interactive CLI
-                tokensMeasured: false,
+                // How a chat message reaches this harness's CLI, and whether its token use is measured in live mode (the registry says)
+                delivery: live_?.delivery ?? null, tokensMeasured: live_?.tokens ?? false,
             };
         }) });
     });
