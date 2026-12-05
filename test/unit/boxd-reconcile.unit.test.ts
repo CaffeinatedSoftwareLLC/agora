@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BACKOFF_START_MS, FAIL_LIMIT, Reconciler, UPGRADE_WAIT_MS, type ReconcileConfig } from '../../src/boxes/boxd/reconcile';
+import { BACKOFF_START_MS, FAIL_LIMIT, Reconciler, UPGRADE_WAIT_MS, type ReconcileConfig, type BoxBuilds } from '../../src/boxes/boxd/reconcile';
 import { boxContainerName, boxNetworkName, boxVolumeName } from '../../src/lib/boxes/contract';
 import { parsePools } from '../../src/boxes/boxd/subnets';
 import { FakeDocker, asOfRelease041 } from '../boxes/boxd-fake-docker';
@@ -15,8 +15,9 @@ function setup(over: Partial<ReconcileConfig> = {}) {
         instance: 'agora', image: 'agora/box:1', imageVersion: 1, runtime: 'runc', edgeContainer: EDGE,
         subnets: parsePools('10.213.0.0/24'), ...over,
     };
-    const r = new Reconciler({ docker, store, config, log: quietLog, now: () => now });
-    return { docker, store, r, config, tick: (ms: number) => { now += ms; }, setConfig: (c: Partial<ReconcileConfig>) => Object.assign(config, c) };
+    const builds: BoxBuilds[] = [];
+    const r = new Reconciler({ docker, store, config, log: quietLog, now: () => now, reportBuilds: async b => { builds.push(b); } });
+    return { docker, store, r, config, builds, tick: (ms: number) => { now += ms; }, setConfig: (c: Partial<ReconcileConfig>) => Object.assign(config, c) };
 }
 const names = (id: string) => ({ c: boxContainerName('agora', id), n: boxNetworkName('agora', id), v: boxVolumeName('agora', id) });
 const envOf = (info: any) => Object.fromEntries((info.Config.Env as string[]).map(e => [e.slice(0, e.indexOf('=')), e.slice(e.indexOf('=') + 1)]));
@@ -532,20 +533,57 @@ describe('boxd reconcile', () => {
             expect(buildOf(box.id)).toBe('build-3');
         });
 
-        it('rebuilds nothing when the build label is unknown on either side, or the image inspect fails', async () => {
-            // A container from an image without the label (built before it existed)
+        it('rebuilds a container that has no build label once the image has one: it is on an older build', async () => {
+            // Created while the image had no label (a stack built by hand, without AGORA_BOX_BUILD)
             t.docker.imageBuild = null;
             const old = t.store.add();
             await t.r.pass();
             expect(buildOf(old.id)).toBeUndefined();
+            expect(t.builds.at(-1)).toEqual({ current: null, boxes: { [old.id]: null } });
+            // The next upgrade builds the image the installer's way
             t.docker.imageBuild = 'build-2';
             await t.r.pass();
+            expect(buildOf(old.id)).toBe('build-2');
+            expect(t.builds.at(-1)).toEqual({ current: 'build-2', boxes: { [old.id]: 'build-2' } });
             await t.r.pass();
-            expect(t.store.minted).toHaveLength(1);
-            // A labelled box, then the engine can't say what the image is
+            await t.r.pass();
+            expect(t.store.minted).toHaveLength(2);
+        });
+
+        it('a build report that never answers, or fails, does not hold a pass up and is warned about once', async () => {
+            const warned: string[] = [];
+            const docker = new FakeDocker();
+            const store = new MemoryStore();
+            let mode: 'hang' | 'reject' | 'ok' = 'hang';
+            const got: BoxBuilds[] = [];
+            const r = new Reconciler({
+                docker, store, log: { ...quietLog, warn: (...a: unknown[]) => { warned.push(a.join(' ')); } },
+                config: { ...t.config }, reportTimeoutMs: 20,
+                reportBuilds: b => (mode === 'hang' ? new Promise<void>(() => {}) : mode === 'reject' ? Promise.reject(new Error('redis down')) : (got.push(b), Promise.resolve())),
+            });
+            const box = store.add();
+            await r.pass();
+            // The pass came back, and did its work
+            expect(store.get(box.id).state).toBe('running');
+            mode = 'reject';
+            await r.pass();
+            await r.pass();
+            expect(warned.filter(w => w.includes('reporting builds failed'))).toHaveLength(1);
+            mode = 'ok';
+            await r.pass();
+            expect(got).toHaveLength(1);
+            // Failing again after it worked is said again
+            mode = 'reject';
+            await r.pass();
+            expect(warned.filter(w => w.includes('reporting builds failed'))).toHaveLength(2);
+        });
+
+        it('rebuilds nothing when the image has no build label, or the image inspect fails', async () => {
+            t.docker.imageBuild = 'build-2';
             const labelled = t.store.add();
             await t.r.pass();
             expect(buildOf(labelled.id)).toBe('build-2');
+            // The engine can't say what the image is
             t.docker.imageBuild = 'build-3';
             t.docker.imageInspectFails = true;
             await t.r.pass();
@@ -556,7 +594,9 @@ describe('boxd reconcile', () => {
             t.docker.imageBuild = null;
             await t.r.pass();
             expect(buildOf(labelled.id)).toBe('build-2');
-            expect(t.store.minted).toHaveLength(2);
+            expect(t.store.minted).toHaveLength(1);
+            // What Settings is told: the box's build, and that the image's is unknown
+            expect(t.builds.at(-1)).toEqual({ current: null, boxes: { [labelled.id]: 'build-2' } });
         });
 
         it('rebuilds a stopped box too, and leaves it stopped', async () => {

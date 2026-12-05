@@ -107,6 +107,28 @@ export function cliMissingText(box: Pick<Box, 'adapter' | 'cliMissing'>): string
   return `${ADAPTER_LABEL[box.adapter] ?? box.adapter} is not in this box image: its download was not available when the image was built. Other agents are unaffected.`;
 }
 
+/**
+ * What the card says about the code inside the box, beside "image vN". The image version only
+ * changes with the Dockerfile and the pinned CLIs; an upgrade that changes agora-host, agora-mcp
+ * or the box scripts keeps the version and gives the image a new build, which the box moves to
+ * when boxd rebuilds it. `stale` is that case: the box still runs the older code.
+ */
+export function buildInfo(box: Pick<Box, 'build' | 'buildCurrent' | 'deletedAt' | 'desiredState'>): { label: string; stale: boolean } | null {
+  if (box.deletedAt || box.desiredState === 'deleted') return null;
+  if (box.build === undefined && box.buildCurrent === undefined) return null;
+  const short = box.build ? box.build.slice(0, 8) : null;
+  if (box.buildCurrent === false) return { label: short ? `build ${short}, older than this server's` : "an older build than this server's", stale: true };
+  if (!short) return null;
+  return { label: box.buildCurrent ? `build ${short}, current` : `build ${short}`, stale: false };
+}
+
+/** A box boxd is still working on: the page keeps reloading it until it settles. */
+export function boxSettling(b: Pick<Box, 'deletedAt' | 'pendingAction' | 'state' | 'loginState' | 'desiredState'>): boolean {
+  if (b.deletedAt) return false;
+  return !!b.pendingAction || b.state === 'creating' || b.loginState === 'pending'
+    || (b.state === 'running') !== (b.desiredState === 'running');
+}
+
 export function stateChip(box: Box): { label: string; tone: string; login?: boolean } {
   if (box.deletedAt || box.desiredState === 'deleted') return { label: 'deleted', tone: 'bg-surface text-text-muted' };
   if (box.pendingAction) return { label: `${box.pendingAction} pending`, tone: 'bg-warn/20 text-warn' };

@@ -48,6 +48,41 @@ describe('box list', () => {
     expect(screen.getByTestId('github-credential')).toHaveTextContent('@octocat');
   });
 
+  it('shows which build the box runs: current, older (with what happens next), or nothing when the server does not say', async () => {
+    boxes = [box({ build: 'a1b2c3d4e5f60718', buildCurrent: true })];
+    const { unmount } = renderSection();
+    let row = await screen.findByTestId('box-builder');
+    expect(within(row).getByTestId('box-build')).toHaveTextContent('build a1b2c3d4, current');
+    expect(within(row).queryByTestId('box-build-stale')).toBeNull();
+    unmount();
+
+    boxes = [box({ build: 'a1b2c3d4e5f60718', buildCurrent: false })];
+    const second = renderSection();
+    row = await screen.findByTestId('box-builder');
+    expect(within(row).queryByTestId('box-build')).toBeNull();
+    expect(within(row).getByTestId('box-build-stale')).toHaveTextContent(
+      "This box still runs build a1b2c3d4, older than this server's. It is rebuilt by itself once its agent is idle, within 15 minutes at most; Rebuild does it now.");
+    second.unmount();
+
+    // A member is not told to press a button they don't have
+    const third = renderSection(false);
+    row = await screen.findByTestId('box-builder');
+    expect(within(row).getByTestId('box-build-stale')).toHaveTextContent('its owner can rebuild it now.');
+    third.unmount();
+
+    // An older server sends neither field; a server whose image has no build ID sends the build alone
+    boxes = [box()];
+    const fourth = renderSection();
+    row = await screen.findByTestId('box-builder');
+    expect(within(row).queryByTestId('box-build')).toBeNull();
+    fourth.unmount();
+    boxes = [box({ build: 'a1b2c3d4e5f60718', buildCurrent: null })];
+    renderSection();
+    row = await screen.findByTestId('box-builder');
+    expect(within(row).getByTestId('box-build')).toHaveTextContent('build a1b2c3d4');
+    expect(within(row).getByTestId('box-build')).not.toHaveTextContent('current');
+  });
+
   it('says the image has no CLI for the agent, and offers no login for it', async () => {
     boxes = [box({ adapter: 'devin', loginState: 'none', cliMissing: { code: 'download_unavailable', detail: 'HTTP 403' } })];
     renderSection();
