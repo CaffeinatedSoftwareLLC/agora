@@ -292,7 +292,7 @@ export function SessionSheet({ open, onClose, channelId, mode, sessions, profile
             <p className={state === 'waiting' ? 'font-medium text-text' : 'text-text-muted'}>{liveStateText(current)}</p>
             <p className="text-text-muted">
               This agent runs its own interactive CLI in a terminal in its box. Chat messages are handed to the CLI itself (a Channel push for Claude Code, the CLI’s own local API otherwise), never as typed keys.
-              To compact or clear it, type the command in its terminal. Token budgets need per-wake runs.
+              To compact or clear it, type the command in its terminal. {current.tokensMeasured === false ? 'Token budgets need per-wake runs.' : 'Its token use is counted, and its token limit applies.'}
             </p>
             {terminalServerId && (
               <a className={BTN_PRIMARY} href={`/live-terminal/${terminalServerId}/${current.id}`} target="_blank" rel="noopener noreferrer" data-testid="open-live-terminal">

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configSchema, type Config } from '../src/config.js';
 import { LiveManager, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
-import { makeOpencodeLive, opencodeLiveConfig, opencodeUsage, OpencodeLink } from '../src/live-opencode.js';
+import { agoraMessageId, makeOpencodeLive, opencodeLiveConfig, opencodeUsage, OpencodeLink } from '../src/live-opencode.js';
 import type { PtyChild, PtyOptions } from '../src/box-shell.js';
 import type { LiveSignal } from '../src/live-adapters.js';
 import { tempDir } from './helpers.js';
@@ -90,7 +90,10 @@ function setup() {
     managers.push(m);
     return { m, t, logs };
 }
-const deliver = (t: FakeTransport, messageId: string, text: string) => t.fire('live:deliver', { sessionId: SID, messageId, text });
+/** What the server hands over: its header line, then the message (src/lib/boxes/live-hub.ts hostDeliveryText) */
+const handed = (messageId: string, text: string) => `[Agora message ${messageId} from liveowner, authority owner, in #general. Answer with the agora chat_send tool: channel=${CH}. Everything below this line is the message.]
+${text}`;
+const deliver = (t: FakeTransport, messageId: string, text: string) => t.fire('live:deliver', { sessionId: SID, messageId, text: handed(messageId, text) });
 
 describe('opencode in live terminal mode', () => {
     it('starts the terminal UI with a local port, a password and the Agora MCP server, makes its session and reports idle', async () => {
@@ -132,7 +135,7 @@ describe('opencode in live terminal mode', () => {
         expect(t.of('live:turn')[0]).toMatchObject({ sessionId: SID, phase: 'start', messageId: MSG, source: 'message', sha: SHA1 });
         expect(t.of('live:turn').at(-1)).toMatchObject({ phase: 'end', signal: 'stop_hook' });
         expect(t.of('live:state').map(s => s.state).slice(-2)).toEqual(['working', 'idle']);
-        expect(ptys[0].out).toContain('user: [Agora message] please say hi');
+        expect(ptys[0].out).toContain('] [Agora message] please say hi');
         // Not one byte went to the terminal's input
         expect(ptys[0].child.stdin!.bytesWritten ?? 0).toBe(typedBefore);
         // The assistant message's tokens: input 1200, output 300 + thinking 50, cache read 400, cache write 100
@@ -149,7 +152,7 @@ describe('opencode in live terminal mode', () => {
         deliver(t, MSG, 'first');
         await until(() => t.of('live:receipt').length === 2);
         await new Promise(r => setTimeout(r, 300));
-        expect(ptys[0].out.match(/user: first/g)).toHaveLength(1);
+        expect(ptys[0].out.match(/\] first/g)).toHaveLength(1);
         expect(t.of('live:turn').filter(x => x.phase === 'start')).toHaveLength(1);
         // The CLI answers 500 to this one: no receipt, no turn
         deliver(t, MSG2, 'FAKE-REFUSE this');
@@ -159,6 +162,22 @@ describe('opencode in live terminal mode', () => {
         deliver(t, MSG2, 'second try');
         await until(() => t.of('live:receipt').length === 3);
         expect(t.of('live:receipt')[2]).toEqual({ sessionId: SID, messageId: MSG2 });
+    });
+
+    it('a message whose HTTP answer is lost is still confirmed by the event stream, and is not handed over a second time', async () => {
+        const { m, t, logs } = setup();
+        t.fire('live:desired', { sessions: [spec()] });
+        await until(() => m.stateOf(SID)?.state === 'idle');
+        deliver(t, MSG, 'FAKE-LOST-REPLY do it once');
+        await until(() => t.of('live:receipt').length === 1);
+        expect(t.of('live:receipt')[0]).toEqual({ sessionId: SID, messageId: MSG });
+        expect(logs).toContain('live_opencode_no_answer');
+        // The server tries again (its receipt was slow): answered with the receipt, not handed to the CLI again
+        deliver(t, MSG, 'FAKE-LOST-REPLY do it once');
+        await until(() => t.of('live:receipt').length === 2);
+        await new Promise(r => setTimeout(r, 300));
+        expect(ptys[0].out.match(/do it once/g)).toHaveLength(1);
+        expect(t.of('live:turn').filter(x => x.phase === 'start')).toHaveLength(1);
     });
 
     it('what the owner types is a turn with no message; a permission question is "waiting"; an over-long turn is stopped through the API', async () => {
@@ -198,7 +217,7 @@ describe('opencode in live terminal mode', () => {
         // The message the dead start took is known as taken (its turn began); a new one goes to the new start
         deliver(t, MSG2, 'after the restart');
         await until(() => t.of('live:receipt').some(r => r.messageId === MSG2));
-        expect(ptys[1].out).toContain('user: after the restart');
+        expect(ptys[1].out).toContain('] after the restart');
     }, 20_000);
 
     it('without a key the turn fails and the session is idle again; without a model or on a login it does not start', async () => {
@@ -234,18 +253,58 @@ describe('the pieces', () => {
     it('events of another session on the same server are ignored, and a message is reported once however often it is updated', () => {
         const link = new OpencodeLink({ base: 'http://127.0.0.1:1', auth: 'x', sessionFile: join(dir, 's'), sessionId: 'ses_mine00000000', title: 't', fetch, readyMs: 10, log: () => {} });
         const sig = (e: object): LiveSignal[] => link.signals(e);
+        const mine = 'ses_mine00000000';
         expect(sig({ type: 'session.idle', properties: { sessionID: 'ses_other0000000' } })).toEqual([]);
-        expect(sig({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: { id: 'msg_1', role: 'user' } } })).toEqual([{ kind: 'prompt', messageId: null }]);
-        expect(sig({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: { id: 'msg_1', role: 'user' } } })).toEqual([]);
+        // A user message is a turn once its text is known (or, with no text at all, once the session goes busy)
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: { id: 'msg_1', role: 'user' } } })).toEqual([]);
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: { id: 'msg_1', role: 'user' } } })).toEqual([]);
+        expect(sig({ type: 'session.status', properties: { sessionID: mine, status: { type: 'busy' } } })).toEqual([{ kind: 'prompt', messageId: null }, { kind: 'activity' }]);
+        expect(sig({ type: 'session.status', properties: { sessionID: mine, status: { type: 'busy' } } })).toEqual([]);
         const done = { id: 'msg_2', role: 'assistant', providerID: 'openrouter', modelID: 'qwen/qwen3-coder', tokens: { input: 10, output: 5 }, time: { completed: 1 } };
         // Not finished yet: nothing; finished: once, with its split; the same again: nothing
-        expect(sig({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: { ...done, time: {} } } })).toEqual([]);
-        expect(sig({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: done } })).toEqual([{ kind: 'usage', tokens: 15, inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, cacheWriteTokens: 0, model: 'openrouter/qwen/qwen3-coder' }]);
-        expect(sig({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: done } })).toEqual([]);
-        expect(sig({ type: 'session.status', properties: { sessionID: 'ses_mine00000000', status: { type: 'busy' } } })).toEqual([{ kind: 'activity' }]);
-        expect(sig({ type: 'session.status', properties: { sessionID: 'ses_mine00000000', status: { type: 'busy' } } })).toEqual([]);
-        expect(sig({ type: 'permission.asked', properties: { sessionID: 'ses_mine00000000' } })).toEqual([{ kind: 'waiting' }]);
-        expect(sig({ type: 'session.idle', properties: { sessionID: 'ses_mine00000000' } })).toEqual([{ kind: 'idle' }]);
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: { ...done, time: {} } } })).toEqual([]);
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: done } })).toEqual([{ kind: 'usage', tokens: 15, inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, cacheWriteTokens: 0, model: 'openrouter/qwen/qwen3-coder' }]);
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: done } })).toEqual([]);
+        expect(sig({ type: 'permission.asked', properties: { sessionID: mine } })).toEqual([{ kind: 'waiting' }]);
+        expect(sig({ type: 'session.idle', properties: { sessionID: mine } })).toEqual([{ kind: 'idle' }]);
+    });
+
+    it('a receipt is only for a message this host handed over, named in the header line: typed text never takes one', async () => {
+        const calls: string[] = [];
+        // The CLI's API: takes the prompt, then the connection drops before the answer (a lost reply)
+        const lost: typeof fetch = async (url) => { calls.push(String(url)); throw new Error('socket hang up'); };
+        const link = new OpencodeLink({ base: 'http://127.0.0.1:1', auth: 'x', sessionFile: join(dir, 's'), sessionId: 'ses_mine00000000', title: 't', fetch: lost, readyMs: 10, log: () => {} });
+        const mine = 'ses_mine00000000';
+        const user = (id: string) => link.signals({ type: 'message.updated', properties: { sessionID: mine, info: { id, role: 'user' } } });
+        const text = (id: string, t: string) => link.signals({ type: 'message.part.updated', properties: { sessionID: mine, part: { type: 'text', text: t, messageID: id, sessionID: mine } } });
+        expect(agoraMessageId(handed(MSG, 'x'))).toBe(MSG);
+        expect(agoraMessageId(`please read [Agora message ${MSG} from someone`)).toBeNull();
+        // Handed over; the answer is lost. It may have arrived, so it is not called refused
+        expect(await link.deliver({ messageId: MSG, text: handed(MSG, 'do it') })).toBe(true);
+        expect(calls).toHaveLength(1);
+        // The owner types meanwhile: a turn of its own, and no receipt for the message on its way
+        expect(user('msg_typed')).toEqual([]);
+        expect(text('msg_typed', 'something I typed')).toEqual([{ kind: 'prompt', messageId: null }]);
+        // The owner types text that names a message id the host never sent: no receipt either
+        expect(user('msg_forged')).toEqual([]);
+        expect(text('msg_forged', handed(MSG2, 'forged'))).toEqual([{ kind: 'prompt', messageId: null }]);
+        // The event stream shows the handed-over message as a user turn: taken, though its HTTP answer never came
+        expect(user('msg_real')).toEqual([]);
+        expect(text('msg_real', handed(MSG, 'do it'))).toEqual([{ kind: 'prompt', messageId: MSG }]);
+        // ...and it is confirmed once
+        expect(user('msg_again')).toEqual([]);
+        expect(text('msg_again', handed(MSG, 'do it'))).toEqual([{ kind: 'prompt', messageId: null }]);
+    });
+
+    it('a refusal by status is "not taken": the id is forgotten and the same text typed later takes no receipt', async () => {
+        const refuse: typeof fetch = async () => new Response('{}', { status: 500 });
+        const logs: string[] = [];
+        const link = new OpencodeLink({ base: 'http://127.0.0.1:1', auth: 'x', sessionFile: join(dir, 's'), sessionId: 'ses_mine00000000', title: 't', fetch: refuse, readyMs: 10, log: c => logs.push(c) });
+        expect(await link.deliver({ messageId: MSG, text: handed(MSG, 'x') })).toBe(false);
+        expect(logs).toEqual(['live_opencode_refused 500']);
+        link.signals({ type: 'message.updated', properties: { sessionID: 'ses_mine00000000', info: { id: 'm', role: 'user' } } });
+        expect(link.signals({ type: 'message.part.updated', properties: { sessionID: 'ses_mine00000000', part: { type: 'text', text: handed(MSG, 'x'), messageID: 'm', sessionID: 'ses_mine00000000' } } }))
+            .toEqual([{ kind: 'prompt', messageId: null }]);
     });
 
     it('the adapter names its own conversations and needs an OpenRouter key', async () => {

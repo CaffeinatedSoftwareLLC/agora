@@ -54,6 +54,8 @@ export const LIVE_PROTOCOL = 1;
 export const RING_BYTES = 256 * 1024;
 /** No SessionStart hook this long after the CLI started: it is showing a dialog (or is stuck) */
 export const STARTUP_MS = 25_000;
+/** `delivery: 'host'`: a message handed to the CLI and not seen as a turn is handed over again only after this long */
+export const DELIVER_RETRY_MS = 60_000;
 const RESTART_BACKOFF = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
 /** A conversation id as any CLI may name one; which form a CLI takes is its adapter's business (LiveAdapter.conversationId) */
 const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
@@ -93,6 +95,8 @@ export interface LiveOptions {
     backoff?: readonly number[];
     setTimer?: (fn: () => void, ms: number) => { cancel(): void };
     hookCommand?: string;
+    /** How long a message handed to a CLI's API is not handed over again while no turn for it was seen */
+    deliverRetryMs?: number;
     /** Tests: the live adapter of a harness, in place of the registry's */
     adapterFor?: (adapter: string) => LiveAdapter | null;
     /** Tests: skip the Unix socket the hooks talk to (events are fed with hook()) */
@@ -131,7 +135,7 @@ class LiveRun {
     /** What this start of the CLI opened (LiveStart), ended with it */
     start: LiveStart | null = null;
     /** `delivery: 'host'`: messages handed to this start's CLI and not yet seen as a turn; and those it has taken (the newest few hundred) */
-    delivering = new Set<string>();
+    delivering = new Map<string, number>();
     taken = new Set<string>();
     turnOpen = false;
     /** Hook events of this run, handled one after another */
@@ -201,8 +205,12 @@ export class LiveManager {
             if (!r || !start?.deliver || typeof m.messageId !== 'string' || !ID.test(m.messageId) || typeof m.text !== 'string' || !m.text || m.text.length > 64 * 1024) return;
             const messageId = m.messageId;
             if (r.taken.has(messageId)) { this.send('live:receipt', { sessionId: r.spec.sessionId, messageId }); return; }
-            if (r.delivering.has(messageId) || (r.state !== 'idle' && r.state !== 'working')) return;
-            r.delivering.add(messageId);
+            if (r.state !== 'idle' && r.state !== 'working') return;
+            // Handed over a moment ago and not seen as a turn yet: the CLI's own events will say whether it took it. Only after
+            // DELIVER_RETRY_MS without a sign is it handed over again (it may have been lost on the way).
+            const since = r.delivering.get(messageId);
+            if (since !== undefined && Date.now() - since < (this.o.deliverRetryMs ?? DELIVER_RETRY_MS)) return;
+            r.delivering.set(messageId, Date.now());
             void start.deliver({ messageId, text: m.text }).then(ok => { if (!ok) r.delivering.delete(messageId); }, () => { r.delivering.delete(messageId); });
         });
         // A viewer joined: the CLI is asked to draw its screen again (a size change makes it redraw)
@@ -306,7 +314,8 @@ export class LiveManager {
         r.hookPath = join(this.runtimeDir, `live-${r.spec.sessionId.slice(-10)}.sock`);
         // (the conversation the server names, in the form this CLI takes; anything else is not passed to it)
         const spec = { ...r.spec, conversation: adapter.conversationId(r.spec.conversation) };
-        return { adapter, ctx: { config, local, spec, token, cwd: ws.cwd, dir, hookPath: r.hookPath, hookCommand: this.o.hookCommand, resume: r.confirmed || r.fastFailures % 2 === 1 } };
+        return { adapter, ctx: { config, local, spec, token, cwd: ws.cwd, dir, hookPath: r.hookPath, hookCommand: this.o.hookCommand, resume: r.confirmed || r.fastFailures % 2 === 1,
+            log: code => { if (/^[a-z0-9_]{1,40}(?: \d{1,6})?$/.test(code)) this.o.log(code); } } };
     }
 
     private async launch(r: LiveRun): Promise<void> {

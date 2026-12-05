@@ -19,7 +19,8 @@
 // What a prompt does here: it is printed; the "model" answers after FAKE_OPENCODE_TURN_MS
 // (default 150). A prompt that contains FAKE-PERMISSION asks for a permission first
 // (permission.asked) and goes on when POST /permission/<id>/reply arrives or a line is typed.
-// A prompt that contains FAKE-HANG never ends by itself (until an abort). Without
+// A prompt that contains FAKE-HANG never ends by itself (until an abort); FAKE-REFUSE is answered
+// with 500 and not taken; FAKE-LOST-REPLY is taken but its HTTP answer never arrives. Without
 // OPENROUTER_API_KEY the turn fails at once (session.error), as the real one does without a key.
 // A line typed into the terminal is a prompt the owner typed.
 //
@@ -147,7 +148,8 @@ const server = createServer((req, res) => {
             const text = Array.isArray(body.parts) ? body.parts.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '';
             if (!text) return send(400, { error: 'no text' });
             if (/FAKE-REFUSE/.test(text)) return send(500, { error: 'refused' });
-            send(204);
+            // FAKE-LOST-REPLY: the prompt is taken, the HTTP answer never arrives
+            if (/FAKE-LOST-REPLY/.test(text)) req.socket.destroy(); else send(204);
             return prompt(m[1], text);
         }
         if (m && req.method === 'POST' && m[2] === '/abort') { endTurn(m[1], 'abort'); return send(200, true); }

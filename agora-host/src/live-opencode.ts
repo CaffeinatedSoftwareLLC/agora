@@ -62,6 +62,15 @@ export function opencodeLiveConfig(model: string, provider: string, boxed: boole
     return JSON.stringify({ ...JSON.parse(opencodeConfig(model, provider, boxed)), mcp: { agora: { type: 'local', command: mcp.command, environment: mcp.environment, enabled: true } } });
 }
 
+/**
+ * The Agora message id in the header line the server writes at the top of a message it hands over
+ * (`[Agora message <id> from ...`, src/lib/boxes/live-hub.ts hostDeliveryText); null for any other text.
+ */
+export function agoraMessageId(text: string): string | null {
+    const m = /^\[Agora message ([0-9A-HJKMNP-TV-Z]{26}) from /.exec(text.slice(0, 200));
+    return m ? m[1] : null;
+}
+
 /** Tokens of one assistant message, in the price table's terms (src/lib/model-prices.ts `TokenUsage`). */
 export function opencodeUsage(info: any): { tokens: number; inputTokens: number; outputTokens: number; cachedInputTokens: number; cacheWriteTokens: number } {
     const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -80,8 +89,10 @@ export class OpencodeLink {
     private stopped = false;
     private abort = new AbortController();
     private sessionId: string | null;
-    /** The Agora message handed over and not yet seen as a user message */
-    private pending: string | null = null;
+    /** Agora messages handed to the CLI and not yet seen as a user turn (by the id in their header line) */
+    private sent = new Set<string>();
+    /** A user message the server announced whose text has not arrived yet: whose it is, is decided by that text */
+    private undecided: string | null = null;
     private seenUser = new Set<string>();
     /** Tokens already reported, per assistant message */
     private reported = new Map<string, number>();
@@ -167,10 +178,10 @@ export class OpencodeLink {
                     if (this.seenUser.has(info.id)) return [];
                     this.seenUser.add(info.id);
                     if (this.seenUser.size > 500) this.seenUser.delete(this.seenUser.values().next().value!);
-                    // The message this host handed over, or one the owner typed
-                    const messageId = this.pending;
-                    this.pending = null;
-                    return [{ kind: 'prompt', messageId }];
+                    // Whose prompt it is, is read from its text (the next event): an earlier one still waiting for its text was typed
+                    const earlier = this.settle();
+                    this.undecided = info.id;
+                    return earlier;
                 }
                 if (info.role === 'assistant') {
                     const u = opencodeUsage(info);
@@ -188,26 +199,53 @@ export class OpencodeLink {
                 }
                 return [];
             }
+            case 'message.part.updated': {
+                const part = p.part;
+                if (!part || !this.undecided || part.messageID !== this.undecided || part.type !== 'text' || typeof part.text !== 'string') return [];
+                this.undecided = null;
+                // A message this host handed over carries its Agora id in the header line the server wrote, and counts only if the
+                // host really sent that id and has not seen it taken yet. Anything else is what the owner typed: no receipt for it.
+                const id = agoraMessageId(part.text);
+                const messageId = id && this.sent.has(id) ? id : null;
+                if (messageId) this.sent.delete(messageId);
+                return [{ kind: 'prompt', messageId }];
+            }
             case 'session.status':
-                if (p.status?.type === 'busy' || p.status?.type === 'retry') { const was = this.busy; this.busy = true; return was ? [] : [{ kind: 'activity' }]; }
+                if (p.status?.type === 'busy' || p.status?.type === 'retry') { const was = this.busy; this.busy = true; return [...this.settle(), ...(was ? [] : [{ kind: 'activity' } as const])]; }
                 return [];
-            case 'permission.asked': return [{ kind: 'waiting' }];
+            case 'permission.asked': return [...this.settle(), { kind: 'waiting' }];
             case 'permission.replied': return [{ kind: 'activity' }];
-            case 'session.idle': this.busy = false; return [{ kind: 'idle' }];
+            case 'session.idle': this.busy = false; return [...this.settle(), { kind: 'idle' }];
             default: return [];
         }
     }
 
-    /** Hand one message to the CLI. One at a time: the next user message the server reports is this one. */
+    /** A user message whose text never came (no text part): a turn nobody handed over. */
+    private settle(): LiveSignal[] {
+        if (!this.undecided) return [];
+        this.undecided = null;
+        return [{ kind: 'prompt', messageId: null }];
+    }
+
+    /**
+     * Hand one message to the CLI. False only when the CLI refused it (an HTTP error status): it did not take it, and
+     * may be given it again. When the answer is lost (a timeout, a dropped connection) the message may have arrived:
+     * it stays "sent", and the event stream says whether the CLI took it. The receipt never rests on this call.
+     */
     async deliver(message: LiveMessage): Promise<boolean> {
-        if (this.stopped || !this.sessionId || this.pending) return false;
-        this.pending = message.messageId;
+        if (this.stopped || !this.sessionId) return false;
+        this.sent.add(message.messageId);
+        if (this.sent.size > 200) this.sent.delete(this.sent.values().next().value!);
         try {
             const res = await this.call('POST', `/session/${this.sessionId}/prompt_async`, { parts: [{ type: 'text', text: message.text }] });
             if (res.ok) return true;
-        } catch { /* refused below */ }
-        if (this.pending === message.messageId) this.pending = null;
-        return false;
+            this.sent.delete(message.messageId);
+            this.o.log(`live_opencode_refused ${res.status}`);
+            return false;
+        } catch {
+            this.o.log('live_opencode_no_answer');
+            return true;
+        }
     }
 
     /** Stop the turn in flight (the server's own abort). */
@@ -247,7 +285,9 @@ export function makeOpencodeLive(o: OpencodeLiveOptions = {}): LiveAdapter {
             await repoFreePath(env, [ctx.cwd, local.workdir]);
             const command = [local.executable, '--port', String(port), '--hostname', '127.0.0.1', '--model', model, ...(sessionId ? ['--session', sessionId] : [])];
             const link = new OpencodeLink({ base: `http://127.0.0.1:${port}`, auth: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`, sessionFile, sessionId,
-                title: `Agora #${spec.channelName || spec.channelId}`, fetch: o.fetch ?? fetch, readyMs: o.readyMs ?? READY_MS, log: () => {} });
+                title: `Agora #${spec.channelName || spec.channelId}`, fetch: o.fetch ?? fetch, readyMs: o.readyMs ?? READY_MS,
+                // (codes only: never the password, a URL or anything the CLI sent)
+                log: ctx.log ?? (() => {}) });
             return {
                 plan: { command, env, cwd: ctx.cwd, branchCwd: ctx.cwd },
                 watch(on, alive) { void link.run(on, alive).catch(() => {}); },

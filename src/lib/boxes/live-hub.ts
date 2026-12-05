@@ -196,7 +196,10 @@ export interface LiveDeps {
 /** What a live CLI reported for a turn's token use, beyond the total (null: not reported). The terms of src/lib/model-prices.ts. */
 export interface LiveUsageDetail { model: string | null; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null; cacheWriteTokens: number | null }
 
-const oneLine = (v: unknown, max = 200) => String(v ?? '').replace(/[\x00-\x1f\x7f<>\[\]]+/g, ' ').trim().slice(0, max);
+/** One plain line: no control characters (C0, DEL, C1), no line or paragraph separators, none of the brackets the header is written in */
+const oneLine = (v: unknown, max = 200) => String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029<>\[\]]+/g, ' ').trim().slice(0, max);
+/** The most of a message's text that is handed to a CLI through the host: the host takes at most 64 KiB in all, header included */
+export const HOST_DELIVERY_MAX_CONTENT = 60 * 1024;
 
 /**
  * The text a `delivery: 'host'` CLI gets as its user turn for one chat message: one header line the server
@@ -206,8 +209,11 @@ const oneLine = (v: unknown, max = 200) => String(v ?? '').replace(/[\x00-\x1f\x
  */
 export function hostDeliveryText(s: { channelId: string; channelName: string }, e: { messageId: string; content?: string | null; authorName?: string | null; authorBot?: boolean; threadId?: string | null; reason?: string | null; ownerBotDirect?: boolean },
     authority: 'owner' | 'director' | 'system'): string | null {
-    const content = (e.content ?? '').replace(/\x00/g, '');
-    if (!content.trim()) return null;
+    const whole = (e.content ?? '').replace(/\x00/g, '');
+    if (!whole.trim()) return null;
+    // A longer message is cut, and says so: the CLI reads the rest in the channel
+    const content = whole.length <= HOST_DELIVERY_MAX_CONTENT ? whole
+        : `${whole.slice(0, HOST_DELIVERY_MAX_CONTENT)}\n[Agora: this message was cut here, at ${HOST_DELIVERY_MAX_CONTENT} of ${whole.length} characters. Read the rest in the channel with chat_read.]`;
     const who = authority === 'system' ? `Agora notice${e.reason ? ` (${oneLine(e.reason, 40)})` : ''}`
         : `${oneLine(e.authorName ?? 'unknown', 64)}${e.authorBot ? (e.ownerBotDirect ? " (the owner's own bot)" : ' (a bot)') : ''}, authority ${authority}`;
     const thread = e.threadId ? ` thread=${String(e.threadId).trim()}` : '';
@@ -334,7 +340,7 @@ export class LiveHub {
         const out = new Map<string, Array<Record<string, any>>>(boxIds.map(id => [id, []]));
         if (!boxIds.length) return out;
         const rows = (await this.db.query(
-            `SELECT b.id AS box_id, s.id, s.channel_id, s.bot_id, s.native_session_id, s.wakes_used, c.name AS channel_name, p.name AS profile, p.adapter, p.wake_budget, p.model, p.effort,
+            `SELECT b.id AS box_id, s.id, s.channel_id, s.bot_id, s.native_session_id, s.wakes_used, s.tokens_used, COALESCE(s.token_budget, p.token_budget) AS token_budget, c.name AS channel_name, p.name AS profile, p.adapter, p.wake_budget, p.model, p.effort,
                     p.run_timeout_sec, srv.owner_id, b.server_id
              FROM agent_boxes b
              JOIN agent_profiles p ON p.id = b.profile_id
@@ -347,7 +353,7 @@ export class LiveHub {
             out.get(r.box_id.trim())!.push({
                 sessionId: r.id.trim(), channelId: r.channel_id.trim(), channelName: r.channel_name, botId: r.bot_id.trim(),
                 conversation: r.native_session_id, profile: r.profile, adapter: r.adapter, ownerId: r.owner_id.trim(), serverId: r.server_id.trim(),
-                model: r.model ?? null, effort: r.effort ?? null, wakesUsed: Number(r.wakes_used), wakeLimit: limitOf(r.wake_budget), turnLimitSec: limitOf(r.run_timeout_sec),
+                model: r.model ?? null, effort: r.effort ?? null, wakesUsed: Number(r.wakes_used), tokensUsed: Number(r.tokens_used), tokenLimit: limitOf(r.token_budget), wakeLimit: limitOf(r.wake_budget), turnLimitSec: limitOf(r.run_timeout_sec),
             });
         }
         return out;
@@ -375,7 +381,7 @@ export class LiveHub {
         }
     }
 
-    private ensure(host: LiveHostInfo, w: { sessionId: string; channelId: string; channelName: string; botId: string; profile: string; adapter?: string; ownerId: string; wakesUsed: number; wakeLimit: number | null; turnLimitSec: number | null }): Sess {
+    private ensure(host: LiveHostInfo, w: { sessionId: string; channelId: string; channelName: string; botId: string; profile: string; adapter?: string; ownerId: string; wakesUsed: number; tokensUsed?: number; tokenLimit?: number | null; wakeLimit: number | null; turnLimitSec: number | null }): Sess {
         let s = this.sessions.get(w.sessionId);
         if (!s) {
             s = {
@@ -398,6 +404,10 @@ export class LiveHub {
             this.applyHold(s);
             if (limited) void this.track(this.sayOnce(s, 'wake_limit', `**${s.profile}** has used its wake limit (${w.wakesUsed} of ${w.wakeLimit}). Further messages are held, not delivered, until the limit is lifted in Settings → Agents.`)).catch(() => {});
         }
+        // The token limit of a harness that reports its tokens, as it stands now: a session that comes back already over it (a
+        // restarted server, a reconnected host) is held at once, a limit lowered below what was used holds without another
+        // turn, and a raised or removed one lets the held messages go
+        if (s.tokens) this.tokenHold(s, w.tokensUsed ?? 0, w.tokenLimit ?? null);
         return s;
     }
 
@@ -707,6 +717,10 @@ export class LiveHub {
                 const due = list.filter(r => !r.hello && r.reason !== 'lurk'
                     && !(r.live_sent_at && Date.now() - new Date(r.live_sent_at).getTime() < redeliverMs()));
                 if (!due.length) continue;
+                // Through the host, one message at a time: the next is handed over only when the CLI has taken the one before it
+                // (its receipt finishes the row) or that one's time to be tried again has come. A CLI's own API takes one prompt
+                // and reports one turn; a second handed over meanwhile would be refused or lost.
+                if (s.delivery === 'host' && list.some(r => !r.hello && r.reason !== 'lurk' && r.live_sent_at && Date.now() - new Date(r.live_sent_at).getTime() < redeliverMs())) continue;
                 // The same checks the per-wake claim runs, now, before anything is pushed
                 const client = await this.db.connect();
                 let kept: Awaited<ReturnType<typeof recheckLiveRows>> = [];
@@ -750,7 +764,7 @@ export class LiveHub {
                     // The server's clock for the run-time limit starts here, and starts again at the next delivery (a resend of the
                     // same message, because its acknowledgement was slow, is not a new delivery)
                     if (!row.live_sent_at) s.run = { startedMs: Date.now(), step: 0 };
-                    if (probing) break;
+                    if (probing || s.delivery === 'host') break;
                 }
             }
         } finally { this.dispatching = false; }
@@ -980,13 +994,6 @@ export class LiveHub {
         if (boxIds.length) {
             const wanted = await this.desiredFor(boxIds).catch(() => null);
             if (wanted) for (const boxId of boxIds) await this.syncBox(boxId, wanted.get(boxId) ?? []).catch(() => {});
-        }
-        const tokenHeld = [...this.sessions.values()].filter(s => s.tokenHeld);
-        if (tokenHeld.length) {
-            const rows = await this.db.query(
-                `SELECT btrim(x.id) AS id, x.tokens_used, COALESCE(x.token_budget, p.token_budget) AS budget FROM agent_sessions x JOIN agent_profiles p ON p.id = x.profile_id WHERE x.id = ANY($1)`,
-                [tokenHeld.map(s => s.sessionId)]).catch(() => null);
-            for (const r of rows?.rows ?? []) { const s = this.sessions.get(r.id); if (s) this.tokenHold(s, Number(r.tokens_used), limitOf(r.budget)); }
         }
         for (const s of this.sessions.values()) {
             // Run-time limit: Escape, then Escape again, then Ctrl-C, then the CLI is stopped and started again (resumed).

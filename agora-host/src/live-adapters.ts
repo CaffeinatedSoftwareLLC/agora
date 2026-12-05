@@ -48,6 +48,8 @@ export interface LiveContext {
     hookCommand?: string;
     /** Continue the session's conversation (it has started before) instead of beginning it */
     resume: boolean;
+    /** The host's log: a fixed code and at most a number. Never a secret, a URL or text from the CLI. */
+    log?(code: string): void;
 }
 
 /**
