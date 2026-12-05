@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ApiError } from '../../lib/api';
-import type { Channel } from '../../lib/contracts/server';
+import { api, ApiError } from '../../lib/api';
+import type { Channel, Member } from '../../lib/contracts/server';
 import { Button } from '../../components/ui/Button';
 import { boxApi, type Box, type GithubCredential as Credential } from './api';
 import { boxError, boxSettling as settling } from './boxRules';
@@ -26,6 +26,15 @@ export function BoxesSection({ serverId, channels, isOwner }: { serverId: string
   const [creating, setCreating] = useState(false);
   const [loginFor, setLoginFor] = useState<Box | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  // The people a box can be given to; only the server owner needs them
+  const [members, setMembers] = useState<Member[]>([]);
+  useEffect(() => {
+    if (!isOwner) return;
+    let live = true;
+    Promise.resolve().then(() => api.get<Member[]>(`/servers/${serverId}/members`))
+      .then(list => { if (live) setMembers(Array.isArray(list) ? list : []); }, () => { if (live) setMembers([]); });
+    return () => { live = false; };
+  }, [serverId, isOwner]);
   const reload = useCallback(() => setReloadKey(k => k + 1), []);
 
   useEffect(() => {
@@ -71,7 +80,7 @@ export function BoxesSection({ serverId, channels, isOwner }: { serverId: string
       <ul className="mb-3 flex flex-col gap-2">
         {boxes === null && !error && <li className="text-sm text-text-muted">Loading boxes…</li>}
         {boxes !== null && visible.length === 0 && <li className="text-sm text-text-muted">No boxes yet.</li>}
-        {visible.map(b => <BoxCard key={b.id} box={b} channels={channels} isOwner={isOwner} onChange={reload} />)}
+        {visible.map(b => <BoxCard key={b.id} box={b} channels={channels} isOwner={isOwner} members={members} onChange={reload} />)}
       </ul>
 
       {isOwner
@@ -80,7 +89,7 @@ export function BoxesSection({ serverId, channels, isOwner }: { serverId: string
       {isOwner && channels.length === 0 && <p className="mt-1 text-xs text-text-muted">Create a channel first: a box needs a home channel.</p>}
 
       {creating && (
-        <CreateBoxDialog serverId={serverId} channels={channels} onClose={() => setCreating(false)}
+        <CreateBoxDialog serverId={serverId} channels={channels} members={members} onClose={() => setCreating(false)}
           onCreated={box => {
             setCreating(false);
             reload();

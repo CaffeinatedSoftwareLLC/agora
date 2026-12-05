@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { generateUlid } from '../../utils/ulid';
+import { BOX_TERMINAL_OWNER_SQL } from './owner';
 
 /**
  * The terminal in a box (docs/box-terminal.md): rows, tickets and numbers. Everything here runs
@@ -129,16 +130,19 @@ export async function redeemTicket(db: any, token: string, who: { userId: string
     return row ? { boxId: row.box_id.trim(), generation: row.generation } : null;
 }
 
-/** What a terminal needs to know about its box, as the table owner. */
+/**
+ * What a terminal needs to know about its box, as the table owner. `owner_id` is who may open its
+ * terminals (owner.ts): NULL for a box with no owner or one still to be wiped after a change of owner.
+ */
 export async function shellBox(db: any, boxId: string): Promise<any | null> {
     return (await db.query(
         `SELECT b.id, b.server_id, b.state, b.desired_state, b.generation, b.home_channel_id, b.host_id, b.profile_id,
                 b.terminal_idle_minutes, b.terminal_max_hours, b.terminal_rate_kbps,
-                p.name, p.adapter, p.bot_id, h.shell_protocol, h.revoked_at, s.owner_id
+                p.name, p.adapter, p.bot_id, h.shell_protocol, h.revoked_at, ${BOX_TERMINAL_OWNER_SQL} AS owner_id, b.owner_wipe_owed_at
          FROM agent_boxes b
          JOIN agent_profiles p ON p.id = b.profile_id
          JOIN agent_hosts h ON h.id = b.host_id
-         JOIN servers s ON s.id = b.server_id
+         JOIN servers srv ON srv.id = b.server_id
          WHERE b.id = $1`,
         [boxId]
     )).rows[0] ?? null;

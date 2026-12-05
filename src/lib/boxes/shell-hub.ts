@@ -468,7 +468,7 @@ export class ShellHub {
     private async accessProblem(l: Live): Promise<CloseReason | null> {
         const box = await shellBox(this.db, l.info.boxId);
         if (!box || box.desired_state !== 'running' || box.state !== 'running' || box.generation !== l.info.generation || box.revoked_at) return 'box_changed';
-        if (box.owner_id.trim() !== l.info.userId) return 'access_changed';
+        if (box.owner_id?.trim() !== l.info.userId) return 'access_changed';
         const user = (await this.db.query(`SELECT account_status FROM users WHERE id = $1`, [l.info.userId])).rows[0];
         return user?.account_status === 'active' ? null : 'access_changed';
     }
@@ -594,7 +594,7 @@ async function browserHandshake(d: ShellAuthDeps, socket: Socket, next: (err?: E
     const box = await shellBox(d.db, redeemed.boxId);
     if (!box || box.desired_state === 'deleted') return refuse('box_not_found', redeemed.boxId, null);
     // Ownership again, at redemption: the ticket was issued to an owner, not to whoever holds it now
-    if (box.owner_id.trim() !== userId) return refuse('forbidden', redeemed.boxId, box.server_id.trim());
+    if (box.owner_id?.trim() !== userId) return refuse('forbidden', redeemed.boxId, box.server_id.trim());
     if (box.generation !== redeemed.generation || box.state !== 'running' || box.desired_state !== 'running' || box.revoked_at) {
         return refuse('box_not_ready', redeemed.boxId, box.server_id.trim());
     }

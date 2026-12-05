@@ -8,6 +8,7 @@ import { generateUlid } from '../../utils/ulid';
 import { postNotice, recheckLiveRows, type Notice } from '../agent-runs';
 import { limitOf } from '../agent-budget-notice';
 import { stampAuthority } from '../direct-agents';
+import { BOX_APPROVER_SQL, BOX_TERMINAL_OWNER_SQL } from './owner';
 import { socketAccountError } from '../gateway-access';
 import type { ProvenanceCredential } from './provenance';
 import { ByteMeter, INPUT_BURST_BYTES, INPUT_RATE_BYTES, MAX_COLS, MAX_INPUT_CHUNK, MAX_ROWS, MAX_BROWSER_BUFFER_BYTES, shellAudit } from './shell';
@@ -301,13 +302,13 @@ export class LiveHub {
         if (!boxIds.length) return out;
         const rows = (await this.db.query(
             `SELECT b.id AS box_id, s.id, s.channel_id, s.bot_id, s.native_session_id, s.wakes_used, c.name AS channel_name, p.name AS profile, p.wake_budget, p.model, p.effort,
-                    p.run_timeout_sec, srv.owner_id, b.server_id
+                    p.run_timeout_sec, ${BOX_APPROVER_SQL} AS owner_id, b.server_id
              FROM agent_boxes b
              JOIN agent_profiles p ON p.id = b.profile_id
              JOIN agent_sessions s ON s.profile_id = p.id AND s.live_mode AND s.state = 'live' AND s.thread_id IS NULL
              JOIN channels c ON c.id = s.channel_id
              JOIN servers srv ON srv.id = b.server_id
-             WHERE b.id = ANY($1) AND b.desired_state = 'running' AND p.session_mode = 'live'`, [boxIds]
+             WHERE b.id = ANY($1) AND b.desired_state = 'running' AND p.session_mode = 'live' AND b.owner_wipe_owed_at IS NULL`, [boxIds]
         )).rows;
         for (const r of rows) {
             out.get(r.box_id.trim())!.push({
@@ -962,8 +963,36 @@ export class LiveHub {
         }
     }
 
+    /**
+     * Re-check every host and viewer now. Called when authorization changes commit (gateway-access.ts
+     * refreshGatewayAccess), so a person who was removed, suspended or signed out, and a box that
+     * changed hands, lose their open terminals at once and not at the next sweep.
+     */
+    async recheckAccess(): Promise<void> { await this.revalidate(); }
+
+    /**
+     * A box that changed hands and is still to be wiped: its screens are not the new owner's to see.
+     * Its viewers are cut, its sessions' scrollback is dropped with their records, and its host (the
+     * old container, still running until boxd resets the box) is put off the hub.
+     */
+    private purgeBox(boxId: string): void {
+        const h = this.hosts.get(boxId);
+        if (h) { this.dropHost(h, 'host_changed'); h.socket.emit('live:refused', { code: 'host_changed' }); h.socket.disconnect(true); }
+        for (const s of [...this.sessions.values()]) {
+            if (s.boxId !== boxId) continue;
+            this.dropViewers(s, 'access_changed');
+            s.ring.clear();
+            this.sessions.delete(s.sessionId);
+        }
+    }
+
     /** Hosts and viewers are checked again against the database (a revoked host, a rebuilt box, a viewer whose access or cookie session ended). */
     private async revalidate(): Promise<void> {
+        const boxIds = [...new Set([...this.hosts.keys(), ...[...this.sessions.values()].map(s => s.boxId)])];
+        if (boxIds.length) {
+            const owed = (await this.db.query(`SELECT id FROM agent_boxes WHERE id = ANY($1) AND owner_wipe_owed_at IS NOT NULL`, [boxIds])).rows;
+            for (const r of owed) this.purgeBox(r.id.trim());
+        }
         const hostIds = [...this.hosts.values()].map(h => h.info.hostId);
         if (hostIds.length) {
             const rows = (await this.db.query(
@@ -1000,14 +1029,27 @@ export class LiveHub {
 
 // ─── Who may watch ───
 
-/** 'owner', 'watcher' (can direct agents in the session's channel) or null: the person's role for this live session. */
+/**
+ * The person's role for this live session, or null (which answers the same as "no such session").
+ *
+ * A boxed agent's terminal belongs to the box's owner (src/lib/boxes/owner.ts): 'owner' for that
+ * one person and null for everyone else, the server owner and the channel's directors included.
+ * It is that person's own CLI session, not a shared screen. A box with no owner, or one still to
+ * be wiped after a change of owner, has nobody: null for everyone.
+ *
+ * A session without a box (none exists in this slice; a machine-host agent later) keeps the server
+ * owner as 'owner' and lets the people who can direct agents in its channel watch.
+ */
 export async function viewerRole(db: Pool, sessionId: string, userId: string): Promise<'owner' | 'watcher' | null> {
     const row = (await db.query(
-        `SELECT s.channel_id, s.server_id, srv.owner_id, u.account_status, u.bot
+        `SELECT s.channel_id, s.server_id, u.account_status, u.bot, b.id AS box_id,
+                CASE WHEN b.id IS NULL THEN srv.owner_id ELSE ${BOX_TERMINAL_OWNER_SQL} END AS owner_id
          FROM agent_sessions s JOIN servers srv ON srv.id = s.server_id JOIN users u ON u.id = $2
+         LEFT JOIN agent_boxes b ON b.profile_id = s.profile_id LEFT JOIN agent_profiles p ON p.id = s.profile_id
          WHERE s.id = $1 AND s.live_mode AND s.state = 'live'`, [sessionId, userId])).rows[0];
     if (!row || row.bot || row.account_status !== 'active') return null;
-    if (row.owner_id.trim() === userId.trim()) return 'owner';
+    if (row.owner_id?.trim() === userId.trim()) return 'owner';
+    if (row.box_id) return null;
     const client = await db.connect();
     try {
         await client.query('BEGIN');
@@ -1048,7 +1090,7 @@ async function hostHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error
     const m = typeof auth.token === 'string' ? HOST_TOKEN.exec(auth.token) : null;
     if (!m) return next(new Error('Malformed host token'));
     const row = (await d.db.query(
-        `SELECT h.id, h.server_id, h.secret_hash, h.kind, h.box_id, h.box_generation, b.generation AS box_current_generation, b.desired_state
+        `SELECT h.id, h.server_id, h.secret_hash, h.kind, h.box_id, h.box_generation, b.generation AS box_current_generation, b.desired_state, b.owner_wipe_owed_at
          FROM agent_hosts h LEFT JOIN agent_boxes b ON b.id = h.box_id WHERE h.id = $1 AND h.revoked_at IS NULL`, [m[1]])).rows[0];
     if (!row) return next(new Error('Invalid host token'));
     // (the box signature rule first, from the row alone: it needs no secret)
@@ -1061,6 +1103,8 @@ async function hostHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error
     if (row.kind !== 'box' || !row.box_id || row.desired_state === 'deleted') return next(new Error('box_hosts_only'));
     // A host socket of a generation the box has left is refused (an old container still running)
     if (Number(row.box_generation) !== Number(row.box_current_generation)) return next(new Error('box_changed'));
+    // A box that changed hands is wiped before anything of it is shown again: its old container stays off the hub
+    if (row.owner_wipe_owed_at) return next(new Error('box_changed'));
     const protocol = Number.isInteger(auth.liveProtocol) ? Math.min(auth.liveProtocol as number, LIVE_PROTOCOL) : 0;
     if (protocol < LIVE_PROTOCOL) return next(new Error('unsupported_protocol'));
     // A box that already has its host is answered before the (slow) secret check: a second socket costs nothing

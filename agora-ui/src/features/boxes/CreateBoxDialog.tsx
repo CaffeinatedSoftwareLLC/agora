@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import type { Channel } from '../../lib/contracts/server';
+import type { Channel, Member } from '../../lib/contracts/server';
+import { useAuthStore } from '../../stores/authStore';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 import { boxApi, type Box, type BoxAdapter, type BoxAuth } from './api';
@@ -11,9 +12,12 @@ import { BOX_ADAPTER_OPTIONS, BOX_NAME, INPUT, TOUCH, boxError, modelProblem, pa
  * with the key, which is stored encrypted and given only to that box. The CLI list, its sign-in
  * modes and whether it needs a model come from BOX_ADAPTER_OPTIONS (boxRules.ts).
  */
-export function CreateBoxDialog({ serverId, channels, onClose, onCreated }: {
-  serverId: string; channels: Channel[]; onClose: () => void; onCreated: (box: Box) => void;
+export function CreateBoxDialog({ serverId, channels, members = [], onClose, onCreated }: {
+  serverId: string; channels: Channel[]; members?: Member[]; onClose: () => void; onCreated: (box: Box) => void;
 }) {
+  const me = useAuthStore(s => s.user?.id) ?? '';
+  // Whose box it is. Yours unless you give it to a member; a subscription box is always yours
+  const [ownerId, setOwnerId] = useState('');
   const [name, setName] = useState('');
   const [adapter, setAdapter] = useState<BoxAdapter>('claude');
   const [auth, setAuth] = useState<BoxAuth>('subscription');
@@ -55,6 +59,7 @@ export function CreateBoxDialog({ serverId, channels, onClose, onCreated }: {
         ...(auth === 'api_key' ? { apiKey: apiKey.trim() } : {}),
         ...(repos.length ? { repos } : {}),
         ...(option.model ? { model: cleanModel } : {}),
+        ...(auth === 'api_key' && ownerId && ownerId !== me ? { ownerId } : {}),
       });
       setApiKey('');
       onCreated(res.box);
@@ -109,6 +114,15 @@ export function CreateBoxDialog({ serverId, channels, onClose, onCreated }: {
             <input className={`${INPUT} font-mono`} type="password" value={apiKey} autoComplete="off" spellCheck={false}
               onChange={e => setApiKey(e.target.value)} aria-invalid={!!problems.apiKey} />
             {problems.apiKey && <span className="text-xs text-danger">{problems.apiKey}</span>}
+          </label>
+        )}
+
+        {members.length > 1 && auth === 'api_key' && (
+          <label className="flex flex-col gap-1 text-text-muted">Owner
+            <select className={INPUT} value={ownerId || me} onChange={e => setOwnerId(e.target.value)} aria-label="Owner">
+              {members.map(m => <option key={m.id} value={m.id}>{m.id === me ? `${m.username} (you)` : m.username}</option>)}
+            </select>
+            <span className="text-xs">Only the owner opens this box&apos;s terminals and answers its requests. The key stays hidden from them. You keep its settings, Stop, Rebuild and Delete.</span>
           </label>
         )}
 
