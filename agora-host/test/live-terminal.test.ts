@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { configSchema, type Config } from '../src/config.js';
-import { LiveManager, channelMessageId, channelRefused, hookSettings, liveChildEnv, trustFolder, HOOK_EVENTS, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
+import { LiveManager, channelMessageId, channelRefused, hookSettings, liveChildEnv, trustFolder, HOOK_EVENTS, type LiveAdapter, type LiveSpec, type LiveTransport } from '../src/live-terminal.js';
 import type { PtyChild, PtyOptions } from '../src/box-shell.js';
 import { BOX_ADAPTERS } from '../src/box-adapters.js';
 import { tempDir } from './helpers.js';
@@ -65,6 +65,27 @@ function setup(over: { auth?: 'subscription' | 'api_key' } = {}) {
     m.attach(t);
     return { m, t, ptys, opts, logs, timers, setSha: (s: string) => { sha = s; } };
 }
+
+describe('a harness without a live terminal mode', () => {
+    it('is refused by name, starts no terminal and is not tried again', async () => {
+        const t = new FakeTransport(); const ptys: FakePty[] = []; const logs: string[] = []; const timers: unknown[] = [];
+        const config = configSchema.parse({ instance: 'http://edge:8080', hostToken: 'ah_host.secret',
+            mcp: { executable: process.execPath, entrypoint: join(dir, 'mcp.js') },
+            profiles: { cc: { adapter: 'codex', executable: process.execPath, workdir: dir, workdirAlias: 'w', stateDir: join(dir, 'state'), auth: 'subscription' } },
+            botTokens: { [BOT]: 'bot_selected.secret' } });
+        const m = new LiveManager({ config, runtimeDir: dir, hookSocket: false, log: c => logs.push(c),
+            spawnPty: () => { const p = new FakePty(); ptys.push(p); return p; },
+            workspace: async () => ({ cwd: dir, branch: 'b' }), readHead: async () => ({ branch: 'b', sha: SHA1 }),
+            setTimer: (fn, ms) => { timers.push([fn, ms]); return { cancel() {} }; } });
+        m.attach(t);
+        t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        expect(ptys).toHaveLength(0);
+        expect(logs).toContain('live_start_failed live_not_supported codex');
+        expect(t.of('live:state').at(-1)).toMatchObject({ sessionId: SID, state: 'stopped', note: 'not_supported' });
+        expect(timers).toHaveLength(0);
+    });
+});
 
 describe('starting a session', () => {
     it('runs the interactive CLI with the channel flag, a fresh conversation id and the Agora MCP in channel mode', async () => {
@@ -560,3 +581,97 @@ describe('the environment of a live terminal CLI', () => {
     });
 });
 
+
+describe('what one start of the CLI opened is the adapter\'s, and ends with that start', () => {
+    function fake() {
+        const log: string[] = []; const seen: Array<string | null> = [];
+        let report: ((s: any) => void) | null = null; let alive: (() => boolean) | null = null;
+        let interrupts = true;
+        const adapter: LiveAdapter = {
+            label: 'Fake', delivery: 'host', tokensMeasured: true,
+            // Its own form of conversation id: `ses_` and then letters and digits
+            conversationId: v => (v && /^ses_[A-Za-z0-9]+$/.test(v) ? v : null),
+            async prepare(ctx) {
+                seen.push(ctx.spec.conversation);
+                const n = seen.length;
+                return {
+                    plan: { command: ['fake', String(n)], env: {}, cwd: ctx.cwd, branchCwd: ctx.cwd },
+                    watch(on, isAlive) { report = on; alive = isAlive; log.push(`watch ${n}`); },
+                    async deliver() { return true; },
+                    async interrupt(step) { log.push(`interrupt ${step}`); return interrupts; },
+                    cleanup() { log.push(`cleanup ${n}`); },
+                };
+            },
+        };
+        const t = new FakeTransport(); const ptys: FakePty[] = []; const timers: Array<{ fn: () => void }> = [];
+        const config = configSchema.parse({ instance: 'http://edge:8080', hostToken: 'ah_host.secret',
+            mcp: { executable: process.execPath, entrypoint: join(dir, 'mcp.js') },
+            profiles: { cc: { adapter: 'codex', executable: process.execPath, workdir: dir, workdirAlias: 'w', stateDir: join(dir, 'state'), auth: 'subscription' } },
+            botTokens: { [BOT]: 'bot_selected.secret' } });
+        const m = new LiveManager({ config, runtimeDir: dir, hookSocket: false, log: () => {}, adapterFor: () => adapter,
+            spawnPty: () => { const p = new FakePty(); ptys.push(p); return p; },
+            workspace: async () => ({ cwd: dir, branch: 'b' }), readHead: async () => ({ branch: 'b', sha: SHA1 }),
+            setTimer: fn => { const e = { fn }; timers.push(e); return { cancel() {} }; } });
+        m.attach(t);
+        return { m, t, ptys, timers, log, seen, say: (s: any) => report!(s), isAlive: () => alive!(), noInterrupt: () => { interrupts = false; } };
+    }
+
+    it('a conversation id in the CLI\'s own form is passed on; one in another form is not', async () => {
+        const a = fake();
+        a.t.fire('live:desired', { sessions: [spec({ conversation: 'ses_db981a464ffeoD5b7a5zJ4IFVW' })] });
+        await flush();
+        expect(a.seen).toEqual(['ses_db981a464ffeoD5b7a5zJ4IFVW']);
+        const b = fake();
+        b.t.fire('live:desired', { sessions: [spec({ conversation: CONV })] });
+        await flush();
+        expect(b.seen).toEqual([null]);
+        // Never anything that is not an id at all
+        const c = fake();
+        c.t.fire('live:desired', { sessions: [spec({ conversation: 'ses_x; rm -rf /' })] });
+        await flush();
+        expect(c.seen).toEqual([null]);
+    });
+
+    it('cleanup runs when the terminal exits and when the session stops; a late signal of the old start is dropped', async () => {
+        const a = fake();
+        a.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        expect(a.log).toEqual(['watch 1']);
+        a.say({ kind: 'started' });
+        await flush();
+        expect(a.m.stateOf(SID)!.state).toBe('idle');
+        const old = a.say, wasAlive = a.isAlive;
+        expect(wasAlive()).toBe(true);
+        a.ptys[0].exit(0);
+        await flush();
+        expect(a.log).toEqual(['watch 1', 'cleanup 1']);
+        expect(wasAlive()).toBe(false);
+        // The restart: a new start, a new watch
+        a.timers.at(-1)!.fn();
+        await flush();
+        expect(a.log).toEqual(['watch 1', 'cleanup 1', 'watch 2']);
+        await a.m.stop(SID);
+        expect(a.log).toEqual(['watch 1', 'cleanup 1', 'watch 2', 'cleanup 2']);
+        void old;
+    });
+
+    it('usage goes to the server with its split and model; an interrupt goes through the CLI\'s own API when it has one', async () => {
+        const a = fake();
+        a.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        a.say({ kind: 'started' });
+        a.say({ kind: 'usage', tokens: 1500, model: 'openrouter/qwen/qwen3-coder', inputTokens: 1000, outputTokens: 400, cachedInputTokens: 100, cacheWriteTokens: 0 });
+        a.say({ kind: 'usage', tokens: 0 });
+        await flush();
+        expect(a.t.of('live:usage')).toEqual([{ sessionId: SID, tokens: 1500, model: 'openrouter/qwen/qwen3-coder', inputTokens: 1000, outputTokens: 400, cachedInputTokens: 100, cacheWriteTokens: 0 }]);
+        a.t.fire('live:interrupt', { sessionId: SID, step: 1 });
+        await flush();
+        expect(a.log).toContain('interrupt 1');
+        expect(a.ptys[0].written).toHaveLength(0);
+        // The CLI's API could not stop it: the key is written, as for Claude Code
+        a.noInterrupt();
+        a.t.fire('live:interrupt', { sessionId: SID, step: 3 });
+        await flush();
+        expect(a.ptys[0].written.map(b => b.toString('latin1'))).toEqual(['\x03']);
+    });
+});

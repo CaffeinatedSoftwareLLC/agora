@@ -99,7 +99,7 @@ const probeMs = () => intEnv('AGORA_LIVE_PROBE_MS', 60_000);
 export const LIVE_STATES = ['starting', 'idle', 'working', 'waiting', 'restarting', 'stopped'] as const;
 export type LiveState = typeof LIVE_STATES[number];
 /** Codes only: the owner's page maps them to sentences. Never screen text. */
-export const LIVE_NOTES = ['no_signal', 'notification', 'channel_unavailable', 'channel_refused', 'exited', 'box_disconnected', 'wake_limit', 'turn_limit'] as const;
+export const LIVE_NOTES = ['no_signal', 'notification', 'channel_unavailable', 'channel_refused', 'exited', 'box_disconnected', 'wake_limit', 'turn_limit', 'not_supported'] as const;
 
 /** Bounded scrollback: the newest RING_BYTES of the screen's bytes. */
 export class Ring {

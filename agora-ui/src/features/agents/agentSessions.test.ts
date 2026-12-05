@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../lib/api';
-import { classifyCommandError, compactTokens, deriveChips, describeSession, NO_AUTHORITY, ownSessionChips, type AgentSession } from './agentSessions';
+import { classifyCommandError, compactTokens, deriveChips, describeSession, liveStateText, NO_AUTHORITY, ownSessionChips, type AgentSession } from './agentSessions';
+import { liveNoteText } from '../boxes/terminal/liveRules';
 
 const s = (over: Partial<AgentSession>): AgentSession => ({
   id: 'S'.repeat(26), profile: 'codex', botUsername: 'codex', state: 'live', endReason: null,
@@ -26,6 +27,10 @@ describe('live terminal sessions', () => {
     for (const [liveState, chip] of [['working', 'working'], ['waiting', 'waiting'], ['idle', 'idle'], ['stopped', 'idle'], ['restarting', 'idle'], [null, 'idle']] as const) {
       expect(deriveChips([live({ liveState }), terminal])[0].state, String(liveState)).toBe(chip);
     }
+  });
+  it('say in plain words that the box cannot run the harness in live mode', () => {
+    expect(liveStateText({ liveState: 'stopped', liveNote: 'not_supported' })).toContain('has no live terminal mode in the version its box runs');
+    expect(liveNoteText('not_supported')).toContain('Rebuild the box');
   });
   it('do not also show a second, dashed chip for the agent own CLI', () => {
     const terminal = s({ id: 't', kind: 'terminal', botId: 'B'.repeat(26), profile: 'cc', botUsername: 'cc' });
