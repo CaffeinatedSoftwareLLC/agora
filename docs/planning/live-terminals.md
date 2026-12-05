@@ -4,8 +4,8 @@
 - **Last checked:** 2026-12-04 against the edge build of that day (0.4.5 plus what merged since).
 - **Done:** Slice 1 shipped in 0.4.4 (a boxed Claude Code agent runs its own CLI in a terminal Agora owns; mode switch, hub, viewer page, controls hold) and its fixes in 0.4.5.
 - **Tested on a real box:** 2026-12-04, on the owner's Mac install: two mentions by the owner reached the agent through the Channel, it answered both in the channel, 2 wakes were counted, and nothing was typed into the terminal (steps 1 to 8 of the manual list at the end of this file). The run found the bugs listed under "Found in the real-box test".
-- **Left:** Steps 9 to 14 of the manual list on a real box. Not started: the Terminals view with a tile per agent, custom layouts built by agents, grading a `DONE` against its live turn, live mode for Codex, Gemini, opencode and machine-host agents.
-- **Next:** The rest of what the real-box test found (below), then the Terminals view.
+- **Left:** Steps 9 to 14 of the manual list on a real box. Built since: "My terminals", one page with a tile per terminal that is yours (below). Not started: custom layouts built by agents, grading a `DONE` against its live turn, live mode for Codex, Gemini, opencode and machine-host agents.
+- **Next:** The rest of what the real-box test found (below), then live mode for the other harnesses.
 
 First slice shipped in 0.4.4 (this document says what, and what is later); fixes in 0.4.5. Migration `104_live_terminal.sql`, box image version 8.
 
@@ -111,9 +111,23 @@ agora-mcp cannot tell: it writes a push to its CLI and acknowledges, and a CLI t
 | The development-channels warning needs Enter at every start | Open: accepting a vendor's safety prompt for the owner is the owner's decision |
 | The box asks for `raw.githubusercontent.com` at start | Claude Code's changelog fetch; see the known limits above |
 
+## My terminals: every terminal that is yours, on one page
+
+`/terminals` (the account menu shows **My terminals (n)** when you have at least one, and each terminal's own page links to it). One tile per live terminal that is yours, in every server you are in: the agent, the channel and server, its state in the same words as the chip, and a small picture of its screen. A tile opens that terminal's own page, which is where the keyboard is taken.
+
+- **Whose.** `GET /live-terminals` (each row also says, from the harness registry, how a message reaches the CLI, `delivery`, and whether its tokens are measured in live mode, `tokensMeasured`) lists a session exactly where `viewerRole` answers `owner` for the caller: the two share one statement of whose terminal a session is (`LIVE_SESSION_OWNER_SQL` in `src/lib/boxes/live-hub.ts`). So a boxed agent's terminal is in its box owner's list and nobody else's, the server owner and the channel's directors included; a box with no owner, or one still to be wiped after a change of owner, is in nobody's list.
+- **One socket for all the screens.** The page opens one connection (`auth.type = 'live-view-many'`: the browser's cookie session, an allowed origin, never a bearer token) and names the screens it shows with `preview:watch { sessionIds }` (at most 24; the ask replaces the one before). The hub checks each id with `viewerRole` and sends a screen only to its owner; "no such session" and "not yours" both answer `preview:gone { reason: 'forbidden' }`. For each screen it sends `preview:open` (state, size, who has the keyboard), the replay, then `preview:output`, `preview:state`, `preview:size` and `preview:controls`, each with the session it is about. At most 3 such sockets per person.
+- **A preview is not a viewer.** It is not counted among a terminal's pages, never holds deliveries back, never sets the terminal's size and cannot take the keyboard: the hub registers no input handler on that socket at all (`live:take`, `live:input` and `live:resize` on it are counted and dropped), and the page draws the screens with input switched off and forwards nothing the terminal widget produces.
+- **The newest ask wins.** An ask that arrives while an earlier one is being checked, or faster than one a second, is kept and carried out next, so a screen the page stopped showing stops being sent. A preview that was dropped is sent nothing more, even by an ask that was in flight. An ask being checked while access is re-checked is checked again before its screen is sent.
+- **No replay for a page that is not reading.** The buffer limit is tested before a screen's first bytes too, so asking for screens over and over cannot make the hub hold megabytes for a stalled page.
+- **Changing your password** keeps this page, like the terminal's own page: its socket is carried to the new session; your other browsers lose theirs.
+- **Access is checked again**, at once when an authorization change commits and on the 15-second sweep: a screen that changed hands, or whose owner was removed or suspended, leaves the preview with `preview:gone { reason: 'access_changed' }` and no further byte of it is sent; a person whose account or session ended loses the whole socket. A page that stops reading is dropped (`viewer_stalled`) at the same buffer limit as a single viewer; the agent is not affected.
+- **On a phone** the tiles stack. Each screen is drawn at its real size in columns and rows and shrunk to the tile's width, so a wide terminal is small there: it shows that something is happening and where; reading it is what the terminal's own page is for.
+- The list is read again every 15 seconds. Not built: layouts, status rings, tiles for terminals you may only watch (none exist for boxed agents).
+
 ## Later
 
-- The Terminals view (a tile per agent, layouts, status rings), custom layouts.
+- Custom layouts for "My terminals", status rings.
 - Live mode for machine-host agents, Codex, Gemini, opencode.
 - Grading a `DONE` against its live turn in the receipts ledger (the data is recorded now).
 - Reading the CLI's context use for a hand-off nudge.

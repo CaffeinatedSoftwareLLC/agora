@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuthStore } from '../../stores/authStore';
 import { usePalette } from '../../theme';
 import { Avatar } from '../../components/ui/Avatar';
+import { useMyTerminalCount } from '../boxes/terminal/myTerminals';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -21,6 +22,12 @@ const AccountIcon = () => (
   <svg className={ICON} {...STROKE} aria-hidden="true">
     <circle cx="12" cy="8" r="4" />
     <path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1" />
+  </svg>
+);
+const TerminalIcon = () => (
+  <svg className={ICON} {...STROKE} aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M7 9l3 3-3 3M13 15h4" />
   </svg>
 );
 const AdminIcon = () => (
@@ -54,6 +61,7 @@ export function ArcUserPanel({ compact = false }: ArcUserPanelProps) {
   const logoutAll = useAuthStore(s => s.logoutAll);
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const terminalCount = useMyTerminalCount(!!user);
   const [revoking, setRevoking] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const menuRef = useRef<HTMLDivElement>(null);
@@ -209,6 +217,13 @@ export function ArcUserPanel({ compact = false }: ArcUserPanelProps) {
                 <span style={{ color: P.muted }}><AccountIcon /></span>
                 Account &amp; security
               </button>
+              {/* Only for a person who has a live terminal of their own right now */}
+              {terminalCount > 0 && (
+                <button role="menuitem" tabIndex={-1} onClick={() => go('/terminals')} className={plainItem} style={{ color: P.text }} data-testid="menu-my-terminals">
+                  <span style={{ color: P.muted }}><TerminalIcon /></span>
+                  My terminals ({terminalCount})
+                </button>
+              )}
               {user?.isInstanceAdmin && (
                 <button role="menuitem" tabIndex={-1} onClick={() => go('/admin')} className={plainItem} style={{ color: P.text }}>
                   <span style={{ color: P.muted }}><AdminIcon /></span>
