@@ -72,9 +72,29 @@ async function grantChannel(db: any, botId: string, channelId: string, userId: s
     );
 }
 
+/**
+ * The person a box is given to (docs/agent-boxes.md, "Whose box it is"): a person, not a bot, with
+ * an active account, who is a member of the box's server. A box on a subscription login stays with
+ * the server owner: that login is the plan owner's own, and its terminal is that account's CLI,
+ * so nobody else may be handed it (docs/provider-terms.md).
+ */
+async function requireBoxOwner(db: any, serverId: string, ownerId: string, auth: string): Promise<void> {
+    const row = (await db.query(
+        `SELECT u.bot, u.account_status, srv.owner_id,
+                EXISTS (SELECT 1 FROM server_members m WHERE m.server_id = srv.id AND m.user_id = u.id) AS member
+         FROM users u JOIN servers srv ON srv.id = $1 WHERE u.id = $2`,
+        [serverId, ownerId]
+    )).rows[0];
+    if (!row || row.bot || row.account_status !== 'active' || !row.member) throw new BoxError(400, 'unknown_owner', 'The owner must be a person who is a member of this server');
+    if (auth !== 'api_key' && row.owner_id.trim() !== ownerId.trim())
+        throw new BoxError(409, 'subscription_box_owner', 'A box on a subscription login belongs to the server owner; give a box on an API key to someone else');
+}
+
 export interface CreateBoxInput {
     serverId: string;
     userId: string;
+    /** Whose box it is; the creator (the server owner) when left out. */
+    ownerId?: string;
     name: string;
     adapter: BoxAdapter;
     auth?: 'subscription' | 'api_key';
@@ -98,6 +118,8 @@ export async function createBox(db: any, input: CreateBoxInput): Promise<string>
     if (auth === 'api_key' && !input.apiKey) throw new BoxError(400, 'api_key_required');
     if (auth !== 'api_key' && input.apiKey) throw new BoxError(400, 'api_key_needs_api_key_auth');
     await requireChannel(db, input.serverId, input.homeChannelId);
+    const ownerId = (input.ownerId ?? input.userId).trim();
+    await requireBoxOwner(db, input.serverId, ownerId, auth);
     const repos = uniqueRepos(input.repos);
     // Same checks as Settings → Agents (POST /servers/:id/agents): one name for the bot and its profile
     if (await usernameTaken(db, input.name)) throw new BoxError(409, 'name_taken');
@@ -128,10 +150,10 @@ export async function createBox(db: any, input: CreateBoxInput): Promise<string>
     );
     await db.query(
         `INSERT INTO agent_boxes (id, server_id, profile_id, host_id, home_channel_id, allowed_domains,
-                                  api_key_env, api_key_enc, api_key_iv, api_key_tag, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+                                  api_key_env, api_key_enc, api_key_iv, api_key_tag, created_by, owner_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
         [boxId, input.serverId, profileId, hostId, input.homeChannelId, defaultAllowlist(input.adapter),
-         key ? API_KEY_ENV[input.adapter] : null, key?.encrypted ?? null, key?.iv ?? null, key?.authTag ?? null, input.userId]
+         key ? API_KEY_ENV[input.adapter] : null, key?.encrypted ?? null, key?.iv ?? null, key?.authTag ?? null, input.userId, ownerId]
     );
     for (const r of repos) {
         await db.query(`INSERT INTO box_repos (box_id, owner, repo) VALUES ($1, $2, $3)`, [boxId, r.owner, r.repo]);
@@ -149,6 +171,51 @@ export interface PatchBoxInput {
     terminalIdleMinutes?: number;
     terminalMaxHours?: number;
     terminalRateKbps?: number;
+}
+
+/**
+ * Give a box to another person (docs/agent-boxes.md, "Whose box it is"). Returns false when that
+ * person already is its owner (nothing changes), true when the box changed hands.
+ *
+ * A box that changes hands is wiped, always: its home folder holds the previous owner's work,
+ * shell history and logins, and its terminals their scrollback. So this is a Reset in the same
+ * transaction (a new empty home volume and new tokens on boxd's next pass), with the same typed
+ * confirmation, and `owner_wipe_owed_at` keeps every terminal of the box closed until boxd has
+ * done it (owner.ts). What the previous owner allowed goes too: approvals not used yet and the
+ * per-channel auto-allow. The caller sets gatewayAccessChanged, so open terminals end at once.
+ */
+export async function changeBoxOwner(
+    db: any,
+    box: { id: string; name: string; server_id: string; auth_mode: string; desired_state: string; current_owner_id: string | null },
+    ownerId: string, confirm: string | undefined,
+): Promise<boolean> {
+    if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
+    await requireBoxOwner(db, box.server_id, ownerId, box.auth_mode);
+    if (box.current_owner_id !== null && box.current_owner_id === ownerId.trim()) return false;
+    if (confirm !== box.name) throw new BoxError(400, 'confirm_required', 'Giving a box to someone else wipes its home folder and logins. Type the box name to do it');
+    await db.query(
+        `UPDATE agent_boxes SET owner_id = $2, owner_wipe_owed_at = NOW(), pending_action = 'reset', action_requested_at = NOW(),
+                login_state = 'none', updated_at = NOW()
+         WHERE id = $1`,
+        [box.id, ownerId]
+    );
+    await db.query(
+        `UPDATE box_login_requests SET status = 'cancelled', verification_url = NULL, user_code = NULL,
+                pasted_code_enc = NULL, pasted_code_iv = NULL, pasted_code_tag = NULL, updated_at = NOW()
+         WHERE box_id = $1 AND status IN ('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')`,
+        [box.id]
+    );
+    await db.query(`UPDATE box_edge_requests SET status = 'expired', updated_at = NOW() WHERE box_id = $1 AND status = 'allowed' AND kind IN ('push', 'pr')`, [box.id]);
+    await db.query(`DELETE FROM box_push_policies WHERE box_id = $1`, [box.id]);
+    // The old container must not act again: until boxd's reset it still holds the previous owner's
+    // home folder, and a wake or a file upload through its tokens would carry that out. The same
+    // two revocations as a delete; boxd's reset mints new tokens and un-revokes the host
+    // (rotateBoxTokens). The request's gateway re-check cuts the bot's open socket at once.
+    await db.query(
+        `UPDATE agent_hosts SET revoked_at = NOW() WHERE id = (SELECT host_id FROM agent_boxes WHERE id = $1) AND revoked_at IS NULL`, [box.id]);
+    await db.query(
+        `UPDATE bot_tokens SET revoked_at = NOW() WHERE bot_id = (SELECT p.bot_id FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1) AND revoked_at IS NULL`, [box.id]);
+    return true;
 }
 
 export async function patchBox(db: any, box: { id: string; server_id: string; bot_id: string }, patch: PatchBoxInput, userId: string): Promise<void> {
@@ -228,8 +295,10 @@ export async function deleteBox(db: any, box: { id: string; host_id: string; bot
 /** Restore within the grace period: boxd rebuilds it at a new generation with fresh tokens. */
 export async function restoreBox(db: any, boxId: string): Promise<void> {
     const r = await db.query(
+        // A box deleted before the wipe a change of owner owed is still owed it
         `UPDATE agent_boxes SET desired_state = 'running', deleted_at = NULL, volume_purge_after = NULL,
-                pending_action = 'rebuild', action_requested_at = NOW(), updated_at = NOW()
+                pending_action = CASE WHEN owner_wipe_owed_at IS NOT NULL THEN 'reset' ELSE 'rebuild' END,
+                action_requested_at = NOW(), owner_wipe_owed_at = CASE WHEN owner_wipe_owed_at IS NOT NULL THEN NOW() END, updated_at = NOW()
          WHERE id = $1 AND desired_state = 'deleted' AND volume_purge_after > NOW() RETURNING id`,
         [boxId]
     );

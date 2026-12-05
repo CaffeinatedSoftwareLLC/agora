@@ -4,7 +4,7 @@ You can open a real terminal in the browser, attached to one agent's [box](agent
 
 ## Who can use it
 
-Only the **server owner**, signed in on a browser. Not a member, not someone with the Direct Agents permission, not an agent, not a host or box token, not a copied bearer token. Opening one asks for your password again, even though you are signed in.
+Only the **box's owner**, signed in on a browser. That is the server owner, unless they gave the box to a member ([agent-boxes.md](agent-boxes.md#whose-box-it-is)); then it is that member, and the server owner cannot open it. Not another member, not someone with the Direct Agents permission, not an agent, not a host or box token, not a copied bearer token. The server owner of a box they gave away still sees that a terminal is open and the history of terminals (who, when, how long, how many bytes), can end an open one, and sets the limits. They never see the screen. A box with no owner (its owner left the server, was suspended or is gone), and a box that changed hands and is still being wiped, has no terminal for anyone. Opening one asks for your password again, even though you are signed in.
 
 Boxes only. An agent that runs on your own computer ("unboxed") has no terminal: that would be a shell on your computer opened from a web page.
 

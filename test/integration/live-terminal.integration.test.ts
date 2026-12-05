@@ -7,6 +7,7 @@ import { rotateBoxTokens } from '../../src/lib/boxes/tokens';
 import { LiveHub, liveHub, Ring, RING_BYTES, MAX_TURNS_PER_SESSION } from '../../src/lib/boxes/live-hub';
 import { generateUlid as ulid } from '../../src/utils/ulid';
 import { agentPresence } from '../../src/lib/agent-presence';
+import { refreshGatewayAccess } from '../../src/lib/gateway-access';
 
 /**
  * Live terminals (docs/planning/live-terminals.md): the mode switch, the session lifecycle, and the hub
@@ -147,6 +148,8 @@ const botOf = () => botIdOfBox;
 const notices = (like = '%') => rows(`SELECT content FROM messages WHERE channel_id = $1 AND system_event = 'agent_session' AND content LIKE $2 ORDER BY id`, [channelId, like]);
 
 let ownerSession: Session, directorSession: Session, memberSession: Session;
+/** The owner's second browser: another viewer of their own terminal (nobody else may watch a boxed one) */
+let ownerSession2: Session;
 let box: Box;
 let host: FakeHost;
 let sessionId: string;
@@ -178,6 +181,7 @@ beforeEach(async () => {
     const role = await api.post(`/servers/${serverId}/roles`).set(owner.auth).send({ name: 'Orchestrator', permissions: (1n << 29n).toString() });
     await api.put(`/servers/${serverId}/members/${director.userId}/roles/${role.body.id}`).set(owner.auth);
     ownerSession = await cookieLogin('liveowner');
+    ownerSession2 = await cookieLogin('liveowner');
     directorSession = await cookieLogin('livedirector');
     memberSession = await cookieLogin('livemember');
     box = await makeBox('alpha');
@@ -324,8 +328,8 @@ describe('watching', () => {
         hostSays('live:output', { data: Buffer.from('hello ') });
         hostSays('live:output', { data: Buffer.from('world') });
         await until(() => a.text() === 'hello world');
-        const b = await watch(directorSession, sessionId);
-        expect(b.hello.role).toBe('watcher');
+        const b = await watch(ownerSession2, sessionId);
+        expect(b.hello.role).toBe('owner');
         await until(() => b.events.some(e => e.event === 'live:replay'));
         expect(Buffer.from(b.events.find(e => e.event === 'live:replay')!.data).toString()).toBe('hello world');
         // The replay comes before anything live
@@ -349,6 +353,8 @@ describe('watching', () => {
 
     test('a plain member, a stranger, a missing cookie, a bad origin and a wrong id get nothing', async () => {
         expect(await refusal(viewer(memberSession, sessionId))).toBe('forbidden');
+        // Someone who can direct agents in the channel: a boxed terminal is its owner's alone
+        expect(await refusal(viewer(directorSession, sessionId))).toBe('forbidden');
         const stranger = await authedUser(api, 'livestranger');
         await createServer(api, stranger.auth, 'Elsewhere');
         expect(await refusal(viewer(await cookieLogin('livestranger'), sessionId))).toBe('forbidden');
@@ -368,12 +374,11 @@ describe('watching', () => {
         expect(liveHub()!.refusedViewers).toBeGreaterThanOrEqual(4);
     });
 
-    test('the page route tells the owner and a director who they are, and everyone else nothing', async () => {
+    test('the page route tells the owner who they are, and everyone else nothing, a director included', async () => {
         const o = await api.get(`/servers/${serverId}/live-terminals/${sessionId}`).set('Cookie', ownerSession.cookie);
         expect(o.status).toBe(200);
         expect(o.body).toMatchObject({ role: 'owner', canType: true, profile: 'alpha', channelId, tokensMeasured: false, hostConnected: true });
-        const d = await api.get(`/servers/${serverId}/live-terminals/${sessionId}`).set('Cookie', directorSession.cookie);
-        expect(d.body).toMatchObject({ role: 'watcher', canType: false });
+        expect((await api.get(`/servers/${serverId}/live-terminals/${sessionId}`).set('Cookie', directorSession.cookie)).status).toBe(404);
         expect((await api.get(`/servers/${serverId}/live-terminals/${sessionId}`).set('Cookie', memberSession.cookie)).status).toBe(404);
         expect((await api.get(`/servers/${serverId}/live-terminals/01J00000000000000000000000`).set('Cookie', ownerSession.cookie)).status).toBe(404);
         for (const auth of [{ Authorization: `Bot ${box.botToken}`, ...edgeFor(box) }, { Authorization: `AgentHost ${box.hostToken}`, ...edgeFor(box) }]) {
@@ -383,9 +388,8 @@ describe('watching', () => {
 });
 
 describe('who may type', () => {
-    test('a director who watches cannot send input, resize, take the keyboard or cause any byte to reach the terminal', async () => {
-        const d = await watch(directorSession, sessionId);
-        d.s.emit('live:take', { ack: true });
+    test('a page that has not taken the keyboard cannot send input, resize or cause any byte to reach the terminal', async () => {
+        const d = await watch(ownerSession2, sessionId);
         d.s.emit('live:input', 'rm -rf /\r');
         d.s.emit('live:input', Buffer.from('x'));
         d.s.emit('live:resize', { cols: 50, rows: 10 });
@@ -393,7 +397,7 @@ describe('who may type', () => {
         await settle(300);
         expect(host.input).toEqual([]);
         expect(host.resized).toEqual([]);
-        expect(liveHub()!.deniedInput).toBeGreaterThanOrEqual(4);
+        expect(liveHub()!.deniedInput).toBeGreaterThanOrEqual(3);
         expect(d.events.some(e => e.event === 'live:taken')).toBe(false);
         expect(liveHub()!.stateOf(sessionId)!.controlsBy).toBeNull();
     });
@@ -417,7 +421,7 @@ describe('who may type', () => {
         expect(audit).toHaveLength(1);
         expect(audit[0].actor_id.trim()).toBe(owner.userId);
         // The one authoritative size is announced to every viewer
-        const d = await watch(directorSession, sessionId);
+        const d = await watch(ownerSession2, sessionId);
         expect(d.hello).toMatchObject({ cols: 80, rows: 24 });
     });
 
@@ -445,7 +449,7 @@ describe('the owner has the controls', () => {
     test('typing holds deliveries to the agent, going idle releases them in order, and viewers are told', async () => {
         const ch = await channelSocket();
         const o = await watch(ownerSession, sessionId);
-        const d = await watch(directorSession, sessionId);
+        const d = await watch(ownerSession2, sessionId);
         o.s.emit('live:take', { ack: true });
         await wait(o.s, 'live:taken');
         o.s.emit('live:input', 'a');
@@ -1125,23 +1129,22 @@ describe('a host that misbehaves', () => {
 describe('viewers', () => {
     test('a person holds at most five pages open on one session', async () => {
         const open: Awaited<ReturnType<typeof watch>>[] = [];
-        for (let i = 0; i < 5; i++) open.push(await watch(directorSession, sessionId));
-        expect(await refusal(viewer(directorSession, sessionId))).toBe('too_many_viewers');
-        // Someone else still can
-        await watch(ownerSession, sessionId);
+        for (let i = 0; i < 5; i++) open.push(await watch(ownerSession, sessionId));
+        // Counted per person, not per browser
+        expect(await refusal(viewer(ownerSession2, sessionId))).toBe('too_many_viewers');
         expect(open).toHaveLength(5);
     });
 
     test('a viewer whose cookie session was revoked is dropped at the next check, with the account check the gateway uses', async () => {
-        const d = await watch(directorSession, sessionId);
-        await ctx.db.query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [director.userId]);
+        const d = await watch(ownerSession, sessionId);
+        await ctx.db.query(`UPDATE users SET token_version = token_version + 1 WHERE id = $1`, [owner.userId]);
         await liveHub()!.sweep();
         expect(await wait(d.s, 'live:exit')).toEqual({ reason: 'access_changed' });
     });
 
     test('a suspended person is dropped too', async () => {
-        const d = await watch(directorSession, sessionId);
-        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [director.userId]);
+        const d = await watch(ownerSession, sessionId);
+        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [owner.userId]);
         await liveHub()!.sweep();
         expect(await wait(d.s, 'live:exit')).toEqual({ reason: 'access_changed' });
     });
@@ -1151,7 +1154,7 @@ describe('viewers', () => {
         await watch(ownerSession, sessionId);
         await until(() => host.redraws > before);
         const mid = host.redraws;
-        await watch(directorSession, sessionId);
+        await watch(ownerSession2, sessionId);
         await settle(300);
         expect(host.redraws).toBe(mid);
     });
@@ -1371,12 +1374,122 @@ describe('ending', () => {
         expect(await refusal(viewer(ownerSession, sessionId))).toBe('forbidden');
     });
 
-    test('a viewer whose access was removed is dropped at the next check', async () => {
-        const d = await watch(directorSession, sessionId);
-        await ctx.db.query(`DELETE FROM member_roles WHERE user_id = $1`, [director.userId]).catch(() => {});
-        await api.delete(`/servers/${serverId}/members/${director.userId}`).set(owner.auth);
-        await liveHub()!.sweep();
-        expect(await wait(d.s, 'live:exit')).toEqual({ reason: 'access_changed' });
+});
+
+describe('whose terminal it is', () => {
+    /** An API key box the server owner gives to the member, in live mode, with a live session. */
+    async function givenBox() {
+        const res = await api.post(`/servers/${serverId}/boxes`).set(owner.auth)
+            .send({ name: 'beta', adapter: 'claude', auth: 'api_key', apiKey: 'sk-ant-test-key-1', homeChannelId: channelId, ownerId: member.userId });
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        expect(res.body.box).toMatchObject({ ownerId: member.userId, ownerName: 'livemember' });
+        const t = await rotateBoxTokens(ctx.db, res.body.box.id);
+        await ctx.db.query(`UPDATE agent_boxes SET state = 'running' WHERE id = $1`, [res.body.box.id]);
+        const profileId = (await ctx.db.query(`SELECT profile_id FROM agent_boxes WHERE id = $1`, [res.body.box.id])).rows[0].profile_id.trim();
+        const given: Box = { id: res.body.box.id, name: 'beta', generation: t.generation, hostToken: t.hostToken, relayToken: t.relayToken, botToken: t.botToken, profileId };
+        expect((await api.patch(`/servers/${serverId}/agent-profiles/${profileId}`).set(owner.auth).send({ sessionMode: 'live' })).status).toBe(200);
+        const givenHost = await connectHost(given);
+        const started = await api.post(`/channels/${channelId}/agent-commands`).set(owner.auth).send({ command: 'start', profile: 'beta', fresh: true });
+        expect(started.status, JSON.stringify(started.body)).toBe(201);
+        await until(() => givenHost.desired.some(d => d.sessions.length > 0));
+        return { given, givenHost, session: started.body.session.id as string };
+    }
+
+    test('a box given to a member: they see and type in its terminal; the server owner and a director see nothing', async () => {
+        const { givenHost, session } = await givenBox();
+        const m = await watch(memberSession, session);
+        expect(m.hello).toMatchObject({ role: 'owner', profile: 'beta' });
+        const taken = wait(m.s, 'live:taken');
+        m.s.emit('live:take', { ack: true });
+        await taken;
+        m.s.emit('live:input', 'ls\r');
+        await until(() => givenHost.input.length === 1);
+        expect(givenHost.input[0].toString()).toBe('ls\r');
+        // No break-glass: the server owner created the box and still cannot watch it
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+        expect(await refusal(viewer(directorSession, session))).toBe('forbidden');
+        const page = (who: Session) => api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', who.cookie);
+        expect((await page(memberSession)).body).toMatchObject({ role: 'owner', canType: true });
+        expect((await page(ownerSession)).status).toBe(404);
+        expect((await page(directorSession)).status).toBe(404);
+        // The server owner's own box is still theirs alone
+        expect(await refusal(viewer(memberSession, sessionId))).toBe('forbidden');
+    });
+
+    test('an owner who is removed from the server loses the terminal at once, and nobody gets it in their place', async () => {
+        const { session } = await givenBox();
+        const m = await watch(memberSession, session);
+        const exit = wait(m.s, 'live:exit');
+        await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
+        // What runs when an authorization change commits (src/app.ts): no 15-second sweep in between
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // No fallback: the box has no owner now, and the server owner is not let in
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
+        expect((await api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', ownerSession.cookie)).status).toBe(404);
+    });
+
+    test('a suspended owner loses the terminal at once, and the server owner does not get it', async () => {
+        const { session } = await givenBox();
+        const m = await watch(memberSession, session);
+        const exit = wait(m.s, 'live:exit');
+        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [member.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+    });
+
+    test('a box on a subscription login is the server owner\'s, whatever its row says', async () => {
+        // alpha is on a subscription login: the column cannot hand its terminal to someone else
+        await ctx.db.query(`UPDATE agent_boxes SET owner_id = $2 WHERE id = $1`, [box.id, member.userId]);
+        expect(await refusal(viewer(memberSession, sessionId))).toBe('forbidden');
+        expect((await watch(ownerSession, sessionId)).hello.role).toBe('owner');
+    });
+
+    test('taking a box back wipes it: the terminal is cut at once, the scrollback is gone, and nobody sees it until the box is reset', async () => {
+        const { given, givenHost, session } = await givenBox();
+        const m = await watch(memberSession, session);
+        givenHost.socket.emit('live:output', { sessionId: session, data: Buffer.from('the-members-secret') });
+        await until(() => m.text() === 'the-members-secret');
+        expect(liveHub()!.ringOf(session)!.toString()).toBe('the-members-secret');
+
+        // Without the box's name nothing happens
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).body.error).toBe('confirm_required');
+        expect(m.s.connected).toBe(true);
+
+        const exit = wait(m.s, 'live:exit');
+        const back = await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' });
+        expect(back.status, JSON.stringify(back.body)).toBe(200);
+        expect(back.body.box).toMatchObject({ ownerId: owner.userId, ownerWipePending: true, pendingAction: 'reset' });
+        // Cut with the commit: no sweep was run
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // The screen's record and its scrollback are gone, and the old container's host is off the hub
+        expect(liveHub()!.ringOf(session)).toBeNull();
+        expect(liveHub()!.stateOf(session)).toBeNull();
+        await until(() => !givenHost.socket.connected);
+        expect(liveHub()!.hostConnected(given.id)).toBe(false);
+        // Until boxd has reset the box nobody sees its terminal: not the new owner, not the old one
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
+        expect((await api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', ownerSession.cookie)).status).toBe(404);
+        // ...and the old container cannot come back onto the hub to replay its screen
+        // (its host token was revoked with the change, so it is refused before the hub's own `box_changed` check)
+        await expect(connectHost(given)).rejects.toThrow('Invalid host token');
+        expect(await rows(`SELECT changes FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1`, [given.id]))
+            .toEqual([{ changes: { name: 'beta', from: member.userId, to: owner.userId, wiped: true } }]);
+
+        // boxd resets the box (new home volume, new tokens and generation): now it is the new owner's, and empty
+        await ctx.db.query(`UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, owner_wipe_owed_at = NULL WHERE id = $1`, [given.id]);
+        const t = await rotateBoxTokens(ctx.db, given.id);
+        const fresh = await connectHost({ ...given, generation: t.generation, hostToken: t.hostToken, relayToken: t.relayToken, botToken: t.botToken });
+        await until(() => fresh.desired.some(d => d.sessions.length > 0));
+        const o = await watch(ownerSession, session);
+        expect(o.hello.role).toBe('owner');
+        await settle(200);
+        expect(o.events.some(e => e.event === 'live:replay')).toBe(false);
+        expect(o.text()).toBe('');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
     });
 });
 

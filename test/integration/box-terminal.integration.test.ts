@@ -957,3 +957,94 @@ describe('review 8: a browser that stops reading cannot make the hub queue witho
         raw.resume();
     }, 30_000);
 });
+
+// ─── A box belongs to a person (docs/agent-boxes.md, "Whose box it is") ───
+
+describe('a box given to a member', () => {
+    /** An API key box the server owner gave to the member, running, with its host connected. */
+    async function givenBox(): Promise<Box> {
+        const res = await api.post(`/servers/${serverId}/boxes`).set(owner.auth)
+            .send({ name: 'beta', adapter: 'claude', auth: 'api_key', apiKey: 'sk-ant-test-key-1', homeChannelId: channelId, ownerId: member.userId });
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        const t = await rotateBoxTokens(ctx.db, res.body.box.id);
+        await ctx.db.query(`UPDATE agent_boxes SET state = 'running' WHERE id = $1`, [res.body.box.id]);
+        const given = { id: res.body.box.id, name: 'beta', generation: t.generation, hostToken: t.hostToken, relayToken: t.relayToken, botToken: t.botToken };
+        await connectHost(given);
+        return given;
+    }
+
+    test('the member opens its terminal; the server owner gets no ticket and no screen, only the record, and can end it', async () => {
+        const given = await givenBox();
+        const memberSession = await cookieLogin('termmember');
+
+        // No break-glass: the server owner made this box and cannot open it
+        const refused = await ticketFor(given, ownerSession);
+        expect([refused.status, refused.body]).toEqual([404, { error: 'box_not_found' }]);
+        expect((await audits('box_terminal_refused')).some(r => r.actor_id.trim() === owner.userId && r.changes.code === 'not_owner')).toBe(true);
+        expect((await ticketFor(given, await cookieLogin('termdirector'))).status).toBe(404);
+
+        const term = await openTerminal(given, memberSession);
+        expect((await sessionRows())[0].opened_by.trim()).toBe(member.userId);
+
+        // The server owner sees that it is open and who opened it, never what is on it
+        const status = await api.get(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie);
+        expect(status.status).toBe(200);
+        expect(status.body).toMatchObject({ canOpen: false, open: { openedByName: 'termmember', mine: false } });
+        expect((await api.get(`/boxes/${given.id}/terminal`).set('Cookie', memberSession.cookie)).body).toMatchObject({ canOpen: true, open: { mine: true } });
+        const history = await api.get(`/boxes/${given.id}/terminal/sessions`).set('Cookie', ownerSession.cookie);
+        expect(history.body.sessions).toHaveLength(1);
+
+        const exit = wait(term, 'shell:exit');
+        expect((await api.delete(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie).set('X-CSRF-Token', ownerSession.csrf)).status).toBe(204);
+        expect(await exit).toEqual({ reason: 'closed_by_owner' });
+
+        // The server owner's own box is not the member's to open
+        expect((await ticketFor(box, memberSession)).status).toBe(404);
+        expect((await api.get(`/boxes/${box.id}/terminal`).set('Cookie', memberSession.cookie)).status).toBe(404);
+    });
+
+    test('taking the box back wipes it: the member\'s terminal ends with the request, and nobody opens one until the box is reset', async () => {
+        const given = await givenBox();
+        const memberSession = await cookieLogin('termmember');
+        const term = await openTerminal(given, memberSession);
+        const exit = wait(term, 'shell:exit');
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).body.error).toBe('confirm_required');
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        // No sweep and no explicit refresh: the request's own commit ended it. The reason is the
+        // box's (its host was revoked with the change), which is checked before the person's
+        expect(await exit).toEqual({ reason: 'box_changed' });
+        expect((await ticketFor(given, memberSession)).status).toBe(404);
+        // The home folder is still the member's until boxd has reset the box: the new owner waits too
+        expect((await ticketFor(given, ownerSession)).status).toBe(404);
+        const status = await api.get(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie);
+        expect(status.body).toMatchObject({ canOpen: false, wipePending: true, noOwner: false });
+        // boxd's reset done
+        await ctx.db.query(`UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, owner_wipe_owed_at = NULL WHERE id = $1`, [given.id]);
+        expect((await ticketFor(given, ownerSession)).status).toBe(200);
+    });
+
+    test('a ticket issued to the member is refused at redemption once the box is no longer theirs', async () => {
+        const given = await givenBox();
+        const memberSession = await cookieLogin('termmember');
+        const ticket = await getTicket(given, memberSession);
+        await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' });
+        expect(await refusal(browser(memberSession, ticket))).toBe('forbidden');
+        expect(await rows(`SELECT 1 FROM box_shell_sessions`)).toHaveLength(0);
+    });
+
+    test('a box whose owner left the server has no owner: their terminal ends at once and the server owner cannot open one', async () => {
+        const given = await givenBox();
+        const memberSession = await cookieLogin('termmember');
+        const term = await openTerminal(given, memberSession);
+        const exit = wait(term, 'shell:exit');
+        await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // No fallback to the server owner
+        const refused = await ticketFor(given, ownerSession);
+        expect([refused.status, refused.body]).toEqual([404, { error: 'box_not_found' }]);
+        const status = await api.get(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie);
+        expect(status.body).toMatchObject({ canOpen: false, noOwner: true, wipePending: false });
+        expect((await api.get(`/servers/${serverId}/boxes`).set(owner.auth)).body.boxes.find((b: any) => b.id === given.id)).toMatchObject({ ownerId: null });
+    });
+});
