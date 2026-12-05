@@ -22,6 +22,8 @@ declare module 'fastify' {
         txFailure?: unknown;
         /** Socket.IO events queued during the request, flushed after COMMIT. */
         pendingEvents: Array<{ event: string; room: string; data: any }>;
+        /** Run once the request's transaction has committed, before open sockets are re-checked (gatewayAccessChanged). */
+        beforeGatewayRefresh?: Array<() => void>;
         /** Async work started after COMMIT and not awaited (best effort). */
         afterCommit?: Array<() => Promise<void>>;
         /** User IDs to force-disconnect after COMMIT (e.g. suspended users). */
