@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { requireInstanceAdmin } from '../auth/middleware';
 import { generateUlid } from '../utils/ulid';
-import { listModelPrices, MODEL_PRICE_COLUMNS, modelPriceRow, normalizeModel, priceProvider } from '../lib/model-prices';
+import { keepsWholeId, listModelPrices, MODEL_PRICE_COLUMNS, modelPriceRow, normalizeModel, priceProvider, STORED_MODEL } from '../lib/model-prices';
 
 /**
  * The price table per model (docs/model-prices.md): read, add or correct a row, remove a row.
@@ -53,7 +53,12 @@ export async function modelPriceRoutes(app: FastifyInstance) {
         // The model ID as the table matches it: lower case, no "models/" or "<provider>/" prefix
         const id = normalizeModel(b.model);
         if (!id) return reply.status(400).send({ error: 'invalid_model' });
-        if (id.provider && priceProvider(id.provider) !== provider) return reply.status(400).send({ error: 'model_names_another_provider' });
+        // OpenRouter's IDs name the upstream first (qwen/qwen3-coder): its rows hold the whole ID
+        const whole = keepsWholeId(provider);
+        if (!whole && id.provider && priceProvider(id.provider) !== provider) return reply.status(400).send({ error: 'model_names_another_provider' });
+        const stored = whole ? id.whole : id.model;
+        // What the table's own CHECK accepts: a lookup ID may carry a harness's "[1m]", a row never does
+        if (!STORED_MODEL.test(stored)) return reply.status(400).send({ error: 'invalid_model' });
         let sourceUrl: string | null = null;
         if (b.sourceUrl?.trim()) {
             // Shown as a link in Settings: an https page and nothing else
@@ -61,6 +66,8 @@ export async function modelPriceRoutes(app: FastifyInstance) {
                 const url = new URL(b.sourceUrl.trim());
                 if (url.protocol !== 'https:' || url.username || url.password) throw new Error('not https');
                 sourceUrl = url.href;
+                // The parser may lengthen an address (percent-encoding): the column takes 500 characters
+                if (sourceUrl.length > 500) throw new Error('too long');
             } catch { return reply.status(400).send({ error: 'invalid_source_url' }); }
         }
         // A real day of the calendar: 2026-02-30 parses in JavaScript (as March 2) and is refused here
@@ -81,11 +88,11 @@ export async function modelPriceRoutes(app: FastifyInstance) {
                  note = EXCLUDED.note, source_url = EXCLUDED.source_url, checked_on = EXCLUDED.checked_on,
                  origin = 'owner', updated_by = EXCLUDED.updated_by, updated_at = now()
              RETURNING ${MODEL_PRICE_COLUMNS}`,
-            [generateUlid(), provider, id.model, b.inputPriceMicrosPerMtok, b.outputPriceMicrosPerMtok,
+            [generateUlid(), provider, stored, b.inputPriceMicrosPerMtok, b.outputPriceMicrosPerMtok,
              b.cachedInputPriceMicrosPerMtok ?? null, b.cacheWritePriceMicrosPerMtok ?? null,
              b.note?.trim() || null, sourceUrl, b.checkedOn ?? null, request.userId]
         );
-        request.log.info({ provider, model: id.model }, 'model price set');
+        request.log.info({ provider, model: stored }, 'model price set');
         return { price: modelPriceRow(res.rows[0]) };
     });
 

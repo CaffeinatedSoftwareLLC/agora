@@ -36,7 +36,7 @@ So a cost computed from this table is an estimate of the provider's bill, and fo
 
 Instance settings → **Model prices** (`/admin/model-prices`). Only an instance admin sees the page.
 
-- **Add a model:** give the provider (`anthropic`, `google`, or any lower-case name), the model ID as the provider's API takes it (`claude-sonnet-5-5`, `gemini-4-neon`), and the prices in dollars.
+- **Add a model:** give the provider (`anthropic`, `google`, or any lower-case name), the model ID as the provider's API takes it (`claude-sonnet-5-5`, `gemini-4-neon`; for `openrouter` the whole ID, `qwen/qwen3-coder`), and the prices in dollars.
 - **Correct a row:** press **Change** on it. The provider and the model ID stay fixed.
 - **Remove a row:** press **Remove**. Runs of that model then have no price.
 
@@ -46,9 +46,11 @@ A row is marked **built in** as long as it is what the release shipped, and **yo
 
 - The model ID is compared in lower case. A leading `models/` (as Gemini writes it) or `<provider>/` (as OpenRouter writes it) is taken off first.
 - An exact match wins.
-- Otherwise a row prices an ID that only adds a version suffix to the row's ID: a date (`claude-haiku-4-5-20251001`), a build number (`-001`), `-latest`, `-preview`, `-exp`, `@…` or `[1m]`.
+- Otherwise a row prices an ID that only adds a version suffix to the row's ID: a date (`claude-haiku-4-5-20251001`), a dated version (`-2026-12-04`), a build number (`-001`), `-latest`, `-preview`, `-exp`, `@…` or `[1m]`.
 - Nothing else matches. `claude-opus-5-7` is **not** priced by the `claude-opus-5` row, and `gemini-3.8-flash-lite` is not priced by `gemini-3.8-flash`. A model with no row has **no price**: Agora does not guess, and does not treat the run as free.
 - If two providers each have a row for the same model ID, the provider must be known to pick one.
+- A provider that is given and a `<provider>/` prefix on the ID must agree: `anthropic/claude-sonnet-5-5` asked of `google` has no price.
+- **OpenRouter is the exception.** Its model IDs name the upstream first (`qwen/qwen3-coder`). A row of the provider `openrouter` holds that whole ID, slash included, and is matched whole; the `:free` and `:online` variants are other rows.
 
 ## What uses it
 

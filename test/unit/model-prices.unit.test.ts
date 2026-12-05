@@ -71,6 +71,8 @@ describe('findPrice', () => {
         expect(findPrice(TABLE, 'gemini-3.1-pro-preview-09-2026')?.model).toBe('gemini-3.1-pro-preview');
         expect(findPrice(TABLE, 'gemini-3.8-flash-latest')?.model).toBe('gemini-3.8-flash');
         expect(findPrice(TABLE, 'gemini-3.8-flash-001')?.model).toBe('gemini-3.8-flash');
+        expect(findPrice(TABLE, 'gemini-4-neon-2026-12-04')?.model).toBe('gemini-4-neon');
+        expect(findPrice(TABLE, 'gemini-4-neon-2026-12')).toBeNull();
         expect(findPrice(TABLE, 'gemini-3.8-flash-preview-09-2026')?.model).toBe('gemini-3.8-flash');
     });
     it('a different model is never priced by a shorter name it happens to start with', () => {
@@ -98,9 +100,38 @@ describe('findPrice', () => {
         expect(findPrice(TABLE, 'gemini-4-neon', 'anthropic')).toBeNull();
         expect(priceProvider(' Google-Vertex ')).toBe('google');
     });
+    it('a given provider and a prefix on the ID must agree', () => {
+        expect(findPrice(TABLE, 'anthropic/claude-sonnet-5-5', 'google')).toBeNull();
+        // Even when the other provider has a row for that very model ID (Claude on Google's cloud)
+        const vertex = [...TABLE, row('google', 'claude-sonnet-5-5', 2.2 * USD, 11 * USD)];
+        expect(findPrice(vertex, 'claude-sonnet-5-5', 'google')?.inputPriceMicrosPerMtok).toBe(2.2 * USD);
+        expect(findPrice(vertex, 'anthropic/claude-sonnet-5-5', 'google')).toBeNull();
+        expect(findPrice(TABLE, 'google/gemini-4-neon', 'anthropic')).toBeNull();
+        expect(findPrice(TABLE, 'anthropic/claude-sonnet-5-5', 'claude')?.provider).toBe('anthropic');
+        expect(findPrice(TABLE, 'anthropic/claude-sonnet-5-5', 'anthropic')?.provider).toBe('anthropic');
+    });
+    it('OpenRouter rows hold the whole upstream/model ID and are matched whole', () => {
+        const table = [...TABLE, row('openrouter', 'qwen/qwen3-coder', 0.2 * USD, 0.8 * USD), row('openrouter', 'anthropic/claude-sonnet-5-5', 2.2 * USD, 11 * USD),
+            row('openrouter', 'qwen3-coder', 9 * USD, 9 * USD)];
+        expect(findPrice(table, 'qwen/qwen3-coder', 'openrouter')?.inputPriceMicrosPerMtok).toBe(0.2 * USD);
+        expect(findPrice(table, 'openrouter/qwen/qwen3-coder')?.inputPriceMicrosPerMtok).toBe(0.2 * USD);
+        expect(findPrice(table, 'Qwen/Qwen3-Coder-20261001', 'openrouter')?.model).toBe('qwen/qwen3-coder');
+        // The upstream's name is part of the ID there, not a provider to disagree with
+        expect(findPrice(table, 'anthropic/claude-sonnet-5-5', 'openrouter')?.inputPriceMicrosPerMtok).toBe(2.2 * USD);
+        // The same ID asked of Anthropic is Anthropic's own row
+        expect(findPrice(table, 'anthropic/claude-sonnet-5-5')?.inputPriceMicrosPerMtok).toBe(2 * USD);
+        // Another upstream's model of the same name, and a :free variant, are other rows
+        expect(findPrice(table, 'alibaba/qwen3-coder', 'openrouter')).toBeNull();
+        expect(findPrice(table, 'qwen/qwen3-coder:free', 'openrouter')).toBeNull();
+        expect(findPrice(table, 'qwen/qwen3-coder', 'anthropic')).toBeNull();
+        expect(priceOf('qwen/qwen3-coder', { inputTokens: 1_000_000, outputTokens: 1_000_000 }, table, 'openrouter')).toBe(1_000_000);
+    });
     it('normalizeModel refuses what is not one model ID', () => {
-        expect(normalizeModel('  Models/Gemini-4-Neon ')).toEqual({ model: 'gemini-4-neon', provider: null });
-        expect(normalizeModel('anthropic/claude-opus-5-5')).toEqual({ model: 'claude-opus-5-5', provider: 'anthropic' });
+        expect(normalizeModel('  Models/Gemini-4-Neon ')).toEqual({ model: 'gemini-4-neon', provider: null, whole: 'gemini-4-neon' });
+        expect(normalizeModel('anthropic/claude-opus-5-5')).toEqual({ model: 'claude-opus-5-5', provider: 'anthropic', whole: 'anthropic/claude-opus-5-5' });
+        expect(normalizeModel('OpenRouter/Qwen/Qwen3-Coder')).toEqual({ model: 'qwen3-coder', provider: 'openrouter', whole: 'qwen/qwen3-coder' });
+        expect(normalizeModel('openrouter/a/b/c')).toBeNull();
+        expect(normalizeModel('bad provider/model')).toBeNull();
         expect(normalizeModel('a/b/c')).toBeNull();
         expect(normalizeModel('x'.repeat(200))).toBeNull();
         expect(normalizeModel("x'; DROP TABLE model_prices; --")).toBeNull();
@@ -129,7 +160,7 @@ describe('the seeded prices (migration 109)', () => {
         for (const m of ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']) expect(findPrice(seeded, m)?.provider, m).toBe('anthropic');
         for (const m of ['gemini-4-carbon', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-pro-preview']) expect(findPrice(seeded, m)?.provider, m).toBe('google');
         // Every ID is one the table can match
-        for (const s of seeded) expect(normalizeModel(s.model), s.model).toEqual({ model: s.model, provider: null });
+        for (const s of seeded) expect(normalizeModel(s.model), s.model).toEqual({ model: s.model, provider: null, whole: s.model });
     });
     it('carries the list prices read on 2026-12-04', () => {
         const usd = (m: string) => { const p = findPrice(seeded, m)!; return [p.inputPriceMicrosPerMtok, p.outputPriceMicrosPerMtok, p.cachedInputPriceMicrosPerMtok, p.cacheWritePriceMicrosPerMtok].map(v => v === null ? null : v / USD); };

@@ -66,45 +66,77 @@ export function costMicros(price: PartialPrice, usage: TokenUsage): number {
     return Math.round(total / 1_000_000);
 }
 
+/** A provider name as the table holds it, from the names the adapters and the harnesses use. */
+const PROVIDER_ALIASES: Record<string, string> = { claude: 'anthropic', gemini: 'google', 'google-ai': 'google', 'google-vertex': 'google', codex: 'openai' };
+export const priceProvider = (name: string): string => { const p = name.trim().toLowerCase(); return PROVIDER_ALIASES[p] ?? p; };
+
 /**
- * A model ID as the table holds it: lower case, without Gemini's `models/` prefix, and with a
- * leading `<provider>/` taken off and returned (`anthropic/claude-sonnet-5-5`, as OpenRouter
- * writes it). Null for something that is not a model ID.
+ * Providers whose model IDs name the upstream first (`qwen/qwen3-coder`, `anthropic/claude-sonnet-5-5`
+ * on OpenRouter): their rows are stored and looked up with the whole ID, slash included.
  */
-export function normalizeModel(model: string): { model: string; provider: string | null } | null {
+const WHOLE_ID_PROVIDERS = new Set(['openrouter']);
+/** Whether this provider's rows hold the whole `<upstream>/<model>` ID. */
+export const keepsWholeId = (provider: string): boolean => WHOLE_ID_PROVIDERS.has(priceProvider(provider));
+
+/** A model ID as a row of the table may hold it (the CHECK on model_prices.model, migration 109). */
+export const STORED_MODEL = /^[a-z0-9][a-z0-9._:@/-]{0,127}$/;
+
+/**
+ * A model ID as the table matches it: lower case, without Gemini's `models/` prefix, and with a
+ * leading `<provider>/` taken off and returned (`anthropic/claude-sonnet-5-5`). `whole` is the ID
+ * with that prefix still on, which is what a whole-ID provider's rows hold; an ID that starts
+ * with such a provider's own name (`openrouter/qwen/qwen3-coder`) has it taken off and returned.
+ * Null for something that is not a model ID.
+ */
+export function normalizeModel(model: string): { model: string; provider: string | null; whole: string } | null {
     let id = model.trim().toLowerCase();
     if (id.startsWith('models/')) id = id.slice('models/'.length);
-    let provider: string | null = null;
-    const slash = id.indexOf('/');
-    if (slash > 0 && slash === id.lastIndexOf('/')) { provider = id.slice(0, slash); id = id.slice(slash + 1); }
     // Square brackets only for a harness's suffix (`claude-opus-5-5[1m]`); a row in the table never has them
-    return /^[a-z0-9][a-z0-9._:@\[\]-]{0,127}$/.test(id) ? { model: id, provider } : null;
+    const one = /^[a-z0-9][a-z0-9._:@\[\]-]{0,127}$/;
+    const slash = id.indexOf('/');
+    const head = slash > 0 ? id.slice(0, slash) : '';
+    if (head && WHOLE_ID_PROVIDERS.has(head)) {
+        const whole = id.slice(slash + 1);
+        const parts = whole.split('/');
+        if (parts.length > 2 || !parts.every(part => one.test(part))) return null;
+        return { model: parts[parts.length - 1], provider: head, whole };
+    }
+    let provider: string | null = null;
+    const whole = id;
+    if (slash > 0 && slash === id.lastIndexOf('/')) { provider = head; id = id.slice(slash + 1); }
+    if (!one.test(id) || (provider !== null && !one.test(provider))) return null;
+    return { model: id, provider, whole };
 }
 
 /**
  * What may follow a row's model ID for the row to still price it: version suffixes only. A date
- * (`-20251001`, `-09-2026`), a build number (`-001`), `-latest`, `-preview`, `-exp` and what a harness
+ * (`-20251001`, `-2026-12-04`, `-09-2026`), a build number (`-001`), `-latest`, `-preview`, `-exp` and what a harness
  * or a cloud adds (`@20251001`, `[1m]`). Not a word (`-lite`, `-tts`) and not `:free` or `:online`:
  * those are other models or other prices. So `claude-haiku-4-5-20251001` is priced by the
  * `claude-haiku-4-5` row, and `claude-opus-5-5` is NOT priced by the `claude-opus-5` row: a model
  * with no row of its own has no price, which is better than a wrong one.
  */
-const VERSION_SUFFIX = /^(?:-\d{8}|-\d{2}-\d{2,4}|-\d{3}|-latest|-preview|-exp|@[a-z0-9.-]+|\[[a-z0-9]+\])+$/;
-
-/** A provider name as the table holds it, from the names the adapters and the harnesses use. */
-const PROVIDER_ALIASES: Record<string, string> = { claude: 'anthropic', gemini: 'google', 'google-ai': 'google', 'google-vertex': 'google', codex: 'openai' };
-export const priceProvider = (name: string): string => { const p = name.trim().toLowerCase(); return PROVIDER_ALIASES[p] ?? p; };
+const VERSION_SUFFIX = /^(?:-\d{4}-\d{2}-\d{2}|-\d{8}|-\d{2}-\d{2,4}|-\d{3}|-latest|-preview|-exp|@[a-z0-9.-]+|\[[a-z0-9]+\])+$/;
 
 /**
  * The row that prices `model`, or null. An exact match first; otherwise the longest row whose ID
  * the model's ID extends by a version suffix. `provider` (or a `<provider>/` prefix on the ID)
  * limits the search to that provider's rows; without one, a model ID that two providers both have
  * a row for is ambiguous and has no price.
+ *
+ * A given provider and a prefix on the ID must agree: `anthropic/claude-sonnet-5-5` asked of
+ * `google` has no price. The exception is a whole-ID provider (OpenRouter), whose rows hold the
+ * prefix as part of the ID (`qwen/qwen3-coder`) and are matched whole.
  */
 export function findPrice(prices: readonly ModelPrice[], model: string, provider?: string | null): ModelPrice | null {
     const id = normalizeModel(model);
     if (!id) return null;
-    const want = provider ? priceProvider(provider) : id.provider ? priceProvider(id.provider) : null;
+    const given = provider ? priceProvider(provider) : null;
+    const prefixed = id.provider ? priceProvider(id.provider) : null;
+    const want = given ?? prefixed;
+    const whole = !!want && WHOLE_ID_PROVIDERS.has(want);
+    if (given && prefixed && given !== prefixed && !whole) return null;
+    const wanted = whole ? id.whole : id.model;
     const rows = want ? prices.filter(p => p.provider === want) : prices;
     const pick = (matches: ModelPrice[]): ModelPrice | null => {
         if (!matches.length) return null;
@@ -112,9 +144,9 @@ export function findPrice(prices: readonly ModelPrice[], model: string, provider
         const best = matches.filter(m => m.model.length === longest);
         return best.length === 1 ? best[0] : null;
     };
-    const exact = rows.filter(p => p.model === id.model);
+    const exact = rows.filter(p => p.model === wanted);
     if (exact.length) return pick(exact);
-    return pick(rows.filter(p => id.model.startsWith(p.model) && VERSION_SUFFIX.test(id.model.slice(p.model.length))));
+    return pick(rows.filter(p => wanted.startsWith(p.model) && VERSION_SUFFIX.test(wanted.slice(p.model.length))));
 }
 
 /**

@@ -11,7 +11,7 @@ let member: User;
 // file never empties it: it works on rows of its own providers ("zz-…") and removes exactly those.
 // model_prices has no foreign key in either direction (cleanDatabase's TRUNCATE ... CASCADE leaves it
 // alone, and a targeted DELETE cannot cascade).
-const removeOwn = () => ctx.db.query(`DELETE FROM model_prices WHERE provider LIKE 'zz-%' OR (provider = 'google' AND model = 'gemini-zz-test')`);
+const removeOwn = () => ctx.db.query(`DELETE FROM model_prices WHERE provider LIKE 'zz-%' OR model LIKE 'zz-%'`);
 // A seeded row this file changed is put back as it was
 let neonBefore: any;
 
@@ -152,6 +152,36 @@ describe('/admin/model-prices', () => {
         await bad({ ...ROW, checkedOn: '2026-02-30' }, 'invalid_date');
         await bad({ ...ROW, checkedOn: 'yesterday' });
         expect((await ctx.db.query(`SELECT 1 FROM model_prices WHERE provider = 'zz-test'`)).rows).toHaveLength(0);
+    });
+
+    test('a model ID the table cannot hold, or a source address that grows too long, is a 400 and never a 500', async () => {
+        // A lookup may carry a harness's "[1m]"; a stored row may not (the table's CHECK)
+        const bracket = await put(admin, { ...ROW, model: 'zz-model-1[1m]' });
+        expect(bracket.status, JSON.stringify(bracket.body)).toBe(400);
+        expect(bracket.body).toEqual({ error: 'invalid_model' });
+        // 499 characters as typed, more than 500 once the parser has percent-encoded the spaces
+        const typed = `https://example.com/${'a b'.repeat(159)}`;
+        expect(typed.length).toBeLessThanOrEqual(500);
+        expect(new URL(typed).href.length).toBeGreaterThan(500);
+        const long = await put(admin, { ...ROW, sourceUrl: typed });
+        expect(long.status, JSON.stringify(long.body)).toBe(400);
+        expect(long.body).toEqual({ error: 'invalid_source_url' });
+        expect((await ctx.db.query(`SELECT 1 FROM model_prices WHERE provider = 'zz-test'`)).rows).toHaveLength(0);
+    });
+
+    test('an OpenRouter row keeps its upstream/model ID whole, and a run on OpenRouter is priced by it', async () => {
+        const res = await put(admin, { provider: 'OpenRouter', model: 'ZZ-Up/ZZ-Model-2', inputPriceMicrosPerMtok: 200_000, outputPriceMicrosPerMtok: 800_000 });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        expect(res.body.price).toMatchObject({ provider: 'openrouter', model: 'zz-up/zz-model-2', origin: 'owner' });
+        // Written with the provider's own name in front, it is the same row
+        const again = await put(admin, { provider: 'openrouter', model: 'openrouter/zz-up/zz-model-2', inputPriceMicrosPerMtok: 300_000, outputPriceMicrosPerMtok: 800_000 });
+        expect(again.body.price.id).toBe(res.body.price.id);
+        const prices = await listModelPrices(ctx.db);
+        expect(priceOf('zz-up/zz-model-2', { inputTokens: 1_000_000, outputTokens: 1_000_000 }, prices, 'openrouter')).toBe(1_100_000);
+        expect(priceOf('zz-up/zz-model-2', { inputTokens: 1_000_000, outputTokens: 0 }, prices, 'anthropic')).toBeNull();
+        // Any other provider still refuses an ID that names someone else, and one with two slashes
+        expect((await put(admin, { ...ROW, model: 'anthropic/zz-model-1' })).body).toEqual({ error: 'model_names_another_provider' });
+        expect((await put(admin, { provider: 'openrouter', model: 'zz-a/zz-b/zz-c', inputPriceMicrosPerMtok: 1, outputPriceMicrosPerMtok: 1 })).body).toEqual({ error: 'invalid_model' });
     });
 
     test('removes a row; a second removal and a bad ID are answered plainly', async () => {
