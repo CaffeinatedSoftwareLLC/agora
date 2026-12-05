@@ -130,6 +130,9 @@ class LiveRun {
     ctx: LiveContext | null = null;
     /** What this start of the CLI opened (LiveStart), ended with it */
     start: LiveStart | null = null;
+    /** `delivery: 'host'`: messages handed to this start's CLI and not yet seen as a turn; and those it has taken (the newest few hundred) */
+    delivering = new Set<string>();
+    taken = new Set<string>();
     turnOpen = false;
     /** Hook events of this run, handled one after another */
     hookChain: Promise<unknown> = Promise.resolve();
@@ -188,6 +191,19 @@ export class LiveManager {
             // The CLI's own way to stop a turn, where it has one; the keys otherwise
             if (r.start?.interrupt) void r.start.interrupt(step).then(done => { if (!done) keys(); }, keys);
             else keys();
+        });
+        // `delivery: 'host'` (live-adapters.ts): the server hands this session's next message to the host, which passes it to the CLI's
+        // own API. Never typed. Handed over once per start: a repeat of one the CLI has taken is answered with its receipt again, a
+        // repeat of one still on its way is ignored, and one the CLI refused is forgotten so that the server's next try is passed on.
+        socket.on('live:deliver', (m: { sessionId?: unknown; messageId?: unknown; text?: unknown }) => {
+            const r = typeof m?.sessionId === 'string' ? this.runs.get(m.sessionId) : undefined;
+            const start = r?.start;
+            if (!r || !start?.deliver || typeof m.messageId !== 'string' || !ID.test(m.messageId) || typeof m.text !== 'string' || !m.text || m.text.length > 64 * 1024) return;
+            const messageId = m.messageId;
+            if (r.taken.has(messageId)) { this.send('live:receipt', { sessionId: r.spec.sessionId, messageId }); return; }
+            if (r.delivering.has(messageId) || (r.state !== 'idle' && r.state !== 'working')) return;
+            r.delivering.add(messageId);
+            void start.deliver({ messageId, text: m.text }).then(ok => { if (!ok) r.delivering.delete(messageId); }, () => { r.delivering.delete(messageId); });
         });
         // A viewer joined: the CLI is asked to draw its screen again (a size change makes it redraw)
         socket.on('live:redraw', (m: { sessionId?: unknown }) => {
@@ -299,6 +315,7 @@ export class LiveManager {
             const { adapter, ctx } = await this.context(r);
             r.adapter = adapter; r.ctx = ctx;
             await this.endStart(r);
+            r.delivering.clear();
             r.start = await adapter.prepare(ctx);
             r.plan = r.start.plan;
             if (adapter.hookSignals && this.o.hookSocket !== false) await this.listenForHooks(r);
@@ -437,7 +454,12 @@ export class LiveManager {
                 // A turn has begun: from here the screen is the conversation, and is not searched for the start-up refusal
                 r.scan = null;
                 // The CLI took a pushed message: the proof that its delivery path carries
-                if (messageId) this.send('live:receipt', { sessionId: id, messageId });
+                if (messageId) {
+                    r.delivering.delete(messageId);
+                    r.taken.add(messageId);
+                    if (r.taken.size > 300) r.taken.delete(r.taken.values().next().value!);
+                    this.send('live:receipt', { sessionId: id, messageId });
+                }
                 if (r.turnOpen) await this.endTurn(r, 'interrupted');
                 r.turnOpen = true;
                 this.setState(r, 'working', null);

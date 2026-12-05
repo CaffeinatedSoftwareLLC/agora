@@ -4,6 +4,7 @@ import type { Config, LocalProfile } from './config.js';
 import { childEnv, repoFreePath } from './adapters.js';
 import { BOX_ADAPTERS } from './box-adapters.js';
 import { inBox } from './box.js';
+import { opencodeLive } from './live-opencode.js';
 
 /**
  * Live terminal mode, per harness (docs/planning/live-harnesses.md). live-terminal.ts keeps one
@@ -268,6 +269,7 @@ export const claudeLive: LiveAdapter = {
 /** The harnesses that have a live terminal mode. src/lib/boxes/adapters.ts (`live`) is its twin on the server. */
 export const LIVE_ADAPTERS: Readonly<Record<string, LiveAdapter>> = {
     claude: claudeLive,
+    opencode: opencodeLive,
 };
 
 export function liveAdapterFor(adapter: string): LiveAdapter | null {
