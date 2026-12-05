@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { generateUlid } from '../../src/utils/ulid';
 import { setupTestApp, authedUser, createServer, joinViaInvite, cleanDatabase } from '../helpers';
 import { defaultAllowlist, signEdge } from '../../src/lib/boxes/contract';
 import { recordEdgeRequest } from '../../src/lib/boxes/edge-requests';
@@ -404,8 +405,21 @@ describe('whose box it is', () => {
         expect(await state()).toMatchObject({ pending_action: null, owner_wipe_owed_at: null, login_state: 'logged_in' });
         expect((await state()).owner_id.trim()).toBe(owner.userId);
 
+        const live = async () => (await ctx.db.query(
+            `SELECT (SELECT count(*)::int FROM agent_hosts h WHERE h.id = b.host_id AND h.revoked_at IS NULL) AS hosts,
+                    (SELECT count(*)::int FROM bot_tokens t WHERE t.bot_id = p.bot_id AND t.revoked_at IS NULL) AS tokens
+             FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1`, [box.id])).rows[0];
+        await ctx.db.query(`UPDATE agent_hosts SET revoked_at = NULL WHERE id = (SELECT host_id FROM agent_boxes WHERE id = $1)`, [box.id]);
+        await ctx.db.query(
+            `INSERT INTO bot_tokens (id, bot_id, secret_hash, name) SELECT $2, p.bot_id, $3, 'old container' FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1`,
+            [box.id, generateUlid(), `probe-${Date.now()}`]);
+        expect(await live()).toMatchObject({ hosts: 1 });
+        expect((await live()).tokens).toBeGreaterThan(0);
+
         const given = await give(member.userId, 'beta');
         expect(given.status, JSON.stringify(given.body)).toBe(200);
+        // The old container cannot act between the change and boxd's reset: its host and every bot token are revoked
+        expect(await live()).toEqual({ hosts: 0, tokens: 0 });
         expect(given.body.box).toMatchObject({ ownerId: member.userId, ownerName: 'boxmember', ownerWipePending: true, pendingAction: 'reset', loginState: 'none', policies: [] });
         const after = await state();
         expect(after.pending_action).toBe('reset');

@@ -207,6 +207,14 @@ export async function changeBoxOwner(
     );
     await db.query(`UPDATE box_edge_requests SET status = 'expired', updated_at = NOW() WHERE box_id = $1 AND status = 'allowed' AND kind IN ('push', 'pr')`, [box.id]);
     await db.query(`DELETE FROM box_push_policies WHERE box_id = $1`, [box.id]);
+    // The old container must not act again: until boxd's reset it still holds the previous owner's
+    // home folder, and a wake or a file upload through its tokens would carry that out. The same
+    // two revocations as a delete; boxd's reset mints new tokens and un-revokes the host
+    // (rotateBoxTokens). The request's gateway re-check cuts the bot's open socket at once.
+    await db.query(
+        `UPDATE agent_hosts SET revoked_at = NOW() WHERE id = (SELECT host_id FROM agent_boxes WHERE id = $1) AND revoked_at IS NULL`, [box.id]);
+    await db.query(
+        `UPDATE bot_tokens SET revoked_at = NOW() WHERE bot_id = (SELECT p.bot_id FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1) AND revoked_at IS NULL`, [box.id]);
     return true;
 }
 
