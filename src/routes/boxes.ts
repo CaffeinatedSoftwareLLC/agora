@@ -5,11 +5,12 @@ import { asService } from '../lib/agent-sessions';
 import { encryptString } from '../lib/encryption';
 import { config } from '../config';
 import { DOMAIN_ENTRY } from '../lib/boxes/contract';
-import { BOX_OWNER_SQL, isBoxOwner } from '../lib/boxes/owner';
+import { BOX_APPROVER_SQL, BOX_OWNER_SQL, isBoxApprover } from '../lib/boxes/owner';
+import { canViewChannel } from '../lib/channel-access';
 import { BOX_IMAGE_VERSION } from '../boxes/boxd/version';
 import { boxHasLogin } from '../lib/boxes/adapters';
-import { decideEdgeRequest, EdgeDecisionError, loginBlockedHosts } from '../lib/boxes/edge-requests';
-import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, createBox, deleteBox, patchBox, purgeBox, restoreBox } from '../lib/boxes/service';
+import { decideEdgeRequest, EdgeDecisionError, loginBlockedHosts, refreshCard } from '../lib/boxes/edge-requests';
+import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, changeBoxOwner, createBox, deleteBox, patchBox, purgeBox, restoreBox } from '../lib/boxes/service';
 
 /**
  * Agent boxes, owner API (docs/agent-boxes.md, docs/api-reference.md "Boxes").
@@ -30,8 +31,8 @@ export const LOGIN_TTL_MINUTES = 10;
 const OPEN_LOGIN = `('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')`;
 
 const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
-        ${BOX_OWNER_SQL} AS box_owner_id,
-        (SELECT ou.username FROM users ou WHERE ou.id = ${BOX_OWNER_SQL}) AS box_owner_name,
+        ${BOX_OWNER_SQL} AS box_owner_id, ${BOX_APPROVER_SQL} AS box_approver_id,
+        (SELECT oname.username FROM users oname WHERE oname.id = ${BOX_OWNER_SQL}) AS box_owner_name,
         (SELECT l.error FROM box_login_requests l WHERE l.box_id = b.id ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS login_error,
         COALESCE((SELECT array_agg(r.owner || '/' || r.repo ORDER BY r.owner, r.repo) FROM box_repos r WHERE r.box_id = b.id), '{}') AS repos,
         COALESCE((SELECT json_agg(json_build_object('channelId', btrim(pp.channel_id), 'autoPush', pp.auto_push, 'autoPr', pp.auto_pr) ORDER BY pp.channel_id)
@@ -46,8 +47,12 @@ const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
 export function boxJson(r: any, loginBlocked: string[] = []) {
     return {
         id: r.id.trim(), name: r.name, adapter: r.adapter, auth: r.auth_mode, state: r.state, desiredState: r.desired_state,
-        // Whose box it is: the one person who opens its terminals and decides its edge requests
+        // Whose box it is: the one person who opens its terminals and decides its edge requests. null:
+        // it has no owner (that person left, or their account is gone or suspended), nobody opens its
+        // terminals, and its requests go to the server owner until it is given to someone
         ownerId: r.box_owner_id?.trim() ?? null, ownerName: r.box_owner_name ?? null,
+        // It changed hands and is being wiped: its terminals stay closed until that is done
+        ownerWipePending: !!r.owner_wipe_owed_at,
         pendingAction: r.pending_action ?? null, generation: r.generation, imageVersion: r.image_version ?? null,
         loginState: r.login_state, homeChannelId: r.home_channel_id?.trim() ?? null, allowedDomains: r.allowed_domains ?? [],
         repos: r.repos ?? [], cpus: Number(r.cpus), memoryMb: r.memory_mb, pids: r.pids,
@@ -102,8 +107,8 @@ function person(request: FastifyRequest, reply: FastifyReply): string | null {
 
 /**
  * The box, if the caller may act on it; BoxError (403 / 404) otherwise. Runs as the table owner.
- * `by` is who the route is for: 'server' the server's owner (managing the box), 'box' the box's
- * own owner (its approvals).
+ * `by` is who the route is for: 'server' the server's owner (managing the box), 'box' the one
+ * who decides for the box (its owner; the server owner for a box that has none).
  */
 async function ownedBox(request: FastifyRequest, lock: boolean, by: 'server' | 'box' = 'server'): Promise<any> {
     if (!request.userId || request.isBot) throw new BoxError(403, 'forbidden');
@@ -112,7 +117,7 @@ async function ownedBox(request: FastifyRequest, lock: boolean, by: 'server' | '
     const box = (await db.query(`${BOX_SELECT} WHERE b.id = $1${lock ? ' FOR UPDATE OF b' : ''}`, [boxId])).rows[0];
     if (!box) throw new BoxError(404, 'box_not_found');
     const allowed = by === 'box'
-        ? box.box_owner_id?.trim() === request.userId.trim()
+        ? box.box_approver_id?.trim() === request.userId.trim()
         : await isServerOwner(db, box.server_id.trim(), request.userId);
     if (!allowed) throw new BoxError(403, 'forbidden');
     return box;
@@ -217,19 +222,32 @@ export async function boxRoutes(app: FastifyInstance) {
                     terminalIdleMinutes: { type: 'integer', minimum: 1, maximum: 240 },
                     terminalMaxHours: { type: 'integer', minimum: 1, maximum: 24 },
                     terminalRateKbps: { type: 'integer', minimum: 16, maximum: 8192 },
+                    // Give the box to someone else. That wipes it (a reset), so it takes the box's name in `confirm`
                     ownerId: ID,
+                    confirm: { type: 'string', maxLength: 64 },
                 },
             },
         },
     }, async (request, reply) => owned(request, reply, true, async (db, box) => {
         if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
-        const patch = request.body as any;
-        await patchBox(db, { id: box.id.trim(), server_id: box.server_id.trim(), bot_id: box.bot_id.trim(), auth_mode: box.auth_mode }, patch, request.userId!);
-        if (patch.ownerId && patch.ownerId.trim() !== box.box_owner_id?.trim()) {
-            await db.query(
-                `INSERT INTO audit_log (id, server_id, actor_id, action, target_type, target_id, changes) VALUES ($1, $2, $3, 'box_owner_change', 'box', $4, $5)`,
-                [generateUlid(), box.server_id, request.userId, box.id, JSON.stringify({ name: box.name, from: box.box_owner_id?.trim() ?? null, to: patch.ownerId.trim() })]
-            );
+        const { ownerId, confirm, ...patch } = request.body as any;
+        if (Object.keys(patch).length) await patchBox(db, { id: box.id.trim(), server_id: box.server_id.trim(), bot_id: box.bot_id.trim() }, patch, request.userId!);
+        if (ownerId) {
+            const changed = await changeBoxOwner(db, {
+                id: box.id.trim(), name: box.name, server_id: box.server_id.trim(), auth_mode: box.auth_mode, desired_state: box.desired_state,
+                current_owner_id: box.box_owner_id?.trim() ?? null,
+            }, ownerId, confirm);
+            if (changed) {
+                await db.query(
+                    `INSERT INTO audit_log (id, server_id, actor_id, action, target_type, target_id, changes) VALUES ($1, $2, $3, 'box_owner_change', 'box', $4, $5)`,
+                    [generateUlid(), box.server_id, request.userId, box.id, JSON.stringify({ name: box.name, from: box.owner_id?.trim() ?? null, to: ownerId.trim(), wiped: true })]
+                );
+                // Its open terminals end with the commit, not at a hub's next sweep (gateway-access.ts)
+                request.gatewayAccessChanged = true;
+                // The cards still waiting name who decides them now
+                const waiting = await db.query(`SELECT id FROM box_edge_requests WHERE box_id = $1 AND status = 'pending'`, [box.id]);
+                for (const r of waiting.rows) (request.pendingEvents ??= []).push(...await refreshCard(db, r.id.trim()) as any[]);
+            }
         }
         const row = (await db.query(`${BOX_SELECT} WHERE b.id = $1`, [box.id])).rows[0];
         return { status: 200, body: { box: boxJson(row) } };
@@ -293,7 +311,9 @@ export async function boxRoutes(app: FastifyInstance) {
         const { channelId } = request.params as any;
         const b = request.body as any;
         const ch = await db.query(`SELECT 1 FROM channels WHERE id = $1 AND server_id = $2`, [channelId, box.server_id]);
-        if (ch.rows.length === 0) throw new BoxError(400, 'unknown_channel');
+        // This runs as the table owner, so the caller's own view of the channel is checked here: a
+        // channel they cannot see answers exactly like one that does not exist
+        if (ch.rows.length === 0 || !(await canViewChannel(db, channelId, request.userId!, false)).allowed) throw new BoxError(400, 'unknown_channel');
         await db.query(
             `INSERT INTO box_push_policies (box_id, channel_id, auto_push, auto_pr, updated_by) VALUES ($1, $2, $3, $4, $5)
              ON CONFLICT (box_id, channel_id) DO UPDATE SET auto_push = $3, auto_pr = $4, updated_by = $5, updated_at = NOW()`,
@@ -374,7 +394,7 @@ export async function boxRoutes(app: FastifyInstance) {
             return { status: 204 };
         }));
 
-    // ─── Edge requests (§4.3): only the box's owner decides ───
+    // ─── Edge requests (§4.3): only the box's owner decides (the server owner for a box with no owner) ───
 
     // POST /box-edge-requests/:requestId { decision } → { status }
     app.post('/box-edge-requests/:requestId', {
@@ -391,7 +411,7 @@ export async function boxRoutes(app: FastifyInstance) {
         return run(reply, () => asService(db, async () => {
             const req = (await db.query(`SELECT box_id FROM box_edge_requests WHERE id = $1`, [requestId])).rows[0];
             if (!req) throw new BoxError(404, 'not_found');
-            if (!await isBoxOwner(db, req.box_id.trim(), userId)) throw new BoxError(403, 'forbidden');
+            if (!await isBoxApprover(db, req.box_id.trim(), userId)) throw new BoxError(403, 'forbidden');
             const result = await decideEdgeRequest(db, requestId, (request.body as any).decision, userId);
             if (result.events.length) (request.pendingEvents ??= []).push(...result.events as any[]);
             return { status: 200, body: { status: result.status } };

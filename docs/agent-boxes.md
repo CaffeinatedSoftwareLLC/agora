@@ -29,17 +29,21 @@ A box belongs to one person. That is the server owner, unless they give the box 
 | | The box's owner | The server owner |
 |---|---|---|
 | Open its live terminal and its maintenance shell, type in them | yes | only when the box is theirs |
-| Decide its edge requests (domains, pushes, pull requests); get the notification | yes | only when the box is theirs |
-| Auto-allow pushes and pull requests per channel | yes | only when the box is theirs |
-| Create a box, give it to someone | no | yes |
+| Decide its edge requests (domains, pushes, pull requests); get the notification | yes | only when the box is theirs, or has no owner |
+| Auto-allow pushes and pull requests per channel | yes | only when the box is theirs, or has no owner |
+| Create a box; give it to someone (an existing box is wiped first) | no | yes |
 | Start, Stop, Restart, Rebuild, Reset, Delete, Restore | no | yes |
 | Allowed domains, repositories, resources, home channel, terminal limits | no | yes |
 | Log the CLI in | no | yes |
 | See that a terminal is open and the history of terminals, end an open one; the audit log | yes | yes |
 
-- **There is no break-glass.** The server owner does not see the terminal of a box that is someone else's. They can stop the box, rebuild it or delete it, and every use of a terminal is in the audit log.
+- **There is no break-glass.** The server owner does not see the terminal of a box that is someone else's, and has no way to get to what is in it. They can stop the box, rebuild it, reset it or delete it, and every use of a terminal is in the audit log.
+- **Giving a box to someone else wipes it first.** Changing the owner of an existing box is a Reset in the same request: a new empty home folder (repos, files, shell history and logins gone), new tokens, and it asks for the box's name like Reset does (`confirm`, else `400 confirm_required`). What the previous owner allowed goes with it: the per-channel auto-allow, and push and pull request approvals not used yet. Open terminals of the box end with the request, their scrollback is dropped, and nobody opens a terminal of that box, the new owner included, until boxd has done the reset (`ownerWipePending`). So taking a box back never shows the server owner what the member had in it. It is in the audit log (`box_owner_change`, with the old and the new owner). Creating a box for a member wipes nothing: the box is empty.
+- **A box whose owner is gone has no owner.** When the owner leaves the server, is suspended, or their account is deleted, nobody opens the box's terminals, the server owner included (`ownerId: null`; the box's card says so). Their open terminals end at once. The server owner then gives the box to someone, which wipes it, or deletes it. Until then the box's edge requests go to the server owner, so that its agent does not wait for ever on an approval nobody can give; the terminals stay closed.
 - **Only a box on an API key can be given away.** A box on a subscription login runs the server owner's own account, so it is always the server owner's (`409 subscription_box_owner`), and it moves with the server if the server changes hands, as the right to wake it does. The API key stays encrypted and is never shown to the box's owner.
-- The owner must be a person with an active account who is a member of the server (`400 unknown_owner`). If they leave the server or their account is deleted, the box falls back to the server owner. A change of owner is in the audit log (`box_owner_change`), and an open terminal of the previous owner ends within 15 seconds.
+- The owner must be a person with an active account who is a member of the server (`400 unknown_owner`).
+- A removed, suspended or signed-out person loses an open live terminal with that change, not at the next 15-second check.
+- The per-channel auto-allow can only be set on a channel the person setting it can see; any other channel answers `400 unknown_channel`, as a channel that does not exist does.
 - Giving someone a box does not let them wake its agent. Who an agent takes instructions from is still the Direct Agents permission in each channel.
 - Members cannot create boxes themselves.
 
@@ -203,7 +207,7 @@ A CLI login can't be resumed after a refused request: Claude's login was refused
 - Table `box_edge_requests`: `kind` (`domain`, `push`, `pr`), `box_id`, `generation`, `subject` (domain; the push's sorted command set and its hash; the PR's repo, head, head SHA, base and payload hash), `status`, `decided_by`, timestamps. Statuses:
   - `pending` → `allowed` or `denied` (the owner), or `expired`;
   - `allowed` → `in_flight` (the edge, under a row lock, while it forwards) → `used` (verified done), `allowed` (verified that nothing was written), `unknown` (the outcome couldn't be established; never reusable), or `changed` (a PR whose head moved; never reusable).
-- The card goes to the box's **home channel** (chosen when the box is created; the channel its agent works in) and as a notification to the phone of the box's owner. Only the **box's owner** decides edge requests ([Whose box it is](#whose-box-it-is)); the card names them, and everyone else sees it without buttons. Pending requests expire after 24 hours.
+- The card goes to the box's **home channel** (chosen when the box is created; the channel its agent works in) and as a notification to the phone of the box's owner. Only the **box's owner** decides edge requests ([Whose box it is](#whose-box-it-is)), or the server owner for a box that has no owner; the card names who decides, and everyone else sees it without buttons. Pending requests expire after 24 hours.
 - Every decision is in the audit log (`box_edge_allow`, `box_edge_deny`).
 
 ## 5. Git and pull requests: the brokers

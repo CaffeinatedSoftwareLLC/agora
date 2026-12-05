@@ -78,7 +78,11 @@ export function TerminalControls({ box, onChange, canManage = true }: { box: Box
         {canOpen && <Button variant="secondary" onClick={open} disabled={!r?.ready} data-testid="open-terminal">Open maintenance shell</Button>}
         {!canOpen && (
           <span className="text-xs text-text-muted" data-testid="terminal-not-yours">
-            Only {box.ownerName ?? 'the box\u2019s owner'} opens this box&apos;s terminals. You see when one was open, not what was on it.
+            {status?.wipePending
+              ? 'This box changed hands and is being wiped. Its terminals open again when that is done.'
+              : status?.noOwner
+                ? 'This box has no owner, so nobody opens its terminals. Give it to someone (that wipes it) or delete it.'
+                : `Only ${box.ownerName ?? 'its owner'} opens the terminals of this box. You see when one was open, not what was on it.`}
           </span>
         )}
         {canOpen && r && !r.ready && <span className="text-xs text-warn" data-testid="terminal-hint">{r.text}</span>}

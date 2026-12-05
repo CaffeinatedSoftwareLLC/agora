@@ -6,7 +6,7 @@ import { notify } from '../notifications';
 import { BOX_ADAPTER_REGISTRY } from './adapters';
 import { DOMAIN_ENTRY, domainAllowed } from './contract';
 import { wildcardFor } from './domains';
-import { BOX_OWNER_SQL } from './owner';
+import { BOX_APPROVER_SQL } from './owner';
 
 /**
  * Edge requests (docs/agent-boxes.md §4.3): a domain, a push or a PR waiting on the server
@@ -87,7 +87,7 @@ export function edgeCard(row: { id: string; box_id: string; kind: EdgeKind; subj
         systemData: {
             requestId: row.id.trim(), boxId: row.box_id.trim(), boxName, kind: row.kind, status: row.status,
             summary: what, subject: row.subject,
-            // Who decides it: the box's owner when the card was last written (the route checks again)
+            // Who decides it: the box's owner (the server owner for a box with none) when the card was last written; the route checks again
             ownerId: ownerId?.trim() ?? null,
             // "Always" sets auto-allow for this box in the home channel (push, PR) or allows the domain
             canAlways: row.kind !== 'domain',
@@ -99,13 +99,14 @@ export function edgeCard(row: { id: string; box_id: string; kind: EdgeKind; subj
 
 /**
  * Record a pending request, or find the open one for the same subject. A new one posts a card in
- * the box's home channel and notifies the box's owner (owner.ts). Returns the request ID and events to emit.
+ * the box's home channel and notifies who decides it: the box's owner, or the server owner for a
+ * box with none (owner.ts BOX_APPROVER_SQL). Returns the request ID and events to emit.
  */
 export async function recordEdgeRequest(db: any, input: { boxId: string; generation: number; kind: EdgeKind; subject: EdgeSubject }): Promise<{ id: string; created: boolean; limited?: boolean; events: BridgedEvent[] }> {
     if (input.kind === 'domain' && !DOMAIN_ENTRY.test((input.subject as DomainSubject).host)) throw new Error('invalid domain subject');
     const hash = subjectHash(input.kind, input.subject);
     const box = (await db.query(
-        `SELECT b.server_id, b.home_channel_id, p.name, ${BOX_OWNER_SQL} AS owner_id
+        `SELECT b.server_id, b.home_channel_id, p.name, ${BOX_APPROVER_SQL} AS owner_id
          FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id JOIN servers srv ON srv.id = b.server_id WHERE b.id = $1`,
         [input.boxId]
     )).rows[0];
@@ -222,7 +223,7 @@ export async function domainRecentlyDenied(db: any, boxId: string, host: string)
 /** Re-render a request's card after its status changed. */
 export async function refreshCard(db: any, requestId: string): Promise<BridgedEvent[]> {
     const row = (await db.query(
-        `SELECT r.id, r.box_id, r.kind, r.subject, r.status, r.message_id, p.name, ${BOX_OWNER_SQL} AS owner_id
+        `SELECT r.id, r.box_id, r.kind, r.subject, r.status, r.message_id, p.name, ${BOX_APPROVER_SQL} AS owner_id
          FROM box_edge_requests r JOIN agent_boxes b ON b.id = r.box_id JOIN agent_profiles p ON p.id = b.profile_id
          JOIN servers srv ON srv.id = b.server_id WHERE r.id = $1`,
         [requestId]
@@ -243,7 +244,7 @@ export class EdgeDecisionError extends Error {
  * wildcard (domains only) → allowed, and `*.<registrable domain>` goes on the allowlist instead
  * (wildcardFor, recomputed here from the stored host: the client never names the entry); the
  * box's other pending cards it covers are allowed with it.
- * The caller has checked the user is the box's owner.
+ * The caller has checked the user is the one who decides for this box (owner.ts isBoxApprover).
  */
 export async function decideEdgeRequest(db: any, requestId: string, decision: EdgeDecision, userId: string): Promise<{ status: EdgeStatus; events: BridgedEvent[] }> {
     // One box's decisions run one at a time: a wildcard locks the box's other pending cards, so

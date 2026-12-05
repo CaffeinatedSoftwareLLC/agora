@@ -1003,15 +1003,22 @@ describe('a box given to a member', () => {
         expect((await api.get(`/boxes/${box.id}/terminal`).set('Cookie', memberSession.cookie)).status).toBe(404);
     });
 
-    test('taking the box back ends the member\'s open terminal, and a ticket they still hold is refused', async () => {
+    test('taking the box back wipes it: the member\'s terminal ends with the request, and nobody opens one until the box is reset', async () => {
         const given = await givenBox();
         const memberSession = await cookieLogin('termmember');
         const term = await openTerminal(given, memberSession);
         const exit = wait(term, 'shell:exit');
-        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).status).toBe(200);
-        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).body.error).toBe('confirm_required');
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        // No sweep and no explicit refresh: the request's own commit ended it
         expect(await exit).toEqual({ reason: 'access_changed' });
         expect((await ticketFor(given, memberSession)).status).toBe(404);
+        // The home folder is still the member's until boxd has reset the box: the new owner waits too
+        expect((await ticketFor(given, ownerSession)).status).toBe(404);
+        const status = await api.get(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie);
+        expect(status.body).toMatchObject({ canOpen: false, wipePending: true, noOwner: false });
+        // boxd's reset done
+        await ctx.db.query(`UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, owner_wipe_owed_at = NULL WHERE id = $1`, [given.id]);
         expect((await ticketFor(given, ownerSession)).status).toBe(200);
     });
 
@@ -1019,8 +1026,24 @@ describe('a box given to a member', () => {
         const given = await givenBox();
         const memberSession = await cookieLogin('termmember');
         const ticket = await getTicket(given, memberSession);
-        await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId });
+        await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' });
         expect(await refusal(browser(memberSession, ticket))).toBe('forbidden');
         expect(await rows(`SELECT 1 FROM box_shell_sessions`)).toHaveLength(0);
+    });
+
+    test('a box whose owner left the server has no owner: their terminal ends at once and the server owner cannot open one', async () => {
+        const given = await givenBox();
+        const memberSession = await cookieLogin('termmember');
+        const term = await openTerminal(given, memberSession);
+        const exit = wait(term, 'shell:exit');
+        await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // No fallback to the server owner
+        const refused = await ticketFor(given, ownerSession);
+        expect([refused.status, refused.body]).toEqual([404, { error: 'box_not_found' }]);
+        const status = await api.get(`/boxes/${given.id}/terminal`).set('Cookie', ownerSession.cookie);
+        expect(status.body).toMatchObject({ canOpen: false, noOwner: true, wipePending: false });
+        expect((await api.get(`/servers/${serverId}/boxes`).set(owner.auth)).body.boxes.find((b: any) => b.id === given.id)).toMatchObject({ ownerId: null });
     });
 });

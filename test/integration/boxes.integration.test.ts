@@ -5,6 +5,8 @@ import { recordEdgeRequest } from '../../src/lib/boxes/edge-requests';
 import { rotateBoxTokens } from '../../src/lib/boxes/tokens';
 import { decryptString } from '../../src/lib/encryption';
 import { config } from '../../src/config';
+import { DbBoxStore } from '../../src/boxes/boxd/store';
+import { Permissions } from '../../src/permissions';
 
 /**
  * Owner API for agent boxes (src/routes/boxes.ts, docs/agent-boxes.md): who may do what,
@@ -21,6 +23,7 @@ let member: Awaited<ReturnType<typeof authedUser>>;
 let outsider: Awaited<ReturnType<typeof authedUser>>;
 let serverId: string;
 let channelId: string;
+let everyoneRoleId: string;
 let botAuth: { Authorization: string };
 
 async function createBox(body: Record<string, unknown> = {}, auth = owner.auth) {
@@ -37,7 +40,7 @@ beforeEach(async () => {
     member = await authedUser(ctx.request, 'boxmember');
     outsider = await authedUser(ctx.request, 'boxoutsider');
     const s = await createServer(ctx.request, owner.auth, 'Boxes');
-    serverId = s.serverId; channelId = s.generalChannelId;
+    serverId = s.serverId; channelId = s.generalChannelId; everyoneRoleId = s.everyoneRoleId;
     await joinViaInvite(ctx.request, owner.auth, member.auth, serverId);
     const bot = await ctx.request.post(`/servers/${serverId}/bots`).set(owner.auth).send({ username: 'plainbot' });
     const token = await ctx.request.post(`/servers/${serverId}/bots/${bot.body.id}/tokens`).set(owner.auth).send({});
@@ -381,24 +384,64 @@ describe('whose box it is', () => {
         expect((await ctx.db.query(`SELECT count(*)::int AS n FROM agent_boxes`)).rows[0].n).toBe(1);
     });
 
-    test('the server owner gives a box away and takes it back; each change is on record', async () => {
+    test('giving a box to someone else wipes it: the typed name, a reset in the same request, and everything the previous owner allowed is gone', async () => {
         const sub = (await createBox()).body.box;
-        expect((await ctx.request.patch(`/boxes/${sub.id}`).set(owner.auth).send({ ownerId: member.userId })).body.error).toBe('subscription_box_owner');
+        expect((await ctx.request.patch(`/boxes/${sub.id}`).set(owner.auth).send({ ownerId: member.userId, confirm: 'alpha' })).body.error).toBe('subscription_box_owner');
 
         const box = (await createBox({ name: 'beta', auth: 'api_key', apiKey: 'sk-ant-test-key-1' })).body.box;
-        expect((await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: outsider.userId })).body.error).toBe('unknown_owner');
-        const given = await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: member.userId });
+        const give = (ownerId: string, confirm?: string) => ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId, ...(confirm === undefined ? {} : { confirm }) });
+        const state = async () => (await ctx.db.query(`SELECT owner_id, pending_action, owner_wipe_owed_at, action_requested_at, login_state FROM agent_boxes WHERE id = $1`, [box.id])).rows[0];
+        expect((await give(outsider.userId, 'beta')).body.error).toBe('unknown_owner');
+        // What the server owner allowed while the box was theirs
+        await ctx.request.put(`/boxes/${box.id}/policies/${channelId}`).set(owner.auth).send({ autoPush: true, autoPr: true });
+        await ctx.db.query(`UPDATE agent_boxes SET login_state = 'logged_in' WHERE id = $1`, [box.id]);
+
+        // Without the box's name, or with a wrong one: nothing changes
+        for (const confirm of [undefined, 'Beta', 'alpha']) {
+            const refused = await give(member.userId, confirm);
+            expect([refused.status, refused.body.error]).toEqual([400, 'confirm_required']);
+        }
+        expect(await state()).toMatchObject({ pending_action: null, owner_wipe_owed_at: null, login_state: 'logged_in' });
+        expect((await state()).owner_id.trim()).toBe(owner.userId);
+
+        const given = await give(member.userId, 'beta');
         expect(given.status, JSON.stringify(given.body)).toBe(200);
-        expect(given.body.box).toMatchObject({ ownerId: member.userId, ownerName: 'boxmember' });
-        const back = await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: owner.userId });
-        expect(back.body.box.ownerId).toBe(owner.userId);
-        const log = (await ctx.db.query(`SELECT changes FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1 ORDER BY id`, [box.id])).rows.map(r => r.changes);
-        expect(log).toEqual([
-            { name: 'beta', from: owner.userId, to: member.userId },
-            { name: 'beta', from: member.userId, to: owner.userId },
-        ]);
+        expect(given.body.box).toMatchObject({ ownerId: member.userId, ownerName: 'boxmember', ownerWipePending: true, pendingAction: 'reset', loginState: 'none', policies: [] });
+        const after = await state();
+        expect(after.pending_action).toBe('reset');
+        expect(after.owner_wipe_owed_at).toEqual(after.action_requested_at);
         // The key is never in what the API returns, whoever owns the box
         expect(JSON.stringify(given.body)).not.toContain('sk-ant-test-key-1');
+
+        // The same owner again changes nothing and wipes nothing more
+        const again = await give(member.userId);
+        expect(again.status).toBe(200);
+        expect((await state()).action_requested_at).toEqual(after.action_requested_at);
+
+        // boxd's reset is what pays the wipe; a weaker action does not
+        const store = new DbBoxStore(ctx.db, Buffer.alloc(32), async () => {});
+        const row = (await store.listBoxes()).find(b => b.id === box.id)!;
+        await store.clearAction(box.id, 'rebuild', row.actionRequestedAt);
+        expect((await state()).owner_wipe_owed_at).not.toBeNull();
+        await store.clearAction(box.id, 'reset', row.actionRequestedAt);
+        expect(await state()).toMatchObject({ pending_action: null, owner_wipe_owed_at: null });
+
+        const back = await give(owner.userId, 'beta');
+        expect(back.body.box).toMatchObject({ ownerId: owner.userId, ownerWipePending: true });
+        const log = (await ctx.db.query(`SELECT changes FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1 ORDER BY id`, [box.id])).rows.map(r => r.changes);
+        expect(log).toEqual([
+            { name: 'beta', from: owner.userId, to: member.userId, wiped: true },
+            { name: 'beta', from: member.userId, to: owner.userId, wiped: true },
+        ]);
+    });
+
+    test('a box deleted before its wipe was done is still wiped when it is restored', async () => {
+        const box = (await createBox({ name: 'beta', auth: 'api_key', apiKey: 'sk-ant-test-key-1', ownerId: member.userId })).body.box;
+        expect((await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        expect((await ctx.request.delete(`/boxes/${box.id}`).set(owner.auth)).status).toBe(204);
+        const restored = await ctx.request.post(`/boxes/${box.id}/restore`).set(owner.auth);
+        expect(restored.body.box).toMatchObject({ pendingAction: 'reset', ownerWipePending: true });
+        expect((await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: member.userId, confirm: 'beta' })).status).toBe(200);
     });
 });
 
@@ -477,20 +520,59 @@ describe('edge request decisions', () => {
         expect((await ctx.request.post(`/boxes/${box.id}/actions`).set(owner.auth).send({ action: 'stop' })).status).toBe(200);
     });
 
-    test('a box whose owner left the server, or whose account is gone, answers to the server owner again', async () => {
+    test('a box whose owner left, was suspended or is gone has no owner; its requests go to the server owner so the agent does not hang', async () => {
         const box = (await createBox({ auth: 'api_key', apiKey: 'sk-ant-test-key-1', ownerId: member.userId })).body.box;
+        const listed = async () => (await ctx.request.get(`/servers/${serverId}/boxes`).set(owner.auth)).body.boxes[0];
         const first = await pending(box.id, 'domain', { host: 'one.example.com' });
         expect((await decide(first, 'allow', owner.auth)).status).toBe(403);
+
+        // Suspended: not an owner any more, though still a member
+        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [member.userId]);
+        expect(await listed()).toMatchObject({ ownerId: null, ownerName: null });
+        await ctx.db.query(`UPDATE users SET account_status = 'active' WHERE id = $1`, [member.userId]);
+        expect(await listed()).toMatchObject({ ownerId: member.userId });
+
+        // Left the server
         await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
+        expect(await listed()).toMatchObject({ ownerId: null, ownerName: null, ownerWipePending: false });
         expect((await decide(first, 'allow', member.auth)).status).toBe(403);
         expect((await decide(first, 'allow', owner.auth)).body).toEqual({ status: 'allowed' });
-        const list = await ctx.request.get(`/servers/${serverId}/boxes`).set(owner.auth);
-        expect(list.body.boxes[0]).toMatchObject({ ownerId: owner.userId, ownerName: 'boxowner' });
 
+        // The account is gone
         await ctx.db.query(`UPDATE agent_boxes SET owner_id = NULL WHERE id = $1`, [box.id]);
         const second = await pending(box.id, 'domain', { host: 'two.example.com' });
         expect((await card(second)).system_data.ownerId).toBe(owner.userId);
         expect((await decide(second, 'deny', owner.auth)).body).toEqual({ status: 'denied' });
+    });
+
+    test('auto-allow is only set on a channel its setter can see; a hidden channel answers like one that does not exist', async () => {
+        const box = (await createBox({ auth: 'api_key', apiKey: 'sk-ant-test-key-1', ownerId: member.userId })).body.box;
+        const hidden = (await ctx.request.post(`/servers/${serverId}/channels`).set(owner.auth).send({ name: 'secret', channelType: 3 })).body.id.trim();
+        const deny = await ctx.request.put(`/channels/${hidden}/overrides/roles/${everyoneRoleId}`).set(owner.auth).send({ allow: '0', deny: Permissions.ViewChannel.toString() });
+        expect(deny.status, JSON.stringify(deny.body)).toBeLessThan(300);
+        const put = (id: string) => ctx.request.put(`/boxes/${box.id}/policies/${id}`).set(member.auth).send({ autoPush: true, autoPr: true });
+        const missing = await put('01JBQXAAAAAAAAAAAAAAAAAAAA');
+        const probe = await put(hidden);
+        expect([probe.status, probe.body]).toEqual([missing.status, missing.body]);
+        expect([probe.status, probe.body]).toEqual([400, { error: 'unknown_channel' }]);
+        expect((await ctx.db.query(`SELECT 1 FROM box_push_policies WHERE box_id = $1`, [box.id])).rows).toHaveLength(0);
+        expect((await put(channelId)).status).toBe(200);
+    });
+
+    test('a card still waiting names the new owner after the box changes hands; an approval not yet used does not carry over', async () => {
+        const box = (await createBox({ name: 'beta', auth: 'api_key', apiKey: 'sk-ant-test-key-1', ownerId: member.userId })).body.box;
+        const used = await pending(box.id, 'domain', { host: 'one.example.com' });
+        expect((await decide(used, 'allow', member.auth)).status).toBe(200);
+        const push = await pending(box.id, 'push', { owner: 'acme', repo: 'web', commands: [['0'.repeat(40), 'a'.repeat(40), 'refs/heads/feature']] });
+        expect((await decide(push, 'allow', member.auth)).body).toEqual({ status: 'allowed' });
+        const waiting = await pending(box.id, 'domain', { host: 'two.example.com' });
+        expect((await card(waiting)).system_data.ownerId).toBe(member.userId);
+
+        expect((await ctx.request.patch(`/boxes/${box.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' })).status).toBe(200);
+        expect((await card(waiting)).system_data).toMatchObject({ ownerId: owner.userId, status: 'pending' });
+        expect((await ctx.db.query(`SELECT status FROM box_edge_requests WHERE id = $1`, [push])).rows[0].status).toBe('expired');
+        expect((await decide(waiting, 'allow', member.auth)).status).toBe(403);
+        expect((await decide(waiting, 'allow', owner.auth)).status).toBe(200);
     });
 
     test('always on a push turns on auto-push for the home channel', async () => {

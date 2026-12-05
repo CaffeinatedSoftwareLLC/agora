@@ -7,6 +7,7 @@ import { rotateBoxTokens } from '../../src/lib/boxes/tokens';
 import { LiveHub, liveHub, Ring, RING_BYTES, MAX_TURNS_PER_SESSION } from '../../src/lib/boxes/live-hub';
 import { generateUlid as ulid } from '../../src/utils/ulid';
 import { agentPresence } from '../../src/lib/agent-presence';
+import { refreshGatewayAccess } from '../../src/lib/gateway-access';
 
 /**
  * Live terminals (docs/planning/live-terminals.md): the mode switch, the session lifecycle, and the hub
@@ -1141,13 +1142,28 @@ describe('whose terminal it is', () => {
         expect(await refusal(viewer(memberSession, sessionId))).toBe('forbidden');
     });
 
-    test('an owner who leaves the server is dropped at the next check, and the box answers to the server owner again', async () => {
+    test('an owner who is removed from the server loses the terminal at once, and nobody gets it in their place', async () => {
         const { session } = await givenBox();
         const m = await watch(memberSession, session);
+        const exit = wait(m.s, 'live:exit');
         await ctx.db.query(`DELETE FROM server_members WHERE server_id = $1 AND user_id = $2`, [serverId, member.userId]);
-        await liveHub()!.sweep();
-        expect(await wait(m.s, 'live:exit')).toEqual({ reason: 'access_changed' });
-        expect((await watch(ownerSession, session)).hello.role).toBe('owner');
+        // What runs when an authorization change commits (src/app.ts): no 15-second sweep in between
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // No fallback: the box has no owner now, and the server owner is not let in
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
+        expect((await api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', ownerSession.cookie)).status).toBe(404);
+    });
+
+    test('a suspended owner loses the terminal at once, and the server owner does not get it', async () => {
+        const { session } = await givenBox();
+        const m = await watch(memberSession, session);
+        const exit = wait(m.s, 'live:exit');
+        await ctx.db.query(`UPDATE users SET account_status = 'suspended' WHERE id = $1`, [member.userId]);
+        await refreshGatewayAccess((ctx.app as any).io, ctx.db);
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
     });
 
     test('a box on a subscription login is the server owner\'s, whatever its row says', async () => {
@@ -1157,16 +1173,48 @@ describe('whose terminal it is', () => {
         expect((await watch(ownerSession, sessionId)).hello.role).toBe('owner');
     });
 
-    test('taking a box back ends its previous owner\'s terminal at the next check', async () => {
-        const { given, session } = await givenBox();
+    test('taking a box back wipes it: the terminal is cut at once, the scrollback is gone, and nobody sees it until the box is reset', async () => {
+        const { given, givenHost, session } = await givenBox();
         const m = await watch(memberSession, session);
-        const back = await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId });
+        givenHost.socket.emit('live:output', { sessionId: session, data: Buffer.from('the-members-secret') });
+        await until(() => m.text() === 'the-members-secret');
+        expect(liveHub()!.ringOf(session)!.toString()).toBe('the-members-secret');
+
+        // Without the box's name nothing happens
+        expect((await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId })).body.error).toBe('confirm_required');
+        expect(m.s.connected).toBe(true);
+
+        const exit = wait(m.s, 'live:exit');
+        const back = await api.patch(`/boxes/${given.id}`).set(owner.auth).send({ ownerId: owner.userId, confirm: 'beta' });
         expect(back.status, JSON.stringify(back.body)).toBe(200);
-        expect(back.body.box.ownerId).toBe(owner.userId);
-        await liveHub()!.sweep();
-        expect(await wait(m.s, 'live:exit')).toEqual({ reason: 'access_changed' });
-        expect((await watch(ownerSession, session)).hello.role).toBe('owner');
-        expect(await rows(`SELECT 1 FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1`, [given.id])).toHaveLength(1);
+        expect(back.body.box).toMatchObject({ ownerId: owner.userId, ownerWipePending: true, pendingAction: 'reset' });
+        // Cut with the commit: no sweep was run
+        expect(await exit).toEqual({ reason: 'access_changed' });
+        // The screen's record and its scrollback are gone, and the old container's host is off the hub
+        expect(liveHub()!.ringOf(session)).toBeNull();
+        expect(liveHub()!.stateOf(session)).toBeNull();
+        await until(() => !givenHost.socket.connected);
+        expect(liveHub()!.hostConnected(given.id)).toBe(false);
+        // Until boxd has reset the box nobody sees its terminal: not the new owner, not the old one
+        expect(await refusal(viewer(ownerSession, session))).toBe('forbidden');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
+        expect((await api.get(`/servers/${serverId}/live-terminals/${session}`).set('Cookie', ownerSession.cookie)).status).toBe(404);
+        // ...and the old container cannot come back onto the hub to replay its screen
+        await expect(connectHost(given)).rejects.toThrow('box_changed');
+        expect(await rows(`SELECT changes FROM audit_log WHERE action = 'box_owner_change' AND target_id = $1`, [given.id]))
+            .toEqual([{ changes: { name: 'beta', from: member.userId, to: owner.userId, wiped: true } }]);
+
+        // boxd resets the box (new home volume, new tokens and generation): now it is the new owner's, and empty
+        await ctx.db.query(`UPDATE agent_boxes SET pending_action = NULL, action_requested_at = NULL, owner_wipe_owed_at = NULL WHERE id = $1`, [given.id]);
+        const t = await rotateBoxTokens(ctx.db, given.id);
+        const fresh = await connectHost({ ...given, generation: t.generation, hostToken: t.hostToken, relayToken: t.relayToken, botToken: t.botToken });
+        await until(() => fresh.desired.some(d => d.sessions.length > 0));
+        const o = await watch(ownerSession, session);
+        expect(o.hello.role).toBe('owner');
+        await settle(200);
+        expect(o.events.some(e => e.event === 'live:replay')).toBe(false);
+        expect(o.text()).toBe('');
+        expect(await refusal(viewer(memberSession, session))).toBe('forbidden');
     });
 });
 

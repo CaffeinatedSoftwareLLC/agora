@@ -423,13 +423,37 @@ describe('whose box it is', () => {
     const { unmount } = renderSection();
     const select = await screen.findByLabelText('Owner of builder');
     await waitFor(() => expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual(['eve', 'ada']));
+    // It wipes the box, so it asks for the box's name first; cancelling sends nothing
+    const prompt = vi.spyOn(window, 'prompt').mockReturnValueOnce(null).mockReturnValue(' builder ');
     fireEvent.change(select, { target: { value: 'ada' } });
-    await waitFor(() => expect(patch).toHaveBeenCalledWith(`/boxes/${'B'.repeat(26)}`, { ownerId: 'ada' }));
+    expect(prompt.mock.calls[0][0]).toContain('wiped');
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.change(select, { target: { value: 'ada' } });
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(`/boxes/${'B'.repeat(26)}`, { ownerId: 'ada', confirm: 'builder' }));
     unmount();
 
     boxes = [box({ auth: 'subscription', ownerId: 'owner', ownerName: 'eve' })];
     renderSection();
     expect(await screen.findByLabelText('Owner of builder')).toBeDisabled();
+  });
+
+  it('a box with no owner says so, shows no terminal button to anyone, and one being wiped says that', async () => {
+    boxes = [box({ auth: 'api_key', ownerId: null, ownerName: null })];
+    withMembers({ canOpen: false, noOwner: true });
+    const { unmount } = renderSection();
+    const card = await screen.findByTestId('box-builder');
+    expect(within(card).getByTestId('box-no-owner-hint')).toHaveTextContent('Give it to someone, which wipes it, or delete it.');
+    expect(await within(card).findByTestId('terminal-not-yours')).toHaveTextContent('This box has no owner');
+    expect(within(card).queryByTestId('open-terminal')).not.toBeInTheDocument();
+    expect(within(card).getByLabelText('Owner of builder')).toHaveDisplayValue('No owner');
+    unmount();
+
+    boxes = [box({ auth: 'api_key', ownerId: 'owner', ownerName: 'eve', ownerWipePending: true })];
+    withMembers({ canOpen: false, wipePending: true });
+    renderSection();
+    const wiped = await screen.findByTestId('box-builder');
+    expect(within(wiped).getByTestId('box-owner-wipe')).toHaveTextContent('being wiped');
+    expect(await within(wiped).findByTestId('terminal-not-yours')).toHaveTextContent('being wiped');
   });
 
   it('a new API key box can be created for a member', async () => {

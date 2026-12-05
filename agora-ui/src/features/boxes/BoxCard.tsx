@@ -25,7 +25,8 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
 }) {
   const me = useAuthStore(s => s.user?.id);
   // A server from before boxes had owners names none: there the server owner is the owner
-  const mine = box.ownerId ? box.ownerId === me : isOwner;
+  const mine = box.ownerId === undefined ? isOwner : box.ownerId === me;
+  const noOwner = box.ownerId === null;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState<'login' | 'reset' | null>(null);
@@ -50,6 +51,14 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
   };
   const act = (action: BoxAction) => run(action, () => boxApi.action(box.id, action));
   const patch = (key: string, body: BoxPatch) => run(key, () => boxApi.update(box.id, body));
+
+  // Giving a box to someone else wipes it, so it asks for the box's name like Reset does
+  const giveTo = (ownerId: string) => {
+    const who = members.find(m => m.id === ownerId)?.username ?? 'that person';
+    const typed = window.prompt(`Give "${box.name}" to ${who}? The box is wiped first: its home folder (repos, files, shell history) and its logins are deleted for good, and what its previous owner allowed is cleared. Type the box name to go on.`);
+    if (typed === null) return;
+    void patch('owner', { ownerId, confirm: typed.trim() });
+  };
 
   const remove = () => {
     if (!confirm(`Delete box "${box.name}"? Its tokens stop working at once and its container is removed. Its home folder (logins and repos) is kept for 7 days, so you can restore it until then.`)) return;
@@ -78,7 +87,19 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
         )}
         {home && <span className="text-xs text-text-muted">· #{home.name}</span>}
         {box.ownerName && <span className="text-xs text-text-muted" data-testid="box-owner">· {mine ? 'yours' : `${box.ownerName}\u2019s`}</span>}
+        {noOwner && <span className="text-xs font-semibold text-warn" data-testid="box-no-owner">· no owner</span>}
       </div>
+      {noOwner && !deleted && (
+        <p className="mt-1 break-words text-xs text-warn" data-testid="box-no-owner-hint">
+          This box has no owner: the person it belonged to left this server or their account is closed. Nobody can open its terminals.
+          {isOwner ? ' Its requests come to you. Give it to someone, which wipes it, or delete it.' : ''}
+        </p>
+      )}
+      {box.ownerWipePending && !deleted && (
+        <p className="mt-1 break-words text-xs text-text-muted" data-testid="box-owner-wipe">
+          This box changed hands and is being wiped: a new empty home folder, no logins. Its terminals open when that is done.
+        </p>
+      )}
       {missingCli && !deleted && (
         <p className="mt-1 break-words text-xs text-danger" data-testid="box-cli-missing">{missingCli}</p>
       )}
@@ -129,8 +150,8 @@ export function BoxCard({ box, channels, isOwner, members = [], onChange }: {
               Network, repositories and resources
             </summary>
             <div className="mt-1 flex flex-col gap-3 border-t border-border pt-2">
-              {isOwner && box.ownerId && members.length > 1 && (
-                <BoxOwner box={box} members={members} busy={disabled} onSave={ownerId => void patch('owner', { ownerId })} />
+              {isOwner && box.ownerId !== undefined && members.length > 0 && (
+                <BoxOwner box={box} members={members} busy={disabled} onSave={giveTo} />
               )}
               <HomeChannel box={box} channels={channels} isOwner={isOwner} busy={disabled} onSave={id => void patch('home', { homeChannelId: id })} />
               <DomainList box={box} isOwner={isOwner} busy={disabled} onSave={allowedDomains => void patch('domains', { allowedDomains })} />
@@ -162,13 +183,13 @@ function BoxOwner({ box, members, busy, onSave }: { box: Box; members: Member[];
     <label className="flex flex-col gap-1 text-xs font-semibold text-text-muted">Owner
       <select className={INPUT} value={box.ownerId ?? ''} disabled={busy || fixed} aria-label={`Owner of ${box.name}`}
         onChange={e => { if (e.target.value && e.target.value !== box.ownerId) onSave(e.target.value); }}>
-        {!members.some(m => m.id === box.ownerId) && <option value={box.ownerId ?? ''}>{box.ownerName ?? 'Unknown'}</option>}
+        {!members.some(m => m.id === box.ownerId) && <option value={box.ownerId ?? ''}>{box.ownerId ? box.ownerName ?? 'Unknown' : 'No owner'}</option>}
         {members.map(m => <option key={m.id} value={m.id}>{m.username}</option>)}
       </select>
       <span className="font-normal">
         {fixed
           ? 'A box on a subscription login is yours: that login is your own account.'
-          : 'Only the owner opens this box\u2019s terminals and answers its requests. You keep its settings, Stop, Rebuild and Delete.'}
+          : 'Only the owner opens this box\u2019s terminals and answers its requests. You keep its settings, Stop, Rebuild and Delete. Giving it to someone else wipes its home folder and logins first.'}
       </span>
     </label>
   );

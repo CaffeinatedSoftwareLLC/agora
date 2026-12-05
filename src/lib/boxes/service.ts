@@ -171,16 +171,46 @@ export interface PatchBoxInput {
     terminalIdleMinutes?: number;
     terminalMaxHours?: number;
     terminalRateKbps?: number;
-    /** Give the box to another member (or back to the server owner). */
-    ownerId?: string;
 }
 
-export async function patchBox(db: any, box: { id: string; server_id: string; bot_id: string; auth_mode?: string }, patch: PatchBoxInput, userId: string): Promise<void> {
-    if (patch.ownerId) {
-        await requireBoxOwner(db, box.server_id, patch.ownerId, box.auth_mode ?? 'subscription');
-        // Open terminals of the person it was taken from end at their hubs' next re-check (15 seconds)
-        await db.query(`UPDATE agent_boxes SET owner_id = $2, updated_at = NOW() WHERE id = $1`, [box.id, patch.ownerId]);
-    }
+/**
+ * Give a box to another person (docs/agent-boxes.md, "Whose box it is"). Returns false when that
+ * person already is its owner (nothing changes), true when the box changed hands.
+ *
+ * A box that changes hands is wiped, always: its home folder holds the previous owner's work,
+ * shell history and logins, and its terminals their scrollback. So this is a Reset in the same
+ * transaction (a new empty home volume and new tokens on boxd's next pass), with the same typed
+ * confirmation, and `owner_wipe_owed_at` keeps every terminal of the box closed until boxd has
+ * done it (owner.ts). What the previous owner allowed goes too: approvals not used yet and the
+ * per-channel auto-allow. The caller sets gatewayAccessChanged, so open terminals end at once.
+ */
+export async function changeBoxOwner(
+    db: any,
+    box: { id: string; name: string; server_id: string; auth_mode: string; desired_state: string; current_owner_id: string | null },
+    ownerId: string, confirm: string | undefined,
+): Promise<boolean> {
+    if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
+    await requireBoxOwner(db, box.server_id, ownerId, box.auth_mode);
+    if (box.current_owner_id !== null && box.current_owner_id === ownerId.trim()) return false;
+    if (confirm !== box.name) throw new BoxError(400, 'confirm_required', 'Giving a box to someone else wipes its home folder and logins. Type the box name to do it');
+    await db.query(
+        `UPDATE agent_boxes SET owner_id = $2, owner_wipe_owed_at = NOW(), pending_action = 'reset', action_requested_at = NOW(),
+                login_state = 'none', updated_at = NOW()
+         WHERE id = $1`,
+        [box.id, ownerId]
+    );
+    await db.query(
+        `UPDATE box_login_requests SET status = 'cancelled', verification_url = NULL, user_code = NULL,
+                pasted_code_enc = NULL, pasted_code_iv = NULL, pasted_code_tag = NULL, updated_at = NOW()
+         WHERE box_id = $1 AND status IN ('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')`,
+        [box.id]
+    );
+    await db.query(`UPDATE box_edge_requests SET status = 'expired', updated_at = NOW() WHERE box_id = $1 AND status = 'allowed' AND kind IN ('push', 'pr')`, [box.id]);
+    await db.query(`DELETE FROM box_push_policies WHERE box_id = $1`, [box.id]);
+    return true;
+}
+
+export async function patchBox(db: any, box: { id: string; server_id: string; bot_id: string }, patch: PatchBoxInput, userId: string): Promise<void> {
     if (patch.homeChannelId) {
         await requireChannel(db, box.server_id, patch.homeChannelId);
         await grantChannel(db, box.bot_id, patch.homeChannelId, userId);
@@ -257,8 +287,10 @@ export async function deleteBox(db: any, box: { id: string; host_id: string; bot
 /** Restore within the grace period: boxd rebuilds it at a new generation with fresh tokens. */
 export async function restoreBox(db: any, boxId: string): Promise<void> {
     const r = await db.query(
+        // A box deleted before the wipe a change of owner owed is still owed it
         `UPDATE agent_boxes SET desired_state = 'running', deleted_at = NULL, volume_purge_after = NULL,
-                pending_action = 'rebuild', action_requested_at = NOW(), updated_at = NOW()
+                pending_action = CASE WHEN owner_wipe_owed_at IS NOT NULL THEN 'reset' ELSE 'rebuild' END,
+                action_requested_at = NOW(), owner_wipe_owed_at = CASE WHEN owner_wipe_owed_at IS NOT NULL THEN NOW() END, updated_at = NOW()
          WHERE id = $1 AND desired_state = 'deleted' AND volume_purge_after > NOW() RETURNING id`,
         [boxId]
     );

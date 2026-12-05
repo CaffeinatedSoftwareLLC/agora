@@ -47,7 +47,7 @@ async function ownedShellBox(request: FastifyRequest, db: any, record = false): 
     // "No such box" and "not your box" answer the same, so the route is not a way to find boxes
     const notFound: Out = { status: 404, body: { error: 'box_not_found' } };
     if (!box) return { refusal: notFound };
-    const mine = box.owner_id.trim() === request.userId.trim();
+    const mine = box.owner_id?.trim() === request.userId.trim();
     if (!mine && !(record && await isServerOwner(db, box.server_id.trim(), request.userId))) {
         // A member, a director, another server's owner, or this server's owner for a box they gave away asked: on the record (once a minute per
         // person and box), with no detail back
@@ -73,7 +73,10 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
                 protocol: SHELL_PROTOCOL,
                 box: { id: box.id.trim(), name: box.name, adapter: box.adapter },
                 // Only the box's owner opens its terminal; the server's owner sees this record of it
-                canOpen: box.owner_id.trim() === request.userId!.trim(),
+                canOpen: box.owner_id?.trim() === request.userId!.trim(),
+                // Why nobody can: the box has no owner, or it is being wiped after a change of owner
+                noOwner: !box.owner_id && !box.owner_wipe_owed_at,
+                wipePending: !!box.owner_wipe_owed_at,
                 // supported: the box's agora-host has spoken the terminal protocol at least once.
                 // An older box image never has: it needs its update first.
                 supported: Number(box.shell_protocol) >= SHELL_PROTOCOL,

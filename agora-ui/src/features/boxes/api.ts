@@ -40,9 +40,15 @@ export interface Box {
   imageVersion: number | null;
   loginState: BoxLoginState;
   homeChannelId: string | null;
-  /** Whose box it is: the one person who opens its terminals and decides its requests (older servers leave it out: the server owner) */
+  /**
+   * Whose box it is: the one person who opens its terminals and decides its requests. null: it has no owner (that
+   * person left or their account is gone), nobody opens its terminals and its requests go to the server owner.
+   * Older servers leave it out: the server owner.
+   */
   ownerId?: string | null;
   ownerName?: string | null;
+  /** It changed hands and is being wiped: its terminals stay closed until that is done */
+  ownerWipePending?: boolean;
   allowedDomains: string[];
   repos: string[];
   cpus: number;
@@ -90,7 +96,9 @@ export interface BoxPatch {
   memoryMb?: number;
   pids?: number;
   homeChannelId?: string;
+  /** Give the box to someone else: this wipes it, so `confirm` must be the box's name */
   ownerId?: string;
+  confirm?: string;
   terminalIdleMinutes?: number;
   terminalMaxHours?: number;
   terminalRateKbps?: number;
@@ -106,6 +114,9 @@ export interface TerminalStatus {
   running: boolean;
   /** False for the server owner looking at a box they gave to someone: they see the record, not the screen (older servers leave it out) */
   canOpen?: boolean;
+  /** Why nobody can open it: the box has no owner, or it is being wiped after a change of owner */
+  noOwner?: boolean;
+  wipePending?: boolean;
   open: { id: string; openedByName: string | null; openedAt: string; mine: boolean } | null;
   /** A run of this agent is working now: a terminal shares the box with it */
   activeRun: boolean;
