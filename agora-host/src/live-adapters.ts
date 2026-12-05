@@ -4,6 +4,7 @@ import type { Config, LocalProfile } from './config.js';
 import { childEnv, repoFreePath } from './adapters.js';
 import { BOX_ADAPTERS } from './box-adapters.js';
 import { inBox } from './box.js';
+import { opencodeLive } from './live-opencode.js';
 
 /**
  * Live terminal mode, per harness (docs/planning/live-harnesses.md). live-terminal.ts keeps one
@@ -47,6 +48,8 @@ export interface LiveContext {
     hookCommand?: string;
     /** Continue the session's conversation (it has started before) instead of beginning it */
     resume: boolean;
+    /** The host's log: a fixed code and at most a number. Never a secret, a URL or text from the CLI. */
+    log?(code: string): void;
 }
 
 /**
@@ -268,6 +271,7 @@ export const claudeLive: LiveAdapter = {
 /** The harnesses that have a live terminal mode. src/lib/boxes/adapters.ts (`live`) is its twin on the server. */
 export const LIVE_ADAPTERS: Readonly<Record<string, LiveAdapter>> = {
     claude: claudeLive,
+    opencode: opencodeLive,
 };
 
 export function liveAdapterFor(adapter: string): LiveAdapter | null {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useChannelStore } from '../../stores/channelStore';
 import { useMessageStore } from '../../stores/messageStore';
 import { useThreadStore } from '../../stores/threadStore';
@@ -42,6 +42,17 @@ describe('live terminal link in the session sheet', () => {
     const link = await openSheet();
     expect(link).toHaveAttribute('href', `/live-terminal/SRV/${SID}`);
     expect(link).toHaveTextContent("Open the agent's terminal");
+  });
+
+  it('says that token budgets need per-wake runs only for a harness whose tokens are not measured', async () => {
+    post.mockResolvedValue({ sessions: [session({ tokensMeasured: false })] });
+    await openSheet();
+    expect(screen.getByTestId('live-terminal-panel')).toHaveTextContent('Token budgets need per-wake runs.');
+    cleanup();
+    post.mockResolvedValue({ sessions: [session({ tokensMeasured: true, tokensUsed: 2050, adapter: 'opencode' })] });
+    await openSheet();
+    expect(screen.getByTestId('live-terminal-panel')).not.toHaveTextContent('Token budgets need per-wake runs.');
+    expect(screen.getByTestId('live-terminal-panel')).toHaveTextContent('Its token use is counted, and its token limit applies.');
   });
 
   it('stays, and becomes the way to answer, when the agent starts waiting on the owner', async () => {

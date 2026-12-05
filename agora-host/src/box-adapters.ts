@@ -139,6 +139,8 @@ export const BOX_ADAPTERS = {
         noProxy: ['localhost', '127.0.0.1', '::1'],
         // Its permission config allows everything but web search (adapters.ts opencodeConfig)
         yeet: { args: [], noOpenWeb: [], acpAllowAll: true },
+        // Live terminal mode: the terminal UI's own local server takes the message and reports state and tokens (live-opencode.ts)
+        live: { delivery: 'host', tokens: true, unset: [], env: {} },
         // XDG_CONFIG_HOME is <state>/config (adapters.ts): opencode's global rules file
         state: { rulesFile: 'config/opencode/AGENTS.md', files: {} },
     },

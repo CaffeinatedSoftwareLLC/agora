@@ -134,7 +134,8 @@ export const BOX_ADAPTER_REGISTRY = {
         telemetry: [
             { domain: 'opncd.ai', what: 'session sharing (off: `share: "disabled"`, `OPENCODE_DISABLE_SHARE`)' },
         ],
-        live: null,
+        // Its terminal UI is also a local server: the host posts the message to it and reads its events (agora-host live-opencode.ts)
+        live: { delivery: 'host', tokens: true },
     },
     omp: {
         label: 'oh-my-pi',

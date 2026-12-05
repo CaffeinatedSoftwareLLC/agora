@@ -30,7 +30,13 @@ const NOTE_TEXT: Record<string, string> = {
   wake_limit: 'The wake limit was reached: new messages are held.',
   turn_limit: 'A turn passed its run-time limit and was interrupted.',
 };
-export const liveNoteText = (note: string | null | undefined) => (note && NOTE_TEXT[note]) || null;
+/** The same two notes for a harness the box's host hands messages to (boxRules `live.delivery: 'host'`): no Claude Code, no Channel */
+const HOST_NOTE_TEXT: Record<string, string> = {
+  channel_unavailable: 'Its box is not connected to Agora, so chat messages cannot reach it. They are not typed into this terminal.',
+  channel_refused: 'Chat messages are not reaching this agent: its program did not take the message Agora handed to it. Messages are kept and no wake is counted. Look for the reason above, answer a prompt if one is showing, then type /exit: the CLI starts again and Agora tries the messages again.',
+};
+export const liveNoteText = (note: string | null | undefined, delivery?: 'mcp' | 'host' | null) =>
+  (note && ((delivery === 'host' && HOST_NOTE_TEXT[note]) || NOTE_TEXT[note])) || null;
 
 /** Why the page was disconnected, as the hub names it. */
 const EXIT_TEXT: Record<string, string> = {
@@ -65,4 +71,6 @@ export interface LiveInfo {
   role: 'owner' | 'watcher'; canType: boolean;
   state: LiveState; note: string | null; controlsBy: string | null; held: boolean;
   hostConnected: boolean; needsUpdate: boolean; tokensMeasured: boolean; wakesUsed: number;
+  /** The harness, and how messages reach its CLI (a server from before these fields sends neither) */
+  adapter?: string; delivery?: 'mcp' | 'host';
 }

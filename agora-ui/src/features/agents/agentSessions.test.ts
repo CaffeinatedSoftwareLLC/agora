@@ -32,6 +32,18 @@ describe('live terminal sessions', () => {
     expect(liveStateText({ liveState: 'stopped', liveNote: 'not_supported' })).toContain('has no live terminal mode in the version its box runs');
     expect(liveNoteText('not_supported')).toContain('Rebuild the box');
   });
+  it('name the harness’s own way in: Claude Code’s Channel, or the program the host hands messages to', () => {
+    const claude = liveStateText({ liveState: 'idle', liveNote: 'channel_refused', adapter: 'claude' });
+    expect(claude).toContain('Claude Code did not accept the Agora Channel');
+    const opencode = liveStateText({ liveState: 'idle', liveNote: 'channel_refused', adapter: 'opencode' });
+    expect(opencode).toContain('its program did not take the message Agora handed to it');
+    expect(opencode).not.toMatch(/Claude Code|Channel/);
+    expect(liveStateText({ liveState: 'idle', liveNote: 'channel_unavailable', adapter: 'opencode' })).not.toMatch(/Claude Code|Channel/);
+    expect(liveNoteText('channel_refused', 'host')).not.toMatch(/Claude Code|Channel/);
+    expect(liveNoteText('channel_refused', 'mcp')).toContain('Claude Code');
+    expect(liveNoteText('channel_refused')).toContain('Claude Code');
+    expect(liveNoteText('wake_limit', 'host')).toBe('The wake limit was reached: new messages are held.');
+  });
   it('do not also show a second, dashed chip for the agent own CLI', () => {
     const terminal = s({ id: 't', kind: 'terminal', botId: 'B'.repeat(26), profile: 'cc', botUsername: 'cc' });
     const present = [{ userId: 'B'.repeat(26), username: 'cc', status: 'listening' as const, mode: 'channel' as const }];
