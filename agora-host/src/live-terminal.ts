@@ -36,10 +36,11 @@ import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-s
  *
  * Whether the Channel really carries is reported too, because agora-mcp cannot know: it writes a push
  * to the CLI and a CLI that refused the Channel drops it in silence. `live:receipt` goes out when the
- * CLI took a pushed message (UserPromptSubmit names it), and also when a tool call or a Stop arrives
- * with no prompt before it (a turn nothing was typed for). The one exception to "no screen scraping":
+ * CLI took a pushed message (UserPromptSubmit names it), and also, without an id, when a tool call arrives
+ * with no prompt before it (a turn nothing was typed for; a bare Stop is not such a sign). The one exception to "no screen scraping":
  * the CLI's own refusal line at start-up ("Channels are not currently available", the development-
- * channels flag "ignored") is looked for in the first screens of each start, and reported as the note
+ * channels flag "ignored") is looked for in the first screens of each start (until the first prompt, a few
+ * seconds after SessionStart, or 64 KiB, whichever comes first), and reported as the note
  * `channel_refused`. Agora then stops pushing and says so (src/lib/boxes/live-hub.ts).
  */
 
@@ -54,6 +55,8 @@ type HookEvent = typeof HOOK_EVENTS[number];
 export const HOOK_COMMAND = '/opt/agora/agora-live-hook';
 /** How much of each start's output is searched for the CLI's refusal of the Channel */
 export const REFUSAL_SCAN_BYTES = 64 * 1024;
+/** ...and for how long after the CLI said it started (its SessionStart hook): the refusal is printed at start-up, and what a session shows later (a resumed conversation, a file) may quote it */
+export const REFUSAL_SCAN_AFTER_START_MS = 5_000;
 const ANSI = /\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[@-Z\\-_]/g;
 /**
  * Does this start-up output hold Claude Code's refusal of a development Channel? Escape sequences and all
@@ -109,6 +112,8 @@ export interface LiveOptions {
     hookCommand?: string;
     /** Tests: skip the Unix socket the hooks talk to (events are fed with hook()) */
     hookSocket?: boolean;
+    /** How long after SessionStart the start-up output is still searched for the CLI's refusal of the Channel */
+    refusalScanAfterStartMs?: number;
 }
 
 const defaultTimer = (fn: () => void, ms: number) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; };
@@ -206,6 +211,8 @@ class LiveRun {
     channelRefused = false;
     /** The start-up output still being searched for that (null: no longer looking) */
     scan: string | null = null;
+    /** The scan ends at this time (ms), set when the CLI said it started */
+    scanUntil: number | null = null;
     constructor(public spec: LiveSpec) {}
 }
 
@@ -391,6 +398,7 @@ export class LiveManager {
         r.pty = pty;
         r.channelRefused = false;
         r.scan = '';
+        r.scanUntil = null;
         pty.onData(d => {
             r.ring.push(Buffer.from(d));
             this.send('live:output', { sessionId: r.spec.sessionId, data: Buffer.from(d) });
@@ -417,6 +425,7 @@ export class LiveManager {
 
     /** The first screens of a start, searched for the CLI's own refusal of the Channel (never sent anywhere, never logged). */
     private scanForRefusal(r: LiveRun, d: Buffer): void {
+        if (r.scanUntil !== null && Date.now() > r.scanUntil) { r.scan = null; return; }
         r.scan = (r.scan ?? '') + d.toString('latin1');
         if (channelRefused(r.scan)) {
             r.scan = null;
@@ -480,6 +489,8 @@ export class LiveManager {
             case 'SessionStart':
                 r.confirmed = true; r.confirmedThisRun = true; r.fastFailures = 0; r.restarts = 0;
                 r.startupTimer?.cancel();
+                // The start-up screens are nearly over: what the session shows after them is not searched
+                if (r.scan !== null && r.scanUntil === null) r.scanUntil = Date.now() + (this.o.refusalScanAfterStartMs ?? REFUSAL_SCAN_AFTER_START_MS);
                 await this.rememberConfirmed(r);
                 if (!r.turnOpen) this.setState(r, 'idle', null);
                 break;
@@ -488,8 +499,10 @@ export class LiveManager {
                 r.startupTimer?.cancel();
                 // A prompt that arrived as an Agora Channel push names its message; anything else was typed
                 const messageId = channelMessageId(payload?.prompt);
-                // The CLI took a pushed message: the proof that its Channel carries. (A CLI that takes messages has not refused the Channel.)
-                if (messageId) { r.scan = null; this.send('live:receipt', { sessionId: id, messageId }); }
+                // A turn has begun: from here the screen is the conversation, and is not searched for the start-up refusal
+                r.scan = null;
+                // The CLI took a pushed message: the proof that its Channel carries
+                if (messageId) this.send('live:receipt', { sessionId: id, messageId });
                 if (r.turnOpen) await this.endTurn(r, 'interrupted');
                 r.turnOpen = true;
                 this.setState(r, 'working', null);
@@ -516,8 +529,7 @@ export class LiveManager {
                 if (payload?.notification_type === 'permission_prompt' || payload?.notification_type === 'elicitation_dialog') this.setState(r, 'waiting', 'notification');
                 break;
             case 'Stop':
-                // The end of a turn that never reported its start: still a sign the CLI ran one
-                if (!r.turnOpen) this.send('live:receipt', { sessionId: id });
+                // (A Stop with no turn open proves nothing: the CLI fires it at start-up, on a resume and after a slash command.)
                 await this.endTurn(r, 'stop_hook');
                 this.setState(r, 'idle', null);
                 break;

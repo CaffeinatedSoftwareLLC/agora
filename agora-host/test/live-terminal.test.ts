@@ -230,14 +230,51 @@ describe('whether the Channel really carries', () => {
         expect(m.stateOf(SID)?.state).toBe('idle');
     });
 
-    it('a Stop with no turn open is reported as an unnamed receipt', async () => {
+    it('a Stop with no turn open proves nothing (start-up, a resume, a slash command fire one): no receipt', async () => {
         const { m, t } = setup();
         t.fire('live:desired', { sessions: [spec()] });
         await flush();
+        await m.hook(SID, 'Stop', {});
         await m.hook(SID, 'SessionStart', {});
         await m.hook(SID, 'Stop', {});
-        expect(t.of('live:receipt')).toEqual([{ sessionId: SID }]);
+        expect(t.of('live:receipt')).toEqual([]);
         expect(t.of('live:turn')).toEqual([]);
+    });
+
+    it('the refusal is looked for only at start-up: not after any prompt, and not once the start is a few seconds old', async () => {
+        // After a prompt the owner typed, the screen is the conversation (a resumed one may quote the very line)
+        const a = setup();
+        a.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await a.m.hook(SID, 'SessionStart', {});
+        await a.m.hook(SID, 'UserPromptSubmit', { prompt: 'what does this error mean' });
+        a.ptys[0].data(Buffer.from('Channels are not currently available'));
+        await a.m.hook(SID, 'Stop', {});
+        expect(a.m.stateOf(SID)).toEqual({ state: 'idle', note: null });
+        expect(a.logs).not.toContain('live_channel_refused');
+
+        // Past the window after SessionStart (here: none), a file or a resumed conversation shown on screen is not searched
+        const b = new LiveManager({
+            config: cfg(), runtimeDir: dir, hookSocket: false, log: () => {}, refusalScanAfterStartMs: -1,
+            spawnPty: () => { const p = new FakePty(); bPtys.push(p); return p; },
+            workspace: async () => ({ cwd: dir, branch: 'b' }), readHead: async () => ({ branch: 'b', sha: SHA1 }),
+            setTimer: () => ({ cancel() {} }),
+        });
+        const bPtys: FakePty[] = [];
+        const bt = new FakeTransport();
+        b.attach(bt);
+        bt.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        await b.hook(SID, 'SessionStart', {});
+        bPtys[0].data(Buffer.from('docs/planning/live-terminals.md: "Channels are not currently available"'));
+        expect(b.stateOf(SID)).toEqual({ state: 'idle', note: null });
+        // ...while before SessionStart it is
+        const c = setup();
+        c.t.fire('live:desired', { sessions: [spec()] });
+        await flush();
+        c.ptys[0].data(Buffer.from('Channels are not currently available'));
+        await c.m.hook(SID, 'SessionStart', {});
+        expect(c.m.stateOf(SID)).toEqual({ state: 'idle', note: 'channel_refused' });
     });
 
     it('recognises the refusal lines through colour codes, cursor moves and line wraps, and nothing else', () => {

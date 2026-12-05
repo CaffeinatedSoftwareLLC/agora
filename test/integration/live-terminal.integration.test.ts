@@ -523,31 +523,39 @@ describe('delivery: the server routes, the Channel carries', () => {
         const second = await postAs(owner, '@alpha two');
         await settle(500);
         expect(await wakes()).toBe(0);
-        const a = await channelSocket();
-        await until(() => a.deliveries.length === 2);
-        expect(a.deliveries.map(x => x.message.id.trim())).toEqual([first, second]);
-        // The CLI restarts before acknowledging: a new connection gets both again, in order
+        // The first connection's CLI goes away before it takes anything
+        const a = await channelSocket([sessionId], { confirm: false });
+        await until(() => a.deliveries.length === 1);
+        expect(a.deliveries[0].message.id.trim()).toBe(first);
         a.s.disconnect();
         await settle(300);
+        expect(await wakes()).toBe(0);
+        // A new connection gets both, in order, each counted once
         const b = await channelSocket();
         await until(() => b.deliveries.length === 2);
         expect(b.deliveries.map(x => x.message.id.trim())).toEqual([first, second]);
-        expect(await wakes()).toBe(2);
-        b.s.emit('LiveAck', { sessionId, messageId: first });
-        b.s.emit('LiveAck', { sessionId, messageId: second });
+        await until(async () => await wakes() === 2);
         await until(async () => (await rows(`SELECT 1 FROM agent_inbox WHERE session_id = $1 AND reason <> 'command' AND acked_at IS NULL`, [sessionId])).length === 0);
         const c = await channelSocket();
-        await settle(500);
+        await settle(900);
         expect(c.deliveries).toEqual([]);
+        expect(await wakes()).toBe(2);
     });
 
-    test('a message not acknowledged within the bound is sent again, and one that waits too long is said in the channel once', async () => {
-        const a = await channelSocket();
+    test('a message neither acknowledged nor taken within the bound is sent again, and one that waits too long is said in the channel once', async () => {
+        const a = await channelSocket([sessionId], { confirm: false });
+        // The first message of a start: sent again while nobody answers for it, and no wake yet
         const id = await postAs(owner, '@alpha ping');
         await until(() => a.deliveries.length >= 2, 4000);
         expect(a.deliveries.every(x => x.message.id.trim() === id)).toBe(true);
+        expect(await wakes()).toBe(0);
+        hostSays('live:receipt', { messageId: id });
         await until(async () => await wakes() === 1);
-        await ctx.db.query(`UPDATE agent_inbox SET created_at = NOW() - interval '1 hour' WHERE message_id = $1`, [id]);
+        // A later message of a proven Channel: counted at its push, once, however often it is sent again
+        const next = await postAs(owner, '@alpha pong');
+        await until(() => a.deliveries.filter(x => x.message.id.trim() === next).length >= 2, 4000);
+        expect(await wakes()).toBe(2);
+        await ctx.db.query(`UPDATE agent_inbox SET created_at = NOW() - interval '1 hour' WHERE message_id = $1`, [next]);
         await liveHub()!.sweep();
         await liveHub()!.sweep();
         await until(async () => (await notices('%could not be delivered%')).length === 1);
@@ -764,6 +772,118 @@ describe('a push is not a delivery until the CLI took one', () => {
         hostSays('live:turn', { phase: 'start', messageId: first, branch: 'b', sha: SHA1 });
         await until(() => ch.deliveries.length === 2);
         await until(async () => await wakes() === 2);
+    });
+
+    test('a message the CLI took is finished with, even if agora-mcp never acknowledged it: it is not pushed again', async () => {
+        const a = await channelSocket([sessionId], { confirm: false });
+        const first = await postAs(owner, '@alpha one');
+        await until(() => a.deliveries.length === 1);
+        hostSays('live:receipt', { messageId: first });
+        await until(async () => (await inbox(first)).acked_at !== null);
+        // agora-mcp goes away before its LiveAck, and comes back (which sends again whatever is not finished)
+        a.s.disconnect();
+        await settle(300);
+        const b = await channelSocket([sessionId], { confirm: false });
+        await settle(1200);
+        expect(b.deliveries).toEqual([]);
+        expect(await wakes()).toBe(1);
+        // The same for a later message of a proven Channel
+        const second = await postAs(owner, '@alpha two');
+        await until(() => b.deliveries.length === 1);
+        hostSays('live:receipt', { messageId: second });
+        await until(async () => (await inbox(second)).acked_at !== null);
+        await settle(1000);
+        expect(b.deliveries).toHaveLength(1);
+        expect(await wakes()).toBe(2);
+    });
+
+    test('a probe going back in line is not overtaken by the message after it, however slow the database is', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        const first = await postAs(owner, '@alpha one');
+        const second = await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        ch.s.emit('LiveAck', { sessionId, messageId: first });
+        await until(async () => (await inbox(first)).acked_at !== null);
+        // The row's reset is held up: until it commits, the first message still looks delivered
+        const hub = liveHub() as any;
+        const real = hub.db.query.bind(hub.db);
+        hub.db.query = (text: any, ...rest: any[]) => typeof text === 'string' && text.includes('SET acked_at = NULL, live_sent_at = NULL')
+            ? new Promise(r => setTimeout(r, 900)).then(() => real(text, ...rest)) : real(text, ...rest);
+        try {
+            // The CLI starts again without having taken it
+            hostSays('live:state', { state: 'restarting', note: 'exited' });
+            hostSays('live:state', { state: 'idle', note: null });
+            await until(() => liveHub()!.stateOf(sessionId)!.state === 'idle');
+            for (let i = 0; i < 5; i++) { await liveHub()!.dispatch(); await settle(100); }
+            // Nothing went out while the reset was pending: not the second one ahead of the first
+            expect(ch.deliveries).toHaveLength(1);
+            await until(() => ch.deliveries.length === 2, 6000);
+            expect(ch.deliveries[1].message.id.trim()).toBe(first);
+        } finally { hub.db.query = real; }
+        hostSays('live:receipt', { messageId: first });
+        await until(() => ch.deliveries.length === 3);
+        expect(ch.deliveries[2].message.id.trim()).toBe(second);
+    });
+
+    test('while the owner has the keyboard, activity with no message id does not prove the Channel', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        const o = await watch(ownerSession, sessionId);
+        const first = await postAs(owner, '@alpha one');
+        await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        o.s.emit('live:take', { ack: true });
+        await wait(o.s, 'live:taken');
+        o.s.emit('live:input', 'ls\r');
+        await until(() => liveHub()!.isHeld(botOf()));
+        // The owner's own command makes the CLI call a tool: not a sign that the pushed message was taken
+        hostSays('live:receipt', {});
+        await settle(300);
+        o.s.disconnect();
+        await until(() => !liveHub()!.isHeld(botOf()));
+        await settle(900);
+        expect(await wakes()).toBe(0);
+        expect(ch.deliveries.every(d => d.message.id.trim() === first)).toBe(true);
+    });
+
+    test('a message id from an earlier start of the CLI does not make a broken new start look healthy', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        hostSays('live:state', { state: 'idle', note: null });
+        const old = await postAs(owner, '@alpha from the first start');
+        await until(() => ch.deliveries.length === 1);
+        hostSays('live:receipt', { messageId: old });
+        await until(async () => await wakes() === 1);
+        // A new start, whose Channel does not carry
+        hostSays('live:state', { state: 'restarting', note: 'exited' });
+        hostSays('live:state', { state: 'idle', note: null });
+        const lost = await postAs(owner, '@alpha to the second start');
+        await until(() => ch.deliveries.some(d => d.message.id.trim() === lost));
+        // Before the probe has timed out, and after: the old id answers nothing
+        hostSays('live:receipt', { messageId: old });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === 'channel_refused', 6000);
+        hostSays('live:receipt', { messageId: old });
+        hostSays('live:turn', { phase: 'start', messageId: old, branch: 'b', sha: SHA1 });
+        await settle(600);
+        expect(liveHub()!.stateOf(sessionId)!.note).toBe('channel_refused');
+        expect(await wakes()).toBe(1);
+        expect(await inbox(lost)).toMatchObject({ acked_at: null, live_wake_counted: false });
+    });
+
+    test('a probe the CLI took is counted even if the wake limit was reached between its push and its receipt; further messages are then held', async () => {
+        const ch = await channelSocket([sessionId], { confirm: false });
+        await api.patch(`/servers/${serverId}/agent-profiles/${box.profileId}`).set(owner.auth).send({ wakeBudget: 1 });
+        const first = await postAs(owner, '@alpha one');
+        const second = await postAs(owner, '@alpha two');
+        await until(() => ch.deliveries.length === 1);
+        // Reached meanwhile (another of its sessions' wakes, a lowered limit)
+        await ctx.db.query(`UPDATE agent_sessions SET wakes_used = 1 WHERE id = $1`, [sessionId]);
+        hostSays('live:receipt', { messageId: first });
+        await until(async () => await wakes() === 2);
+        expect(await inbox(first)).toMatchObject({ live_wake_counted: true });
+        expect((await inbox(first)).acked_at).not.toBeNull();
+        await until(() => liveHub()!.isHeld(botOf()));
+        await until(async () => (await notices('%wake limit%')).length === 1);
+        await settle(600);
+        expect(ch.deliveries.some(d => d.message.id.trim() === second)).toBe(false);
     });
 
     test('a box\'s own CLI gets no second, empty session beside its live one', async () => {
