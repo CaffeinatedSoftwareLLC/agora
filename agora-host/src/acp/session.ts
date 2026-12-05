@@ -202,11 +202,21 @@ function classify(err: unknown): AcpFailure {
  * Under allowAll (a box), whether the adapter still refuses this request (box-adapters.ts
  * acpDeny): a tool named in its list, a call of a listed ACP kind, or anything that reads as a
  * web search or fetch.
+ *
+ * A real permission request often carries no tool name (Gemini CLI sends `{ toolCallId, title,
+ * kind, rawInput }`), and a web search then has the kind "search", the same as a local grep. So
+ * two more signs are read: the call ID, which Gemini builds as `<tool name>-<number>`
+ * (`google_web_search-1733…`), against the same list of names; and a "search" whose title says
+ * it searches the web. A local search (`grep_search-…`, "Searching for …") matches neither.
  */
-export function refusedInBox(call: ToolCallInfo, except: AcpPlan['allowAllExcept']): boolean {
+export function refusedInBox(call: ToolCallInfo, except: AcpPlan['allowAllExcept'], toolCallId?: string | null): boolean {
     if (!except) return false;
     const names = [call.name, call.title].filter((n): n is string => typeof n === 'string').map(n => n.trim().toLowerCase());
+    const id = typeof toolCallId === 'string' ? toolCallId.trim().toLowerCase() : '';
+    const title = typeof call.title === 'string' ? call.title.trim().toLowerCase() : '';
     return (!!call.kind && except.kinds.includes(call.kind)) || names.some(n => except.names.includes(n))
+        || (!!id && except.names.some(n => id === n || id.startsWith(`${n}-`)))
+        || (call.kind === 'search' && title.startsWith('searching the web'))
         || ['WebSearch', 'WebFetch'].includes((ruleForCall(call) ?? '').replace(/\(.*$/, ''));
 }
 
@@ -309,7 +319,7 @@ export function startAcp(launch: Launch & { acp: AcpPlan }): RunningChild {
         // In a box the box is the sandbox: nothing is denied (adapters.ts prepare sets it only there)
         // but the adapter's exceptions, tools that would reach the open web around the edge
         if (plan.allowAll) {
-            const refused = refusedInBox(call, plan.allowAllExcept);
+            const refused = refusedInBox(call, plan.allowAllExcept, p.data.toolCall.toolCallId);
             if (refused) step = 'Denied a web tool: a box reaches the web only through its edge';
             return { outcome: outcome(p.data.options, !refused) };
         }

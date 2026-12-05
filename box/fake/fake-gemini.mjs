@@ -11,7 +11,8 @@
 //   tools and no reply;
 // - its policy file decides each tool call: a tool under a "deny" rule is never called, one under
 //   an "allow" rule runs without asking, anything else asks the client. A turn tries a shell
-//   command, Google Search and a web fetch.
+//   command, a local search, Google Search and a web fetch. A permission request carries the call's
+//   ID, title and kind and no tool name, as the real one's does.
 //
 // Every call records its arguments, the names (never values) of its environment variables, the
 // policy file's text and the answers it got in <GEMINI_CLI_HOME>/.fake-last-call.json, so
@@ -90,6 +91,7 @@ async function prompt(id, { sessionId }) {
     if (!authenticated) return fail(id, { code: -32000, message: 'Authentication required' });
     const calls = [
         { tool: 'run_shell_command', kind: 'execute', title: 'git status', rawInput: { command: 'git status' } },
+        { tool: 'grep_search', kind: 'search', title: 'Searching for "agora" in the workspace', rawInput: { pattern: 'agora' } },
         { tool: 'google_web_search', kind: 'search', title: 'Searching the web for: "agora"', rawInput: { query: 'agora' } },
         { tool: 'web_fetch', kind: 'fetch', title: 'Fetching https://example.com/', rawInput: { prompt: 'https://example.com/' } },
     ];
@@ -97,7 +99,8 @@ async function prompt(id, { sessionId }) {
         const decision = decide(c.tool);
         // A denied tool is not offered to the model: it is never called
         if (decision === 'deny') { seen.calls.push({ tool: c.tool, outcome: 'denied' }); record(); continue; }
-        const toolCallId = `call-${n}`;
+        // As the real CLI builds it: the tool's name, a dash and a number. The request below carries no tool name.
+        const toolCallId = `${c.tool}-${Date.now()}-${n}`;
         update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: c.title, kind: c.kind, status: 'pending', rawInput: c.rawInput });
         let ran = decision === 'allow', outcome = 'auto';
         if (decision === 'ask') {

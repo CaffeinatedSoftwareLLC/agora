@@ -451,7 +451,8 @@ describe('Gemini CLI in a box', () => {
         expect(call.policy).toBe(geminiBoxPolicy());
         expect(call.authMethod).toBe('gemini-api-key');
         // The shell call ran without a question; Google Search and web fetch were never offered
-        expect(call.calls).toEqual([{ tool: 'run_shell_command', outcome: 'auto' }, { tool: 'google_web_search', outcome: 'denied' }, { tool: 'web_fetch', outcome: 'denied' }]);
+        expect(call.calls).toEqual([{ tool: 'run_shell_command', outcome: 'auto' }, { tool: 'grep_search', outcome: 'auto' },
+            { tool: 'google_web_search', outcome: 'denied' }, { tool: 'web_fetch', outcome: 'denied' }]);
         expect(call.answers).toEqual([]);
         expect(call.envNames).toContain('GEMINI_API_KEY');
         expect(call.envNames).toContain('GEMINI_CLI_TRUST_WORKSPACE');
@@ -461,11 +462,37 @@ describe('Gemini CLI in a box', () => {
     });
     it('the host still refuses a web tool Gemini asks for, were the policy not to hold', () => {
         const except = { names: [...BOX_ADAPTERS.gemini.yeet.acpDeny.names], kinds: [...BOX_ADAPTERS.gemini.yeet.acpDeny.kinds] };
+        // As the real CLI asks: the call's ID, title and kind, and no tool name
+        expect(refusedInBox({ title: 'Searching the web for: "agora"', kind: 'search' }, except, 'google_web_search-1733356800000-1')).toBe(true);
+        expect(refusedInBox({ title: 'Some other title', kind: 'search' }, except, 'google_web_search-1733356800000-1')).toBe(true);
+        expect(refusedInBox({ title: 'Searching the web for: "agora"', kind: 'search' }, except, 'call-7')).toBe(true);
+        expect(refusedInBox({ title: 'Processing URLs and instructions from prompt', kind: 'other' }, except, 'web_fetch-1733356800000-2')).toBe(true);
+        expect(refusedInBox({ title: 'Fetching https://example.com/', kind: 'fetch' }, except, 'call-8')).toBe(true);
+        // A local search has the kind "search" too and stays allowed, as do the shell and edits
+        expect(refusedInBox({ title: 'Searching for "agora" in the workspace', kind: 'search' }, except, 'grep_search-1733356800000-3')).toBe(false);
+        expect(refusedInBox({ title: "'**/*.ts'", kind: 'search' }, except, 'glob-1733356800000-4')).toBe(false);
+        expect(refusedInBox({ title: 'git status', kind: 'execute' }, except, 'run_shell_command-1733356800000-5')).toBe(false);
+        // A call ID that merely contains a name is not that tool
+        expect(refusedInBox({ title: 'x', kind: 'search' }, except, 'my_google_web_search-1')).toBe(false);
+        expect(refusedInBox({ title: 'x', kind: 'execute' }, except, 'web_fetcher-1')).toBe(false);
+        // A named call, as other agents send it, is refused as before
         expect(refusedInBox({ name: 'web_fetch', title: 'Fetching https://example.com/', kind: 'fetch' }, except)).toBe(true);
-        expect(refusedInBox({ name: 'google_web_search', title: 'Searching the web for: "x"', kind: 'search' }, except)).toBe(true);
-        expect(refusedInBox({ title: 'git status', kind: 'execute' }, except)).toBe(false);
-        // A local search (grep, glob) has the kind "search" too and is not refused
-        expect(refusedInBox({ name: 'grep_search', title: 'grep foo', kind: 'search' }, except)).toBe(false);
+    });
+    it('a turn where Gemini has no policy file: the host allows the shell and the local search and refuses both web tools by their call IDs', async () => {
+        enterBox();
+        process.env.AGORA_HOST_TOKEN = HOST_TOKEN;
+        const { c, delivery } = await geminiSetup([FAKE_GEMINI, '--acp']);
+        await mkdir(c.profiles.builder.stateDir, { recursive: true });
+        const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        // Take the policy file away, as if the CLI ignored it: every call now asks the host
+        const at = launch.args.indexOf('--policy');
+        launch.args.splice(at, 2);
+        const result = await new ProcessRunner().start(launch).result;
+        expect(result).toMatchObject({ success: true, summary: 'fake gemini turn' });
+        const call = JSON.parse(await readFile(join(c.profiles.builder.stateDir, '.fake-last-call.json'), 'utf8'));
+        expect(call.policy).toBeNull();
+        expect(call.calls).toEqual([{ tool: 'run_shell_command', outcome: 'asked:proceed_once' }, { tool: 'grep_search', outcome: 'asked:proceed_once' },
+            { tool: 'google_web_search', outcome: 'asked:cancel' }, { tool: 'web_fetch', outcome: 'asked:cancel' }]);
     });
 });
 
