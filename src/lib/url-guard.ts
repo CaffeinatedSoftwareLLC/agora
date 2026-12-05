@@ -12,17 +12,21 @@ import { BlockList, isIP } from 'node:net';
  */
 
 const PRIVATE = new BlockList();
-PRIVATE.addSubnet('0.0.0.0', 8, 'ipv4');
-PRIVATE.addSubnet('10.0.0.0', 8, 'ipv4');
-PRIVATE.addSubnet('100.64.0.0', 10, 'ipv4');   // CGNAT
-PRIVATE.addSubnet('127.0.0.0', 8, 'ipv4');
-PRIVATE.addSubnet('169.254.0.0', 16, 'ipv4');  // link-local incl. cloud metadata
-PRIVATE.addSubnet('172.16.0.0', 12, 'ipv4');
-PRIVATE.addSubnet('192.168.0.0', 16, 'ipv4');
-PRIVATE.addSubnet('::', 128, 'ipv6');
-PRIVATE.addSubnet('::1', 128, 'ipv6');
-PRIVATE.addSubnet('fc00::', 7, 'ipv6');        // unique local
-PRIVATE.addSubnet('fe80::', 10, 'ipv6');       // link-local
+for (const [ip, bits] of [
+    ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+    ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+    ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+    ['224.0.0.0', 3],
+] as const) PRIVATE.addSubnet(ip, bits, 'ipv4');
+
+// Permit only global IPv6 unicast (2000::/3), excluding special-purpose ranges inside it.
+// This rejects ::/128, ::1/128, ::ffff:0:0/96, 64:ff9b::/96, fc00::/7, fe80::/10, ff00::/8, etc.
+const GLOBAL_V6 = new BlockList();
+GLOBAL_V6.addSubnet('2000::', 3, 'ipv6');
+PRIVATE.addSubnet('2001::', 23, 'ipv6');
+PRIVATE.addSubnet('2002::', 16, 'ipv6');
+PRIVATE.addSubnet('2001:db8::', 32, 'ipv6');
+PRIVATE.addSubnet('3fff::', 20, 'ipv6');
 
 export function isPrivateAddress(address: string): boolean {
     const family = isIP(address);
@@ -30,7 +34,7 @@ export function isPrivateAddress(address: string): boolean {
     if (family === 6) {
         const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
         if (mapped) return PRIVATE.check(mapped[1], 'ipv4');
-        return PRIVATE.check(address, 'ipv6');
+        return !GLOBAL_V6.check(address, 'ipv6') || PRIVATE.check(address, 'ipv6');
     }
     return true; // not an IP: treat as unsafe
 }
@@ -52,6 +56,9 @@ export async function checkBaseUrl(
     }
     if (url.username || url.password) {
         return { ok: false, error: 'base_url must not contain credentials' };
+    }
+    if (url.search || url.hash) {
+        return { ok: false, error: 'base_url must not contain query parameters or fragments' };
     }
     if (opts.allowPrivate) return { ok: true, url: url.toString() };
 

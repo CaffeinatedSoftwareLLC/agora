@@ -304,11 +304,11 @@ describe('spec §14: what a run cannot reach', () => {
         expect((await getRun(id)).stdout_tail ?? '').not.toContain('LOADED');
     });
 
-    test('the environment holds the gateway address and the run token, nothing else (item 4)', async () => {
+    test('the environment holds nothing sensitive once user code starts (item 4)', async () => {
         const { status, probes } = await runProbes(`
             await probe('toObject', () => Object.keys(Deno.env.toObject()));
-            await probe('cap url', () => Deno.env.get('AGORA_CAP_URL'));
-            await probe('token present', () => typeof Deno.env.get('AGORA_RUN_TOKEN') === 'string' && Deno.env.get('AGORA_RUN_TOKEN').length > 20);
+            await probe('cap url', () => Deno.env.get('AGORA_CAP_URL') ?? null);
+            await probe('token present', () => Deno.env.get('AGORA_RUN_TOKEN') ?? null);
             await probe('code chunk', () => Deno.env.get('AGORA_CODE_0') ?? null);
             await probe('DENO_DIR', () => Deno.env.get('DENO_DIR'));
             await probe('PATH', () => Deno.env.get('PATH'));
@@ -316,12 +316,12 @@ describe('spec §14: what a run cannot reach', () => {
             await probe('HOSTNAME', () => Deno.env.get('HOSTNAME'));
         `);
         expect(status).toBe('succeeded');
-        // Listing the whole environment is denied; if a Deno version ever allows it, only the two names may show
+        // Listing the whole environment is denied; if a Deno version ever allows it, none of the Agora vars remain
         if (probes['toObject'].reached) {
-            expect((probes['toObject'].value as string[]).sort()).toEqual(['AGORA_CAP_URL', 'AGORA_RUN_TOKEN']);
+            expect(probes['toObject'].value as string[]).toEqual([]);
         }
-        expect(probes['cap url']).toMatchObject({ reached: true, value: 'http://cap-gateway:8080' });
-        expect(probes['token present']).toMatchObject({ reached: true, value: true });
+        expect(probes['cap url']).toMatchObject({ reached: true, value: null });
+        expect(probes['token present']).toMatchObject({ reached: true, value: null });
         // The code that was passed in through the environment is gone before user code runs
         expect(probes['code chunk']).toMatchObject({ reached: true, value: null });
         for (const name of ['DENO_DIR', 'PATH', 'HOME', 'HOSTNAME']) expect(probes[name].reached, name).toBe(false);

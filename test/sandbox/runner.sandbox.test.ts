@@ -82,8 +82,8 @@ describe('preflight', () => {
 });
 
 describe('running code', () => {
-    test('succeeds, captures stdout, redacts the run token, revokes it after', async () => {
-        const id = await insertRun('console.log("hello sandbox"); console.log("token:", Deno.env.get("AGORA_RUN_TOKEN"));');
+    test('succeeds, captures stdout, scrubs the run token from env, revokes it after', async () => {
+        const id = await insertRun('console.log("hello sandbox"); console.log("token:", String(Deno.env.get("AGORA_RUN_TOKEN")));');
         const result = await processRun(deps, id);
         expect(result).toEqual({ kind: 'ran', status: 'succeeded' });
 
@@ -91,7 +91,7 @@ describe('running code', () => {
         expect(run.status).toBe('succeeded');
         expect(run.exit_code).toBe(0);
         expect(run.stdout_tail).toContain('hello sandbox');
-        expect(run.stdout_tail).toContain('token: [REDACTED]');
+        expect(run.stdout_tail).toContain('token: undefined');
         expect(run.stdout_tail).not.toMatch(/art_[A-Za-z0-9_-]{20,}/);
         expect(run.container_id).toBeTruthy();
         expect(run.started_at).toBeTruthy();

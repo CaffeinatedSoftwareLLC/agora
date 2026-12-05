@@ -11,10 +11,13 @@ import { submitRun, reviewRun, codeRetentionDays, codeExpiresAt } from '../runti
  * Administrator) approve or deny them in the thread; bot owners configure access.
  */
 
-const limitProps = Object.fromEntries(
-    ['cpus', 'memoryMb', 'pidsLimit', 'wallClockMs', 'scratchMb', 'outputBytes', 'capabilityCalls', 'artifacts']
-        .map(k => [k, { type: 'number', exclusiveMinimum: 0 }]),
-);
+const limitProps = {
+    cpus: { type: 'number', minimum: 0.1 },
+    ...Object.fromEntries(
+        ['memoryMb', 'pidsLimit', 'wallClockMs', 'scratchMb', 'outputBytes', 'capabilityCalls', 'artifacts']
+            .map(k => [k, { type: 'integer', minimum: 1 }]),
+    ),
+};
 
 async function loadRun(request: FastifyRequest, reply: FastifyReply) {
     const { id } = request.params as { id: string };
@@ -66,6 +69,13 @@ export async function runtimeRoutes(app: FastifyInstance) {
 
     // POST /runtime/runs — bots submit code (spec: bots only in v1)
     app.post('/runtime/runs', {
+        config: {
+            rateLimit: {
+                max: 30,
+                timeWindow: '1 minute',
+                keyGenerator: (req: FastifyRequest) => req.userId || req.ip,
+            },
+        },
         schema: {
             body: {
                 type: 'object',

@@ -79,6 +79,9 @@ async function newBot(username: string): Promise<string> {
     const bot = await ctx.request.post(`/servers/${serverId}/bots`).set(owner.auth).send({ username });
     expect(bot.status).toBe(201);
     await waitFor(async () => (await ctx.db.query('SELECT 1 FROM users WHERE id = $1', [bot.body.id])).rows.length > 0);
+    await ctx.db.query("UPDATE users SET runtime_access = 'auto' WHERE id = $1", [bot.body.id]);
+    await ctx.request.post(`/channels/${channelId}/bots/${bot.body.id}`).set(owner.auth);
+    await waitFor(async () => (await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [bot.body.id, channelId])).rows.length > 0);
     return bot.body.id;
 }
 
@@ -269,6 +272,10 @@ describe('account status stops the bot\'s code', () => {
         const { serverId: ownServer, generalChannelId: ownChannel } = await createServer(ctx.request, runOwner.auth, 'Ban Run Server');
         const bot = await ctx.request.post(`/servers/${ownServer}/bots`).set(runOwner.auth).send({ username: 'bannedownerbot' });
         expect(bot.status).toBe(201);
+        // The runner now re-checks runtime access and channel access when it claims a run
+        await ctx.db.query("UPDATE users SET runtime_access = 'auto' WHERE id = $1", [bot.body.id]);
+        await ctx.request.post(`/channels/${ownChannel}/bots/${bot.body.id}`).set(runOwner.auth);
+        await waitFor(async () => (await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [bot.body.id, ownChannel])).rows.length > 0);
         const runId = generateUlid();
         await ctx.db.query(
             `INSERT INTO exec_runs (id, server_id, channel_id, submitted_by, code, code_sha256, limits, gate_decision, status)

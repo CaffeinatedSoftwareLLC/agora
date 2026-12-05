@@ -47,6 +47,7 @@ beforeAll(async () => {
     const bot = await ctx.request.post(`/servers/${serverId}/bots`).set(owner.auth).send({ username: 'e2ebot' });
     botId = bot.body.id;
     await waitFor(async () => (await ctx.db.query('SELECT 1 FROM users WHERE id = $1', [botId])).rows.length > 0);
+    await ctx.db.query("UPDATE users SET runtime_access = 'auto' WHERE id = $1", [botId]);
     await ctx.request.post(`/channels/${channelId}/bots/${botId}`).set(owner.auth);
     await waitFor(async () => (await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1', [botId])).rows.length > 0);
     const parent = await ctx.request.post(`/channels/${channelId}/messages`).set(owner.auth).send({ content: 'e2e thread' });
