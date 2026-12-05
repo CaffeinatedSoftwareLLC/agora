@@ -55,6 +55,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     # Plain HTTP for agents on this machine only; everything else goes through Caddy.
     # API_BIND=0.0.0.0 reopens it to the network (prefer https://<domain> instead).
     ports:
@@ -281,6 +283,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     command: ["node", "dist/src/runner-main.js"]
     # On SIGTERM the runner takes no new runs and finishes the ones in progress (the longest may
     # take 10 minutes, limits.ts TIME_PROFILES), so a stop or recreate doesn't cut them off
@@ -315,6 +319,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     command: ["node", "dist/src/gateway-main.js"]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
@@ -372,7 +378,7 @@ services:
       # localhost gets Caddy's local one
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     depends_on:
       - web
