@@ -233,6 +233,7 @@ export const BOX_ADAPTER_REGISTRY = {
         telemetry: [
             { domain: 'play.googleapis.com', what: 'usage statistics (Clearcut; off: `privacy.usageStatisticsEnabled: false`)' },
         ],
+        live: null,
     },
 } as const satisfies Record<string, BoxAdapterSpec>;
 
