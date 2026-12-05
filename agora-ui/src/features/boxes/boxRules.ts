@@ -87,6 +87,8 @@ export const BOX_ADAPTER_OPTIONS: readonly BoxAdapterOption[] = [
     model: { label: 'OpenRouter model ID (required)', placeholder: 'qwen/qwen3-coder' } },
   // Your own Devin login only (Cognition's terms: the account holder); no API key mode
   { value: 'devin', label: 'Devin', auth: ['subscription'], keyLabel: 'Devin API key', login: { kind: 'paste', provider: 'Devin' } },
+  // A Gemini API key only: Agora never hosts a Google account login (Google's terms), so there is no Log in
+  { value: 'gemini', label: 'Gemini CLI', auth: ['api_key'], keyLabel: 'Gemini API key' },
 ];
 
 export const ADAPTER_LABEL: Record<string, string> = Object.fromEntries(BOX_ADAPTER_OPTIONS.map(o => [o.value, o.label]));

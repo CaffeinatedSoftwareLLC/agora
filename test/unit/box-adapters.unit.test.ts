@@ -119,7 +119,7 @@ describe('box/Dockerfile: no third-party download can fail the build', () => {
         expect(box).not.toMatch(/npm install/);
         expect(box).not.toMatch(/\bcurl\b[^\n]*-o /);
         const steps = box.split(/^RUN /m).filter(x => /agora-optional-cli/.test(x));
-        expect(steps).toHaveLength(5);
+        expect(steps).toHaveLength(6);
         for (const step of steps) expect(step).toContain('elif [ "$rc" != 75 ]; then exit "$rc"; fi');
     });
     it('records what is missing in a root-owned file agora-host reads', () => {
@@ -267,6 +267,32 @@ describe('Devin in a box', () => {
         // Every adapter with a login has its sign-in hosts on the server's list, covering the relay's
         for (const [name, host] of Object.entries(HOST_ADAPTERS))
             for (const h of host.login?.hosts ?? []) expect(LOGIN_HOSTS[name]?.some(d => h === d || h.endsWith(`.${d}`)), `${name} ${h}`).toBe(true);
+    });
+});
+
+describe('Gemini CLI in a box', () => {
+    it('a Gemini API key only, the Gemini API alone allowed, no Google sign-in host, usage statistics refused', () => {
+        expect(BOX_ADAPTER_REGISTRY.gemini).toMatchObject({ label: 'Gemini CLI', protocol: 'acp', authModes: ['api_key'], apiKeyEnv: 'GEMINI_API_KEY',
+            modelRequired: false, loginDomains: [], loginOnly: [] });
+        expect(BOX_ADAPTER_REGISTRY.gemini.image).toEqual({ npm: '@google/gemini-cli', version: '0.72.0', versionArg: 'GEMINI_CLI_VERSION' });
+        // No login to relay: a Google account login is never hosted
+        expect(boxHasLogin('gemini')).toBe(false);
+        expect(LOGIN_PROVIDER_DOMAINS.gemini).toBeUndefined();
+        expect(LOGIN_HOSTS.gemini).toBeUndefined();
+        expect(defaultAllowlist('gemini')).toEqual(['generativelanguage.googleapis.com', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
+        // None of the hosts a Google account login or Code Assist needs
+        expect(defaultAllowlist('gemini').some(d => /accounts\.google|oauth2|cloudcode|google\.com$/.test(d))).toBe(false);
+        expect(isTelemetryHost('play.googleapis.com')).toBe(true);
+        expect(isTelemetryHost('generativelanguage.googleapis.com')).toBe(false);
+        expect(HOST_ADAPTERS.gemini).toMatchObject({ acpArgs: ['--acp'], authModes: ['api_key'], apiKeyEnv: 'GEMINI_API_KEY', login: null, noProxy: [],
+            quiet: { env: { GEMINI_TELEMETRY_ENABLED: 'false', GEMINI_SANDBOX: 'false', GEMINI_CLI_TRUST_WORKSPACE: 'true' }, args: [] },
+            // Never --yolo: the policy file allows every tool but the two that run on Google's side
+            yeet: { args: [], noOpenWeb: [], acpAllowAll: true, acpDeny: { names: ['google_web_search', 'googlesearch', 'web_fetch', 'webfetch'], kinds: ['fetch'] } },
+            state: { rulesFile: '.gemini/GEMINI.md' } });
+        // The settings file: no update, no usage statistics, no telemetry, no .env from the repository, API key sign-in only
+        const settings = JSON.parse(HOST_ADAPTERS.gemini.state.files['.gemini/settings.json']);
+        expect(settings).toEqual({ general: { enableAutoUpdate: false, enableAutoUpdateNotification: false }, privacy: { usageStatisticsEnabled: false },
+            telemetry: { enabled: false }, advanced: { ignoreLocalEnv: true }, security: { auth: { selectedType: 'gemini-api-key', enforcedType: 'gemini-api-key' } } });
     });
 });
 

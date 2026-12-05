@@ -54,7 +54,7 @@ export interface BoxAdapterRuntime {
      * provider-side web search). `acpAllowAll`: an ACP agent's permission requests are all
      * allowed (its own config is also set to allow, see adapters.ts opencodeConfig). `acpDeny`:
      * requests the host still refuses under acpAllowAll, by tool name or ACP tool kind (Devin's
-     * web tools, which may run on Devin's side, around the edge).
+     * web tools, which may run on Devin's side, around the edge; Gemini's Google Search and web fetch).
      */
     yeet: { args: readonly string[]; noOpenWeb: readonly string[]; acpAllowAll: boolean; acpDeny?: { names: readonly string[]; kinds: readonly string[] } };
     /**
@@ -194,6 +194,39 @@ export const BOX_ADAPTERS = {
                 'config/devin/config.json': '{\n  "auto_update": false,\n  "read_config_from": { "agents_standard": false, "cursor": false, "windsurf": false, "claude": false, '
                     + '"copilot": false, "codex": false, "kiro": false, "opencode": false, "zed": false, "cloud": false },\n'
                     + '  "process_model": "in-process"\n}\n',
+            },
+        },
+    },
+    gemini: {
+        executable: '/opt/agora/bin/gemini',
+        version: '0.72.0',
+        protocol: 'acp',
+        acpArgs: ['--acp'],
+        // A Gemini API key only (terms.ts GEMINI_SUBSCRIPTION_REFUSAL): a Google account login is never
+        // hosted, on a machine or in a box, so there is no login to relay
+        authModes: ['api_key'],
+        apiKeyEnv: 'GEMINI_API_KEY',
+        login: null,
+        // docs/reference/configuration.md at v0.72.0. OpenTelemetry export off whatever a settings file
+        // says; no Docker sandbox of its own (the box is the sandbox, and there is no Docker in it); the
+        // workdir is trusted for the session, without which 0.72 runs in "safe mode" and connects to no
+        // MCP server, the Agora one included (docs/cli/trusted-folders.md). Usage statistics, the update
+        // check and the repository's .env files are switched off in the settings file below: they have
+        // no environment switch.
+        quiet: { env: { GEMINI_TELEMETRY_ENABLED: 'false', GEMINI_SANDBOX: 'false', GEMINI_CLI_TRUST_WORKSPACE: 'true' }, args: [] },
+        noProxy: [],
+        // Not --yolo: its policy file (acp/permissions.ts geminiBoxPolicy, passed with --policy) allows
+        // every tool but Google Search and web fetch, which run on Google's side, around the edge, and
+        // are denied there so the model never sees them. What still asks reaches the host, which allows
+        // it unless it is one of those two.
+        yeet: { args: [], noOpenWeb: [], acpAllowAll: true, acpDeny: { names: ['google_web_search', 'googlesearch', 'web_fetch', 'webfetch'], kinds: ['fetch'] } },
+        // GEMINI_CLI_HOME is the state directory (adapters.ts); the CLI keeps its files in .gemini inside it
+        state: {
+            rulesFile: '.gemini/GEMINI.md',
+            files: {
+                '.gemini/settings.json': '{\n  "general": { "enableAutoUpdate": false, "enableAutoUpdateNotification": false },\n'
+                    + '  "privacy": { "usageStatisticsEnabled": false },\n  "telemetry": { "enabled": false },\n'
+                    + '  "advanced": { "ignoreLocalEnv": true },\n  "security": { "auth": { "selectedType": "gemini-api-key", "enforcedType": "gemini-api-key" } }\n}\n',
             },
         },
     },
