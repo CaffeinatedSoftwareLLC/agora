@@ -16,6 +16,7 @@ import { attachProjectDocs, verificationSchema } from '../lib/channel-projects';
 import { storage } from '../lib/storage';
 import { config } from '../config';
 import { MODEL_PATTERN } from '../lib/boxes/service';
+import { boxLive, liveNotSupported } from '../lib/boxes/adapters';
 import { LIMIT_SCHEMA, limitOf } from '../lib/agent-budget-notice';
 import { SESSION_COMMAND_HOLDS_SQL } from '../lib/session-commands';
 import { serverSubscriptionWakes, SUBSCRIPTION_WAKES, type SubscriptionWakes } from '../lib/provider-terms';
@@ -297,7 +298,8 @@ export async function agentHostRoutes(app: FastifyInstance) {
         // A duplicate name aborts the INSERT; asService rolls back to its savepoint, so catch outside it
         try {
             const result = await asService(db, async () => {
-                if (b.sessionMode === 'live') return { status: 409, body: { error: 'live_terminal_boxed_claude_only' } };
+                // (a profile made here runs on a machine host, never in a box)
+                if (b.sessionMode === 'live') return { status: 409, body: liveNotSupported(b.adapter, false) };
                 const bad = await checkRefs(db, serverId, b.botId, b.hostId);
                 if (bad) return { status: 400, body: { error: bad } };
                 const row = await db.query(
@@ -365,10 +367,12 @@ export async function agentHostRoutes(app: FastifyInstance) {
                 if (used.rows.length) return { status: 409, body: { error: 'End this profile\'s sessions before changing its workspace' } };
             }
             if (b.sessionMode !== undefined && b.sessionMode !== (p.session_mode ?? 'runs')) {
-                // Live terminals: boxed Claude Code only, and not while a session is live (it would change under the CLI)
+                // Live terminals: a boxed agent whose harness has a live mode (boxes/adapters.ts `live`), and not while a
+                // session is live (it would change under the CLI)
                 if (b.sessionMode === 'live') {
                     const box = await db.query(`SELECT 1 FROM agent_boxes WHERE profile_id = $1 AND deleted_at IS NULL`, [profileId]);
-                    if (!box.rows.length || (b.adapter ?? p.adapter) !== 'claude') return { status: 409, body: { error: 'live_terminal_boxed_claude_only' } };
+                    const adapter = b.adapter ?? p.adapter;
+                    if (!box.rows.length || !boxLive(adapter)) return { status: 409, body: liveNotSupported(adapter, box.rows.length > 0) };
                 }
                 const used = await db.query(
                     `SELECT btrim(s.channel_id) AS channel_id, c.name AS channel_name FROM agent_sessions s JOIN channels c ON c.id = s.channel_id

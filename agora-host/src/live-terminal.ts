@@ -1,20 +1,21 @@
 import { createServer, type Server as NetServer } from 'node:net';
-import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { io, type Socket } from 'socket.io-client';
 import type { Config, LocalProfile } from './config.js';
-import { childEnv, repoFreePath } from './adapters.js';
-import { BOX_ADAPTERS } from './box-adapters.js';
 import { inBox } from './box.js';
+import { liveAdapterFor, type LaunchPlan, type LiveAdapter, type LiveContext, type LiveSignal, type LiveSpec, type LiveStart } from './live-adapters.js';
 import { ensureWorkspace, git } from './workspaces.js';
 import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-shell.js';
 
 /**
  * Live terminals, box side (docs/planning/live-terminals.md). For an agent in "Live terminal" mode the
- * server names the sessions that should run; this module keeps one interactive Claude Code per session
- * running in a pseudo-terminal, as the AGENT's Unix user (the user this host already runs as), and relays
+ * server names the sessions that should run; this module keeps one interactive CLI per session
+ * running in a pseudo-terminal. What differs between harnesses (the command, how a chat message gets in,
+ * how the CLI reports its state) is in live-adapters.ts; the rest of this comment describes Claude Code,
+ * the first of them. The CLI runs as the AGENT's Unix user (the user this host already runs as), and this module relays
  * its screen to the server's live hub over its own socket.
  *
  * Who owns the pty, and why: this process (the agent's agora-host, uid 1000). Not the owner's terminal
@@ -44,35 +45,19 @@ import { makeHelperPty, PTY_HELPER, type PtyChild, type SpawnPty } from './box-s
  * `channel_refused`. Agora then stops pushing and says so (src/lib/boxes/live-hub.ts).
  */
 
+export { HOOK_COMMAND, HOOK_EVENTS, REFUSAL_SCAN_AFTER_START_MS, REFUSAL_SCAN_BYTES, channelMessageId, channelRefused, hookSettings, liveChildEnv, trustFolder,
+    LIVE_ADAPTERS, liveAdapterFor } from './live-adapters.js';
+export type { LaunchPlan, LiveAdapter, LiveContext, LiveMessage, LiveSignal, LiveSpec, LiveStart } from './live-adapters.js';
+import { REFUSAL_SCAN_AFTER_START_MS, REFUSAL_SCAN_BYTES } from './live-adapters.js';
+
 export const LIVE_PROTOCOL = 1;
 export const RING_BYTES = 256 * 1024;
 /** No SessionStart hook this long after the CLI started: it is showing a dialog (or is stuck) */
 export const STARTUP_MS = 25_000;
 const RESTART_BACKOFF = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
-export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Notification', 'Stop', 'SessionEnd'] as const;
-type HookEvent = typeof HOOK_EVENTS[number];
-/** The wrapper box/Dockerfile installs (root-owned); it never fails the CLI */
-export const HOOK_COMMAND = '/opt/agora/agora-live-hook';
-/** How much of each start's output is searched for the CLI's refusal of the Channel */
-export const REFUSAL_SCAN_BYTES = 64 * 1024;
-/** ...and for how long after the CLI said it started (its SessionStart hook): the refusal is printed at start-up, and what a session shows later (a resumed conversation, a file) may quote it */
-export const REFUSAL_SCAN_AFTER_START_MS = 5_000;
-const ANSI = /\x1b\[[0-?]*[ -\/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[@-Z\\-_]/g;
-/**
- * Does this start-up output hold Claude Code's refusal of a development Channel? Escape sequences and all
- * white space are taken out first: a terminal UI may draw the gaps between words by moving the cursor.
- */
-export function channelRefused(output: string): boolean {
-    const text = output.replace(ANSI, '').replace(/[\s\x00-\x1f]+/g, '').toLowerCase();
-    return text.includes('channelsarenotcurrentlyavailable') || text.includes('--dangerously-load-development-channelsignored');
-}
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A conversation id as any CLI may name one; which form a CLI takes is its adapter's business (LiveAdapter.conversationId) */
+const CONVERSATION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
-
-export interface LiveSpec {
-    sessionId: string; channelId: string; channelName: string; botId: string; conversation: string | null; profile: string;
-    cols: number; rows: number; model?: string | null; effort?: string | null;
-}
 
 export type LiveStateName = 'starting' | 'idle' | 'working' | 'waiting' | 'restarting' | 'stopped';
 
@@ -82,8 +67,6 @@ export interface LiveTransport {
     on(event: string, handler: (payload: any) => void): void;
     readonly connected: boolean;
 }
-
-export interface LaunchPlan { command: string[]; env: NodeJS.ProcessEnv; cwd: string; branchCwd: string }
 
 /** A ring of the newest bytes of the screen */
 class Ring {
@@ -110,6 +93,8 @@ export interface LiveOptions {
     backoff?: readonly number[];
     setTimer?: (fn: () => void, ms: number) => { cancel(): void };
     hookCommand?: string;
+    /** Tests: the live adapter of a harness, in place of the registry's */
+    adapterFor?: (adapter: string) => LiveAdapter | null;
     /** Tests: skip the Unix socket the hooks talk to (events are fed with hook()) */
     hookSocket?: boolean;
     /** How long after SessionStart the start-up output is still searched for the CLI's refusal of the Channel */
@@ -122,68 +107,6 @@ export async function defaultReadHead(cwd: string): Promise<{ branch: string | n
     const branch = (await git(cwd, ['symbolic-ref', '--short', 'HEAD']).catch(() => '')).trim() || null;
     const sha = (await git(cwd, ['rev-parse', 'HEAD']).catch(() => '')).trim();
     return { branch, sha: /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha) ? sha : null };
-}
-
-/**
- * The environment of a live terminal's CLI, changed in place from the one a headless run gets: the
- * switches that turn Claude Code's feature flags off are removed (Channels need the flags), the narrower
- * ones are set instead (box-adapters.ts `live` says why).
- */
-export function liveChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-    const live = BOX_ADAPTERS.claude.live;
-    for (const name of live.unset) delete env[name];
-    return Object.assign(env, live.env);
-}
-
-/** The Claude Code settings file that wires the hooks (hooks only; no permission or model settings). */
-export function hookSettings(hookCommand = HOOK_COMMAND): object {
-    return {
-        hooks: Object.fromEntries(HOOK_EVENTS.map(e => [e, [{ hooks: [{ type: 'command', command: `${hookCommand} ${e}`, timeout: 5 }] }]])),
-        // Unattended start: the bypass-permissions confirmation is the box's decision, not the owner's per start
-        skipDangerousModePermissionPrompt: true,
-    };
-}
-
-/**
- * Mark the session's worktree as trusted in the CLI's own configuration, so the "do you trust this folder"
- * question is not asked at an unattended start. It only merges one key into `<state dir>/.claude.json`
- * (the file the login also lives in) and leaves the file alone when it cannot be read as an object.
- * Whether the real CLI honours it is one of the things only a real login can prove.
- */
-export async function trustFolder(stateDir: string, cwd: string): Promise<void> {
-    const lock = join(stateDir, '.claude.json.agora-lock');
-    // One writer at a time among our own sessions (the CLI does not take this lock, so the window is kept short: read, merge, rename)
-    for (let tries = 0; ; tries++) {
-        try { await writeFile(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; } catch (err) {
-            if ((err as NodeJS.ErrnoException).code !== 'EEXIST') return;
-            const age = Date.now() - (await stat(lock).then(x => x.mtimeMs, () => Date.now()));
-            if (age > 10_000) await unlink(lock).catch(() => {});
-            else if (tries > 50) return;
-            else await new Promise(r => setTimeout(r, 100));
-        }
-    }
-    try { await mergeTrust(stateDir, cwd); } finally { await unlink(lock).catch(() => {}); }
-}
-
-async function mergeTrust(stateDir: string, cwd: string): Promise<void> {
-    const file = join(stateDir, '.claude.json');
-    let data: Record<string, any> = {};
-    try { data = JSON.parse(await readFile(file, 'utf8')); } catch (err) { if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return; }
-    if (!data || typeof data !== 'object' || Array.isArray(data)) return;
-    const projects = data.projects && typeof data.projects === 'object' && !Array.isArray(data.projects) ? data.projects : {};
-    const current = projects[cwd] && typeof projects[cwd] === 'object' ? projects[cwd] : {};
-    if (current.hasTrustDialogAccepted === true) return;
-    data.projects = { ...projects, [cwd]: { ...current, hasTrustDialogAccepted: true } };
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
-    await rename(tmp, file);
-}
-
-/** `message_id` of a prompt that arrived as an Agora Channel push; null for anything else (typed text). */
-export function channelMessageId(prompt: unknown): string | null {
-    if (typeof prompt !== 'string') return null;
-    const m = /^\s*<channel source="agora"[^>]*?\smessage_id="([0-9A-HJKMNP-TV-Z]{26})"/.exec(prompt.slice(0, 4000));
-    return m ? m[1] : null;
 }
 
 class LiveRun {
@@ -202,6 +125,11 @@ class LiveRun {
     hookServer: NetServer | null = null;
     hookPath = '';
     plan: LaunchPlan | null = null;
+    /** The harness's live adapter and this session's context, set at each start */
+    adapter: LiveAdapter | null = null;
+    ctx: LiveContext | null = null;
+    /** What this start of the CLI opened (LiveStart), ended with it */
+    start: LiveStart | null = null;
     turnOpen = false;
     /** Hook events of this run, handled one after another */
     hookChain: Promise<unknown> = Promise.resolve();
@@ -253,9 +181,13 @@ export class LiveManager {
             const r = typeof m?.sessionId === 'string' ? this.runs.get(m.sessionId) : undefined;
             if (!r?.pty) return;
             const step = Number(m.step);
-            if (step === 1 || step === 2) r.pty.write(Buffer.from('\x1b'));
-            else if (step === 3) r.pty.write(Buffer.from('\x03'));
-            else if (step === 4) { r.confirmed = true; r.pty.kill(); }
+            if (step === 4) { r.confirmed = true; r.pty.kill(); return; }
+            if (step !== 1 && step !== 2 && step !== 3) return;
+            const pty = r.pty;
+            const keys = () => { if (r.pty === pty) pty.write(Buffer.from(step === 3 ? '\x03' : '\x1b')); };
+            // The CLI's own way to stop a turn, where it has one; the keys otherwise
+            if (r.start?.interrupt) void r.start.interrupt(step).then(done => { if (!done) keys(); }, keys);
+            else keys();
         });
         // A viewer joined: the CLI is asked to draw its screen again (a size change makes it redraw)
         socket.on('live:redraw', (m: { sessionId?: unknown }) => {
@@ -309,7 +241,7 @@ export class LiveManager {
                 || typeof s.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(s.profile)) continue;
             specs.push({
                 sessionId: s.sessionId, channelId: s.channelId, channelName: typeof s.channelName === 'string' ? s.channelName.slice(0, 100) : '', botId: s.botId,
-                conversation: typeof s.conversation === 'string' && UUID.test(s.conversation) ? s.conversation.toLowerCase() : null, profile: s.profile,
+                conversation: typeof s.conversation === 'string' && CONVERSATION.test(s.conversation) ? s.conversation : null, profile: s.profile,
                 cols: Number.isInteger(s.cols) && s.cols! >= 1 && s.cols! <= 500 ? s.cols! : 120, rows: Number.isInteger(s.rows) && s.rows! >= 1 && s.rows! <= 200 ? s.rows! : 32,
                 model: typeof s.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(s.model) ? s.model : null,
                 effort: typeof s.effort === 'string' && /^[a-z]{1,10}$/.test(s.effort) ? s.effort : null,
@@ -334,59 +266,47 @@ export class LiveManager {
         r.restartTimer?.cancel(); r.startupTimer?.cancel();
         if (r.paceTimer) clearTimeout(r.paceTimer);
         r.pty?.kill();
+        await this.endStart(r);
         r.hookServer?.close();
         if (r.hookPath) await unlink(r.hookPath).catch(() => {});
         this.runs.delete(id);
     }
     async stopAll(): Promise<void> { for (const id of [...this.runs.keys()]) await this.stop(id); }
 
-    private async plan(r: LiveRun): Promise<LaunchPlan> {
+    /** The harness's live adapter and what it needs to start this session; throws a code that names what is missing. */
+    private async context(r: LiveRun): Promise<{ adapter: LiveAdapter; ctx: LiveContext }> {
         const { config } = this.o;
         const local = config.profiles[r.spec.profile];
         const token = config.botTokens[r.spec.botId];
-        if (!local || local.adapter !== 'claude' || !token) throw new Error('live_profile_unavailable');
+        if (!local || !token) throw new Error('live_profile_unavailable');
+        const adapter = (this.o.adapterFor ?? liveAdapterFor)(local.adapter);
+        // A harness with no live terminal mode: said by name (the server refuses the setting too)
+        if (!adapter) throw new Error(`live_not_supported ${local.adapter}`);
         await mkdir(local.stateDir, { recursive: true, mode: 0o700 });
         const ws = this.o.workspace ? await this.o.workspace(local, r.spec)
             : await ensureWorkspace(local, { session: { id: r.spec.sessionId }, profile: { name: r.spec.profile } }).then(w => ({ cwd: w.cwd, branch: w.branch }));
-        await trustFolder(local.stateDir, ws.cwd).catch(() => {});
         const dir = join(local.stateDir, `live-${r.spec.sessionId.slice(-10)}`);
         await mkdir(dir, { recursive: true, mode: 0o700 });
-        const mcpFile = join(dir, 'mcp.json'), settingsFile = join(dir, 'settings.json');
         r.hookPath = join(this.runtimeDir, `live-${r.spec.sessionId.slice(-10)}.sock`);
-        // The MCP server in channel mode: pushes arrive as Channel events. The subscription default (--auth subscription)
-        // lets only the owner instruct the session; an API-key profile also lets directors.
-        const server = { command: config.mcp.executable, args: [config.mcp.entrypoint, '--channel-mode', '--auth', local.auth === 'api_key' ? 'api_key' : 'subscription'] };
-        // (the session id is not secret: it pins agora-mcp to this session's deliveries)
-        await writeFile(mcpFile, JSON.stringify({ mcpServers: { agora: { ...server, env: { AGORA_LIVE_SESSION: r.spec.sessionId } } } }), { mode: 0o600 });
-        await writeFile(settingsFile, JSON.stringify(hookSettings(this.o.hookCommand)), { mode: 0o600 });
-        const env: NodeJS.ProcessEnv = { ...childEnv(local), AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: r.spec.channelId,
-            // agora-mcp in this CLI pushes only what the server delivers to THIS session (agora-mcp/src/channel.ts)
-            AGORA_LIVE_SESSION: r.spec.sessionId,
-            AGORA_LIVE_HOOK_SOCK: r.hookPath, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
-        await repoFreePath(env, [ws.cwd, local.workdir]);
-        const box = inBox() ? BOX_ADAPTERS.claude : null;
-        // Channels need Claude Code's feature flags: the box's quiet switches that turn those off are taken
-        // out again for this CLI only, whoever set them (box-adapters.ts `live`)
-        liveChildEnv(env);
-        const resume = r.confirmed || r.fastFailures % 2 === 1;
-        const conversation = r.spec.conversation;
-        const command = [local.executable,
-            ...(box ? [...box.yeet.args, ...box.yeet.noOpenWeb, ...box.quiet.args] : []),
-            '--strict-mcp-config', '--mcp-config', mcpFile, '--settings', settingsFile,
-            '--dangerously-load-development-channels', 'server:agora',
-            ...(r.spec.model ? ['--model', r.spec.model] : []),
-            ...(r.spec.effort ? ['--effort', r.spec.effort] : []),
-            ...(conversation ? [resume ? '--resume' : '--session-id', conversation] : [])];
-        return { command, env, cwd: ws.cwd, branchCwd: ws.cwd };
+        // (the conversation the server names, in the form this CLI takes; anything else is not passed to it)
+        const spec = { ...r.spec, conversation: adapter.conversationId(r.spec.conversation) };
+        return { adapter, ctx: { config, local, spec, token, cwd: ws.cwd, dir, hookPath: r.hookPath, hookCommand: this.o.hookCommand, resume: r.confirmed || r.fastFailures % 2 === 1 } };
     }
 
     private async launch(r: LiveRun): Promise<void> {
         if (!r.wanted) return;
         try {
-            r.plan = await this.plan(r);
-            if (this.o.hookSocket !== false) await this.listenForHooks(r);
+            const { adapter, ctx } = await this.context(r);
+            r.adapter = adapter; r.ctx = ctx;
+            await this.endStart(r);
+            r.start = await adapter.prepare(ctx);
+            r.plan = r.start.plan;
+            if (adapter.hookSignals && this.o.hookSocket !== false) await this.listenForHooks(r);
         } catch (err) {
-            this.o.log(`live_start_failed ${(err as Error)?.message?.replace(/[^A-Za-z0-9_ ]/g, '').slice(0, 60)}`);
+            const code = (err as Error)?.message?.replace(/[^A-Za-z0-9_ ]/g, '').slice(0, 60) ?? '';
+            this.o.log(`live_start_failed ${code}`);
+            // A harness with no live terminal mode is not tried again: nothing about it changes until the host is updated
+            if (code.startsWith('live_not_supported')) { this.setState(r, 'stopped', 'not_supported'); return; }
             this.setState(r, 'stopped', 'exited');
             this.scheduleRestart(r);
             return;
@@ -397,7 +317,8 @@ export class LiveManager {
         const pty = this.spawnPty({ cols: r.spec.cols, rows: r.spec.rows, cwd: plan.cwd, env: plan.env, command: plan.command });
         r.pty = pty;
         r.channelRefused = false;
-        r.scan = '';
+        // Only a harness that can refuse pushed messages at start has its first screens searched for that
+        r.scan = r.adapter?.startupRefused ? '' : null;
         r.scanUntil = null;
         pty.onData(d => {
             r.ring.push(Buffer.from(d));
@@ -408,6 +329,7 @@ export class LiveManager {
         pty.onExit(code => {
             if (r.pty !== pty) return;
             r.pty = null;
+            void this.endStart(r);
             r.startupTimer?.cancel();
             if (r.hookServer) { r.hookServer.close(); r.hookServer = null; }
             if (!r.wanted) return;
@@ -417,6 +339,9 @@ export class LiveManager {
             this.setState(r, 'restarting', 'exited');
             this.scheduleRestart(r);
         });
+        // A CLI that is watched through its own API (not hooks): its signals come from this start's watch
+        const start = r.start;
+        start?.watch?.(sig => { if (r.start === start) void this.signal(r, sig).catch(() => {}); }, () => r.start === start && r.pty === pty);
         // A startup dialog (development-channel warning, trust folder, an update prompt) keeps the CLI from
         // reaching its first hook: nothing is typed for the owner; the session says it is waiting on them
         r.confirmedThisRun = false;
@@ -427,13 +352,20 @@ export class LiveManager {
     private scanForRefusal(r: LiveRun, d: Buffer): void {
         if (r.scanUntil !== null && Date.now() > r.scanUntil) { r.scan = null; return; }
         r.scan = (r.scan ?? '') + d.toString('latin1');
-        if (channelRefused(r.scan)) {
+        if (r.adapter?.startupRefused?.(r.scan)) {
             r.scan = null;
             r.channelRefused = true;
             this.o.log('live_channel_refused');
             // Said at once if the CLI is already up; otherwise with its first idle (setState adds the note)
             if (r.state === 'idle' || r.state === 'working') this.setState(r, r.state, null);
         } else if (r.scan.length > REFUSAL_SCAN_BYTES) r.scan = null;
+    }
+
+    /** End what the current start of the CLI opened beside its terminal. */
+    private async endStart(r: LiveRun): Promise<void> {
+        const start = r.start;
+        r.start = null;
+        if (start?.cleanup) await Promise.resolve(start.cleanup()).catch(() => this.o.log('live_cleanup_failed'));
     }
 
     private scheduleRestart(r: LiveRun): void {
@@ -476,17 +408,21 @@ export class LiveManager {
 
     /** One hook event from the CLI. The CLI is the agent's own program: this is its report, not proof. */
     private async onHook(r: LiveRun, event: unknown, payload: any): Promise<void> {
-        // One hook event at a time, in the order they arrived: a fast Stop must not send its end before its start
-        const run = r.hookChain.then(() => this.handleHook(r, event, payload), () => this.handleHook(r, event, payload));
+        for (const signal of r.adapter?.hookSignals?.(event, payload) ?? []) await this.signal(r, signal);
+    }
+
+    /** One signal from the CLI (a hook, or the adapter's watch of the CLI's own API), handled in the order they arrived. */
+    private signal(r: LiveRun, signal: LiveSignal): Promise<void> {
+        // One at a time: a fast end of a turn must not be sent before its start
+        const run = r.hookChain.then(() => this.handleSignal(r, signal), () => this.handleSignal(r, signal));
         r.hookChain = run.catch(() => {});
         return run;
     }
 
-    private async handleHook(r: LiveRun, event: unknown, payload: any): Promise<void> {
-        if (!HOOK_EVENTS.includes(event as HookEvent)) return;
+    private async handleSignal(r: LiveRun, signal: LiveSignal): Promise<void> {
         const id = r.spec.sessionId;
-        switch (event as HookEvent) {
-            case 'SessionStart':
+        switch (signal.kind) {
+            case 'started':
                 r.confirmed = true; r.confirmedThisRun = true; r.fastFailures = 0; r.restarts = 0;
                 r.startupTimer?.cancel();
                 // The start-up screens are nearly over: what the session shows after them is not searched
@@ -494,14 +430,13 @@ export class LiveManager {
                 await this.rememberConfirmed(r);
                 if (!r.turnOpen) this.setState(r, 'idle', null);
                 break;
-            case 'UserPromptSubmit': {
+            case 'prompt': {
                 r.confirmedThisRun = true;
                 r.startupTimer?.cancel();
-                // A prompt that arrived as an Agora Channel push names its message; anything else was typed
-                const messageId = channelMessageId(payload?.prompt);
+                const messageId = signal.messageId;
                 // A turn has begun: from here the screen is the conversation, and is not searched for the start-up refusal
                 r.scan = null;
-                // The CLI took a pushed message: the proof that its Channel carries
+                // The CLI took a pushed message: the proof that its delivery path carries
                 if (messageId) this.send('live:receipt', { sessionId: id, messageId });
                 if (r.turnOpen) await this.endTurn(r, 'interrupted');
                 r.turnOpen = true;
@@ -510,11 +445,11 @@ export class LiveManager {
                 this.send('live:turn', { sessionId: id, phase: 'start', messageId, source: messageId ? 'message' : 'typed', branch: head.branch, sha: head.sha });
                 break;
             }
-            case 'PreToolUse':
+            case 'activity':
                 if (r.state === 'waiting') this.setState(r, 'working', null);
                 else if (!r.turnOpen) {
-                    // A tool call with no prompt before it: the CLI is working on something nobody typed here. Reported, so
-                    // a pushed message whose prompt hook did not fire still counts as taken, and the state is not a false "idle".
+                    // Work with no prompt before it: the CLI is working on something nobody typed here. Reported, so
+                    // a pushed message whose prompt signal did not arrive still counts as taken, and the state is not a false "idle".
                     r.confirmedThisRun = true;
                     r.startupTimer?.cancel();
                     r.turnOpen = true;
@@ -524,16 +459,18 @@ export class LiveManager {
                     this.send('live:turn', { sessionId: id, phase: 'start', messageId: null, source: 'activity', branch: head.branch, sha: head.sha });
                 }
                 break;
-            case 'Notification':
-                // Only a dialog that needs the owner counts; the idle reminder does not
-                if (payload?.notification_type === 'permission_prompt' || payload?.notification_type === 'elicitation_dialog') this.setState(r, 'waiting', 'notification');
+            case 'waiting':
+                this.setState(r, 'waiting', 'notification');
                 break;
-            case 'Stop':
-                // (A Stop with no turn open proves nothing: the CLI fires it at start-up, on a resume and after a slash command.)
+            case 'idle':
                 await this.endTurn(r, 'stop_hook');
                 this.setState(r, 'idle', null);
                 break;
-            case 'SessionEnd':
+            case 'usage':
+                if (r.adapter?.tokensMeasured && Number.isSafeInteger(signal.tokens) && signal.tokens > 0) {
+                    const { kind: _kind, ...usage } = signal;
+                    this.send('live:usage', { sessionId: id, ...usage });
+                }
                 break;
         }
     }

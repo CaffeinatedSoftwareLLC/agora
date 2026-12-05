@@ -128,6 +128,25 @@ describe('box/Dockerfile: no third-party download can fail the build', () => {
     });
 });
 
+describe('live terminal mode is the same in every list', () => {
+    it('the server registry, the host registry and the UI name the same harnesses, delivery and token reporting', () => {
+        const source = read('agora-ui/src/features/boxes/boxRules.ts');
+        const chunks = source.slice(source.indexOf('export const BOX_ADAPTER_OPTIONS')).split('{ value: ').slice(1);
+        for (const name of names) {
+            const server = boxAdapterSpec(name)!.live;
+            const host = (HOST_ADAPTERS[name as keyof typeof HOST_ADAPTERS] as { live?: { delivery: string; tokens: boolean } }).live;
+            expect(host ? { delivery: host.delivery, tokens: host.tokens } : null, name).toEqual(server);
+            const own = chunks.find(c => c.startsWith(`'${name}'`))!;
+            const ui = /live: \{ delivery: '(mcp|host)', tokens: (true|false) \}/.exec(own.slice(0, own.search(/\n\];|$/)));
+            expect(ui ? { delivery: ui[1], tokens: ui[2] === 'true' } : null, name).toEqual(server);
+        }
+        // A harness with a live mode has its adapter in agora-host
+        const adapters = read('agora-host/src/live-adapters.ts');
+        const registered = [.../^    ([a-z]+): [a-z]+Live,$/gm[Symbol.matchAll](adapters.slice(adapters.indexOf('export const LIVE_ADAPTERS')))].map(m => m[1]);
+        expect(registered).toEqual(names.filter(n => boxAdapterSpec(n)!.live));
+    });
+});
+
 describe('the UI offers every adapter', () => {
     it('BOX_ADAPTER_OPTIONS lists the registry with its sign-in modes', () => {
         const source = read('agora-ui/src/features/boxes/boxRules.ts');

@@ -230,8 +230,16 @@ describe('the mode switch', () => {
             const id = bot.body.profile?.id ?? bot.body.id;
             const r = await api.patch(`/servers/${serverId}/agent-profiles/${id}`).set(owner.auth).send({ sessionMode: 'live' });
             expect(r.status).toBe(409);
-            expect(r.body.error).toBe('live_terminal_boxed_claude_only');
+            expect(r.body.error).toBe('live_terminal_not_supported');
         }
+        // Not for a boxed harness that has no live terminal mode: the refusal names it
+        const codexBox = await api.post(`/servers/${serverId}/boxes`).set(owner.auth).send({ name: 'cdx', adapter: 'codex', homeChannelId: channelId });
+        expect(codexBox.status, JSON.stringify(codexBox.body)).toBe(201);
+        const codexProfile = (await ctx.db.query(`SELECT profile_id FROM agent_boxes WHERE id = $1`, [codexBox.body.box.id])).rows[0].profile_id.trim();
+        const noLive = await api.patch(`/servers/${serverId}/agent-profiles/${codexProfile}`).set(owner.auth).send({ sessionMode: 'live' });
+        expect(noLive.status).toBe(409);
+        expect(noLive.body).toMatchObject({ error: 'live_terminal_not_supported' });
+        expect(noLive.body.message).toMatch(/^Codex has no live terminal mode\. It works for: Claude Code/);
         // Validation
         const bad = await api.patch(`/servers/${serverId}/agent-profiles/${other.profileId}`).set(owner.auth).send({ sessionMode: 'both' });
         expect(bad.status).toBe(400);
@@ -303,6 +311,18 @@ describe('the host connection', () => {
         const bad2 = io(base, { transports: ['websocket'], autoConnect: false, reconnection: false, extraHeaders: edgeFor(box), auth: { type: 'live', token: `ah_${box.hostToken.slice(3, 29)}.wrong`, liveProtocol: 1 } });
         sockets.push(bad2);
         expect(await refusal(bad2)).toBe('Invalid host token');
+    });
+
+    test('a host that cannot run the harness in live mode says so, and the note reaches the viewers and the session row', async () => {
+        const w = await watch(ownerSession, sessionId);
+        hostSays('live:state', { state: 'stopped', note: 'not_supported' });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === 'not_supported');
+        expect(liveHub()!.stateOf(sessionId)!.state).toBe('stopped');
+        await until(() => w.events.some(e => e.event === 'live:state' && e.data.note === 'not_supported'));
+        await until(async () => (await rows(`SELECT live_note FROM agent_sessions WHERE id = $1`, [sessionId]))[0].live_note === 'not_supported');
+        // A note the hub does not know is still dropped
+        hostSays('live:state', { state: 'stopped', note: 'made_up' });
+        await until(() => liveHub()!.stateOf(sessionId)!.note === null);
     });
 
     test('ignores events about a session that is not this box\'s', async () => {
