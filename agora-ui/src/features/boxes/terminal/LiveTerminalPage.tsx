@@ -190,6 +190,7 @@ export function LiveTerminalPage() {
         {live && <span className="rounded bg-bg px-1.5 py-0.5 text-xs font-medium" data-testid="live-state" data-state={state}>{liveStateLabel(state)}</span>}
         {info && <span className="text-xs text-text-muted">in #{info.channelName}</span>}
         <span className="grow" />
+        <Link to="/terminals" className="text-xs text-text-muted underline" data-testid="live-all-terminals">My terminals</Link>
         <Link to="/settings/agents" className="text-xs text-text-muted underline">Back</Link>
       </header>
 

@@ -43,6 +43,7 @@ A box belongs to one person. That is the server owner, unless they give the box 
 - **Only a box on an API key can be given away.** A box on a subscription login runs the server owner's own account, so it is always the server owner's (`409 subscription_box_owner`), and it moves with the server if the server changes hands, as the right to wake it does. The API key stays encrypted and is never shown to the box's owner.
 - The owner must be a person with an active account who is a member of the server (`400 unknown_owner`).
 - A removed, suspended or signed-out person loses an open live terminal with that change, not at the next 15-second check.
+- **All your terminals on one page.** The account menu shows **My terminals** when you have at least one live terminal: a tile for each, with its state and a small read-only picture of its screen, in every server you are in. Only your own are there; to type, open the terminal from its tile ([planning/live-terminals.md](planning/live-terminals.md#my-terminals-every-terminal-that-is-yours-on-one-page)).
 - The per-channel auto-allow can only be set on a channel the person setting it can see; any other channel answers `400 unknown_channel`, as a channel that does not exist does.
 - Giving someone a box does not let them wake its agent. Who an agent takes instructions from is still the Direct Agents permission in each channel.
 - Members cannot create boxes themselves.

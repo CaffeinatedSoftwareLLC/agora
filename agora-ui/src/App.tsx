@@ -26,6 +26,7 @@ import { PageSpinner } from './components/ui/PageSpinner';
 // xterm is large and only this route uses it
 const BoxTerminalPage = lazy(() => import('./features/boxes/terminal/BoxTerminalPage').then(m => ({ default: m.BoxTerminalPage })));
 const LiveTerminalPage = lazy(() => import('./features/boxes/terminal/LiveTerminalPage').then(m => ({ default: m.LiveTerminalPage })));
+const MyTerminalsPage = lazy(() => import('./features/boxes/terminal/MyTerminalsPage').then(m => ({ default: m.MyTerminalsPage })));
 
 export default function App() {
   useApplyPalette();
@@ -60,6 +61,7 @@ export default function App() {
                 {/* The terminal in a box: no SocketProvider and no shell, so no message or channel is on this page */}
                 <Route path="/terminal/:boxId" element={<AuthGuard><Suspense fallback={<PageSpinner />}><BoxTerminalPage /></Suspense></AuthGuard>} />
                 <Route path="/live-terminal/:serverId/:sessionId" element={<AuthGuard><Suspense fallback={<PageSpinner />}><LiveTerminalPage /></Suspense></AuthGuard>} />
+                <Route path="/terminals" element={<AuthGuard><Suspense fallback={<PageSpinner />}><MyTerminalsPage /></Suspense></AuthGuard>} />
                 {/* Shared SocketProvider for /app and /settings */}
                 <Route path="/app/*" element={
                   <AuthGuard>
