@@ -151,6 +151,27 @@ describe('create and list', () => {
         expect(login.body).toEqual({ error: 'login_not_supported' });
     });
 
+    test('gemini: a Gemini API key, never a subscription; the Gemini API alone allowed; nothing to log in', async () => {
+        expect((await createBox({ name: 'gem', adapter: 'gemini' })).body).toEqual({ error: 'api_key_required' });
+        const sub = await createBox({ name: 'gem', adapter: 'gemini', auth: 'subscription' });
+        expect(sub.status).toBe(400);
+        expect(sub.body.error).toBe('auth_not_supported');
+        const res = await createBox({ name: 'gem', adapter: 'gemini', apiKey: 'AIza-test-1234567890' });
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        expect(res.body.box).toMatchObject({ adapter: 'gemini', auth: 'api_key', loginState: 'none' });
+        // No Google sign-in host: an account login could not finish in the box even if something tried
+        expect(res.body.box.allowedDomains).toEqual(['generativelanguage.googleapis.com', 'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org']);
+        expect(JSON.stringify(res.body)).not.toContain('AIza-test');
+        const row = (await ctx.db.query(
+            `SELECT b.api_key_env, b.api_key_enc, p.api_key_env AS profile_env, p.auth_mode, p.adapter FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1`,
+            [res.body.box.id])).rows[0];
+        expect(row).toMatchObject({ api_key_env: 'GEMINI_API_KEY', profile_env: 'GEMINI_API_KEY', auth_mode: 'api_key', adapter: 'gemini' });
+        expect(String(row.api_key_enc)).not.toContain('AIza-test');
+        const login = await ctx.request.post(`/boxes/${res.body.box.id}/login`).set(owner.auth);
+        expect(login.status).toBe(409);
+        expect(login.body).toEqual({ error: 'login_not_supported' });
+    });
+
     test('names are unique across users, bots and profiles; channels and repos are checked', async () => {
         expect((await createBox()).status).toBe(201);
         expect((await createBox()).status).toBe(409);
@@ -158,7 +179,7 @@ describe('create and list', () => {
         expect((await createBox({ name: 'gamma', homeChannelId: '01JBQXAAAAAAAAAAAAAAAAAAAA' })).body).toEqual({ error: 'unknown_channel' });
         expect((await createBox({ name: 'gamma', repos: ['acme/..'] })).status).toBe(400);
         expect((await createBox({ name: 'gamma', repos: ['https://github.com/acme/web'] })).status).toBe(400);
-        expect((await createBox({ name: 'gamma', adapter: 'gemini' })).status).toBe(400);
+        expect((await createBox({ name: 'gamma', adapter: 'cursor' })).status).toBe(400);
         expect((await createBox({ name: 'Gamma' })).status).toBe(400);
     });
 

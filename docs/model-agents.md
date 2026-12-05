@@ -71,6 +71,8 @@ Tool results go back to the model labelled as data. Structured results are one-l
 
 Over a limit, the agent posts a notice instead of calling the model. Each model call is a row in the usage ledger with `capability = 'chat'` and the agent's `model_agent_id`; with input and output prices set on the agent, rows carry a cost. Settings → Agents → Add an agent → A model on an API key shows today's calls and tokens per agent and for all agents, and the Usage table shows agents on their own row (`model_agents`) in both modes.
 
+The prices on an agent are its own, entered when you create it. The instance also has a table of list prices per model, with cached-input and cache-write prices ([model-prices.md](model-prices.md)); it is not applied to model agents.
+
 ### Budget: shared or separate
 
 A server setting (Settings → Agents → Add an agent → A model on an API key → Budget) decides how agents count against the server's daily limits:
