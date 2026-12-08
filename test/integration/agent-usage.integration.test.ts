@@ -111,14 +111,19 @@ describe('a run reported with a split', () => {
     it('a model that changes its spelling between a heartbeat and the completion is not counted twice', async () => {
         const { c } = await wake();
         const at = (model: string, input: number, output: number) => [{ model, inputTokens: input, outputTokens: output, cachedInputTokens: 0, cacheWriteTokens: 0 }];
-        await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) });
-        expect((await complete(c, { tokensUsed: 4_500, usage: at('usage-test-model[1m]', 3_000, 1_500) })).status).toBe(200);
-        const rows = await ledger(c.run.id);
+        expect((await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) })).status).toBe(200);
+        expect((await beat(c, { tokensUsed: 4_500, usage: at('usage-test-model[1m]', 3_000, 1_500) })).status).toBe(200);
+        let rows = await ledger(c.run.id);
         expect(rows).toHaveLength(1);
-        expect(rows[0]).toMatchObject({ model: 'usage-test-model[1m]', usage_kind: 'split', input: 3_000, output: 1_500, unsplit: 0 });
-        // A late, lower report under the old name adds nothing
-        await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) });
-        expect(await ledger(c.run.id)).toMatchObject([{ model: 'usage-test-model[1m]', input: 3_000, output: 1_500 }]);
+        expect(rows[0]).toMatchObject({ model: 'usage-test-model[1m]', usage_kind: 'split', input: 3_000, output: 1_500, unsplit: 0, cost_micros: 6_000 });
+        // A late, lower heartbeat under the old name, while the run is still going: strictly older, so it adds nothing
+        expect((await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) })).status).toBe(200);
+        rows = await ledger(c.run.id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ model: 'usage-test-model[1m]', usage_kind: 'split', input: 3_000, output: 1_500, unsplit: 0, cost_micros: 6_000 });
+        // The completion repeats the larger snapshot: still the one row and its cost
+        expect((await complete(c, { tokensUsed: 4_500, usage: at('usage-test-model[1m]', 3_000, 1_500) })).status).toBe(200);
+        expect(await ledger(c.run.id)).toMatchObject([{ model: 'usage-test-model[1m]', input: 3_000, output: 1_500, cost_micros: 6_000 }]);
     });
 
     it('huge counts never fail the request: caps on every kind, the excess kept as unsplit tokens', async () => {

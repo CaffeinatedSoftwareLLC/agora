@@ -161,15 +161,16 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
     // A report is a cumulative snapshot of the whole run. When it is at least as large as what is stored and
     // names its models differently (a heartbeat reads `message.model`, the completion `modelUsage`, which may
     // add a suffix), the stored models it no longer names are the same tokens under an old spelling: they go.
-    // A late, smaller report never removes anything.
+    // A smaller one is strictly older than what is stored: its split is ignored entirely, so a late heartbeat
+    // under an old spelling cannot put that model back beside the new one and count the run twice.
+    const total = (m: Iterable<Omit<ModelUsageReport, 'model'>>) => { let t = 0; for (const u of m) t += u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens; return t; };
+    const older = reported.size > 0 && split.size > 0 && total(reported.values()) < total(split.values());
+    if (older) reported.clear();
     if (reported.size) {
-        const total = (m: Iterable<Omit<ModelUsageReport, 'model'>>) => { let t = 0; for (const u of m) t += u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens; return t; };
-        if (total(reported.values()) >= total(split.values())) {
-            const gone = [...split.keys()].filter(k => !reported.has(k));
-            if (gone.length) {
-                await c.query(`DELETE FROM ai_usage_events WHERE agent_run_id = $1 AND usage_kind = 'split' AND model = ANY($2::varchar[])`, [runId, gone]);
-                for (const k of gone) split.delete(k);
-            }
+        const gone = [...split.keys()].filter(k => !reported.has(k));
+        if (gone.length) {
+            await c.query(`DELETE FROM ai_usage_events WHERE agent_run_id = $1 AND usage_kind = 'split' AND model = ANY($2::varchar[])`, [runId, gone]);
+            for (const k of gone) split.delete(k);
         }
     }
     const changed = new Set<string>();
@@ -205,7 +206,8 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
     for (const u of split.values()) splitSum += u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens;
     const old = have.find(r => r.usage_kind === 'total');
     // Whatever a cap cut off goes here too, even when the total is missing or lower; a report with no split keeps what an earlier one set aside
-    const floor = usage ? excess : Math.max(excess, Number(old?.unsplit_tokens ?? 0));
+    // (an older snapshot counts as one with no split: it never removes what an earlier report set aside)
+    const floor = usage && !older ? excess : Math.max(excess, Number(old?.unsplit_tokens ?? 0));
     const rest = Math.min(SAFE, Math.max(0, (totalTokens ?? 0) - splitSum, floor));
     if (rest > 0) {
         await c.query(
