@@ -204,6 +204,8 @@ export interface LiveDeps {
     botChannelConnected?(botId: string): boolean;
     /** Told of each token report of a live CLI, after it was added to the session (for pricing; failures are ignored) */
     usageHook?(u: { sessionId: string; serverId: string; ownerId: string; adapter: string; tokens: number } & LiveUsageDetail): Promise<void>;
+    /** Asked before a message is handed to a session's CLI: the text of a notice when it must wait (a person's budget), else null */
+    deliveryHold?(s: { sessionId: string; ownerId: string; countsTokens: boolean }): Promise<string | null>;
 }
 
 /** What a live CLI reported for a turn's token use, beyond the total (null: not reported). The terms of src/lib/model-prices.ts. */
@@ -753,6 +755,11 @@ export class LiveHub {
                 // (its receipt finishes the row) or that one's time to be tried again has come. A CLI's own API takes one prompt
                 // and reports one turn; a second handed over meanwhile would be refused or lost.
                 if (s.delivery === 'host' && list.some(r => !r.hello && r.reason !== 'lurk' && r.live_sent_at && Date.now() - new Date(r.live_sent_at).getTime() < redeliverMs())) continue;
+                // A budget per person (lib/person-budget.ts), the box owner's, whom this terminal's use is booked to: used up, or this
+                // session cannot be counted against it. The messages stay where they are and go out at a later pass once the hold is
+                // gone (the owner raised or reset the budget, or the month turned); it is said at most once in ten minutes.
+                const hold = this.deps.deliveryHold ? await this.deps.deliveryHold({ sessionId, ownerId: s.ownerId, countsTokens: s.tokens }).catch(() => null) : null;
+                if (hold) { void this.track(this.sayOnce(s, 'person_budget', hold)).catch(() => {}); continue; }
                 // The same checks the per-wake claim runs, now, before anything is pushed
                 const client = await this.db.connect();
                 let kept: Awaited<ReturnType<typeof recheckLiveRows>> = [];

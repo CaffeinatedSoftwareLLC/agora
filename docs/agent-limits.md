@@ -13,6 +13,7 @@ When a limit stops an agent, the notice names the limit, shows the used and limi
 | **Time per run** | Stops a single run after this many minutes. (For an agent in live terminal mode it is a per-turn safety net: the clock starts when Agora pushes a message to it, and the stop is Escape, Escape, Ctrl-C, then a restart of its CLI. It stops a stuck or looping agent, not a hostile one: see [planning/live-terminals.md](planning/live-terminals.md), decision 11.) The work it was doing is dropped, not retried. | Settings → Agents → the agent → Limits | No limit |
 | **Channel loop guard** | Stops bots after this many top-level bot messages in a row in a channel, until a person posts or presses Continue. | Settings → Agents → For all agents → Loop Guard | Off |
 | **Thread loop guard** | The same, counted per thread: bot replies in a row inside one thread. | Settings → Agents → For all agents → Loop Guard | Off |
+| **Budget per person** | Starts no agent work for a person once the priced cost booked to them reaches this many US dollars, on any box in the server. Does not shelve; the messages wait. See [budgets.md](budgets.md#a-budget-per-person). | Settings → Agents → For all agents → Budgets | No budget |
 
 One more, on a single session: the owner can give one session **its own token limit** (the agent's chip → *Give this session its own token limit*; on a task card, **Set token limit**). Leave it empty and the session follows its agent's *Tokens per session*. A subtask can also be given one by the agent that starts it (`token_budget` in `subtask_start`).
 

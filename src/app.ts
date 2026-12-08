@@ -14,6 +14,7 @@ import { adminRoutes } from './routes/admin';
 import { problemReportRoutes } from './routes/problem-report';
 import { termsWatchRoutes } from './routes/terms-watch';
 import { modelPriceRoutes } from './routes/model-prices';
+import { budgetRoutes } from './routes/budgets';
 import { userRoutes } from './routes/users';
 import { fileRoutes } from './routes/files';
 import { botRoutes } from './routes/bots';
@@ -400,6 +401,7 @@ export async function buildApp(opts?: {
     await app.register(problemReportRoutes);
     await app.register(termsWatchRoutes);
     await app.register(modelPriceRoutes);
+    await app.register(budgetRoutes);
     await app.register(userRoutes);
     await app.register(accountDeletionRoutes);
     await app.register(accountPasswordRoutes);

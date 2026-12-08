@@ -9,6 +9,7 @@ import { boxApi, type GithubCredential as Credential } from '../boxes/api';
 import { GithubCredential } from '../boxes/GithubCredential';
 import { HostsSection, OnceToken, SubscriptionWakesSection } from './AgentSessionsSettings';
 import { ChannelLoopGuardSection } from './BotManagement';
+import { BudgetsSection } from './BudgetsSection';
 import { KIND_LABEL, TONE_DOT, agentPath, type AgentRow, type AgentState } from './agentRoster';
 import { useAgentRoster } from './useAgentRoster';
 
@@ -135,6 +136,7 @@ export function AgentsHome() {
 
           <h3 className="mb-1 text-lg font-semibold text-text">For all agents</h3>
           <p className="mb-4 text-xs text-text-muted">These apply to every agent in the server.</p>
+          <BudgetsSection serverId={serverId} />
           <SubscriptionWakesSection serverId={serverId} isOwner={isOwner} />
           {data.canManageAccounts && <div id="loop-guard"><ChannelLoopGuardSection serverId={serverId} /></div>}
           <section id="machines" className="mb-8">

@@ -20,6 +20,8 @@ import { boxLive, liveNotSupported } from '../lib/boxes/adapters';
 import { LIMIT_SCHEMA, limitOf } from '../lib/agent-budget-notice';
 import { SESSION_COMMAND_HOLDS_SQL } from '../lib/session-commands';
 import { usageSchema } from '../lib/agent-usage';
+import { budgetOf } from '../lib/person-budget';
+import { BOX_APPROVER_SQL } from '../lib/boxes/owner';
 import { serverSubscriptionWakes, SUBSCRIPTION_WAKES, type SubscriptionWakes } from '../lib/provider-terms';
 
 /**
@@ -374,6 +376,15 @@ export async function agentHostRoutes(app: FastifyInstance) {
                     const box = await db.query(`SELECT 1 FROM agent_boxes WHERE profile_id = $1 AND deleted_at IS NULL`, [profileId]);
                     const adapter = b.adapter ?? p.adapter;
                     if (!box.rows.length || !boxLive(adapter)) return { status: 409, body: liveNotSupported(adapter, box.rows.length > 0) };
+                    // The box's use is booked to its owner (lib/person-budget.ts). A person with a budget: only modes that count
+                    // tokens, and this harness's live mode reports none.
+                    if (!boxLive(adapter)!.tokens) {
+                        const who = (await db.query(
+                            `SELECT btrim(o.id) AS id, o.username FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id JOIN servers srv ON srv.id = b.server_id
+                             JOIN users o ON o.id = ${BOX_APPROVER_SQL} WHERE b.profile_id = $1 AND b.deleted_at IS NULL`, [profileId])).rows[0];
+                        if (who && await budgetOf(db, serverId, who.id)) return { status: 409, body: { error: 'budget_needs_token_counts',
+                            message: `${p.name} cannot switch to live terminal mode: its use is booked to ${who.username}, who has a budget on this server, and this agent's live terminal mode does not count tokens, so its use could not be counted against the budget. Keep it on per-wake runs, or remove ${who.username}'s budget first.` } };
+                    }
                 }
                 const used = await db.query(
                     `SELECT btrim(s.channel_id) AS channel_id, c.name AS channel_name FROM agent_sessions s JOIN channels c ON c.id = s.channel_id
