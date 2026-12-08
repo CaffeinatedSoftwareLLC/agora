@@ -10,9 +10,13 @@
 >   because the tests that hold that proxy's rules (`scripts/lib/socket-proxy-rules.js`,
 >   `test/unit/socket-proxy-rules.unit.test.ts`, `test/sandbox/proxy.sandbox.test.ts`,
 >   `scripts/test-sandbox-gvisor.sh`) read them from the compose file and need rewriting first.
-> - **Reverse proxy caps.** The size limits (`2m`, `105m`, Caddy's `105MB`) are **not** in the
->   tree: the admin's upload setting is the only size limit (`src/routes/files.ts`, #157). Only the
->   unbuffered `/files/upload` location was kept.
+> - **Reverse proxy caps.** nginx refuses a request body over `2m` on every route except four that
+>   stream straight to the API: `/files/upload`, an agent host's images, a browser preview's result
+>   (no cap there: the admin's upload setting is the only size limit, `src/routes/files.ts`, #157)
+>   and voice transcription (`26m`). The `105m` limit and Caddy's `105MB` are **not** in the tree.
+> - **Before a bot on a public server gets `runtime_exec`:** wire the validating proxy in on its own
+>   internal network and rewrite the four files above, or keep `runtime_access = 'none'` for every
+>   bot. Apply the firewall rules of section 3 before the server goes online.
 > - **Network name.** The sandbox network is `<instance>_sandbox`, `agora_sandbox` for the default
 >   install.
 
