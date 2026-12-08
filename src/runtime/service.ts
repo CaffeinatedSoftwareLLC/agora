@@ -6,12 +6,13 @@ import { generateUlid } from '../utils/ulid';
 import { config } from '../config';
 import { CAPABILITIES, type Capability } from '../ai/adapters';
 import { publishEvents, type BridgedEvent } from '../lib/event-bridge';
+import { sanitizeMessageText } from '../lib/sanitize-text';
 import { postSystemMessage, updateSystemMessage } from '../gateway/post-message';
 import { inOwnTransaction, notifyApproval } from '../lib/notifications';
 import { denyApprovalCards } from '../lib/run-cards';
 import { RUNTIME_QUEUE } from './runner';
 import { resolveLimits, timeProfileFor, type RunLimits } from './limits';
-import { RulesDecider, type Decider, type Decision } from './decider';
+import { RulesDecider, MAX_QUEUED_PER_SERVER, type Decider, type Decision } from './decider';
 
 /**
  * Run submission, approval, and results (WBS 3.5 / 3.6). Writes use the pool
@@ -100,14 +101,6 @@ export async function submitRun(db: Pool, input: SubmitInput): Promise<SubmitRes
     const id = generateUlid();
     const codeSha = createHash('sha256').update(input.code).digest('hex');
 
-    await db.query(
-        `INSERT INTO exec_runs (id, server_id, channel_id, thread_id, submitted_by, code, code_sha256,
-                                requested_capabilities, time_profile, limits, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'submitted')`,
-        [id, input.serverId, input.channelId, input.threadId, input.submitterId, input.code, codeSha,
-         capabilities, profile, JSON.stringify(limits)]
-    );
-
     const submitter = (await db.query('SELECT bot, runtime_access, bot_paused_at FROM users WHERE id = $1', [input.submitterId])).rows[0];
     const routes = await db.query('SELECT capability FROM ai_capability_routes WHERE server_id = $1 AND enabled = true', [input.serverId]);
     const queued = await db.query(
@@ -115,7 +108,7 @@ export async function submitRun(db: Pool, input: SubmitInput): Promise<SubmitRes
         [input.serverId]
     );
 
-    const gate = await decider.decideExecution({
+    let gate = await decider.decideExecution({
         runId: id,
         serverId: input.serverId,
         submitterId: input.submitterId,
@@ -130,14 +123,44 @@ export async function submitRun(db: Pool, input: SubmitInput): Promise<SubmitRes
         queuedForServer: queued.rows[0].n,
     });
 
-    const status = gate.decision === 'deny' ? 'denied' : gate.decision === 'needs_approval' ? 'awaiting_approval' : 'queued';
-    const updated = await db.query(
-        `UPDATE exec_runs SET status = $1, gate_decision = $2, gate_source = $3, gate_confidence = $4, gate_reason = $5
-         ${status === 'denied' ? ', finished_at = NOW()' : ''}
-         WHERE id = $6 RETURNING created_at`,
-        [status, gate.decision, gate.source, gate.confidence ?? null, gate.reason, id]
-    );
-    const expires = codeExpiresAt(updated.rows[0].created_at, await codeRetentionDays(db));
+    // Serialize queue-depth check + insert so concurrent runs cannot race past MAX_QUEUED_PER_SERVER;
+    // denied runs store code = NULL (retaining code_sha256) so rejected spam cannot bloat Postgres.
+    let status = gate.decision === 'deny' ? 'denied' : gate.decision === 'needs_approval' ? 'awaiting_approval' : 'queued';
+    let createdAt: Date;
+    const client = await db.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('agora:runtime:queue:' || $1))", [input.serverId]);
+        if (status !== 'denied') {
+            const lockedCount = (await client.query(
+                "SELECT COUNT(*)::int AS n FROM exec_runs WHERE server_id = $1 AND status IN ('queued', 'awaiting_approval')",
+                [input.serverId]
+            )).rows[0].n;
+            if (lockedCount >= MAX_QUEUED_PER_SERVER) {
+                gate = { decision: 'deny', reason: `Too many queued runs for this server (${MAX_QUEUED_PER_SERVER})`, source: 'rules' };
+                status = 'denied';
+            }
+        }
+        const inserted = await client.query(
+            `INSERT INTO exec_runs (id, server_id, channel_id, thread_id, submitted_by, code, code_sha256,
+                                    requested_capabilities, time_profile, limits, status,
+                                    gate_decision, gate_source, gate_confidence, gate_reason, finished_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, ${status === 'denied' ? 'NOW()' : 'NULL'})
+             RETURNING created_at`,
+            [id, input.serverId, input.channelId, input.threadId, input.submitterId,
+             status === 'denied' ? null : input.code, codeSha,
+             capabilities, profile, JSON.stringify(limits), status,
+             gate.decision, gate.source, gate.confidence ?? null, gate.reason]
+        );
+        createdAt = inserted.rows[0].created_at;
+        await client.query('COMMIT');
+    } catch (err) {
+        await client.query('ROLLBACK').catch(() => {});
+        throw err;
+    } finally {
+        client.release();
+    }
+    const expires = status === 'denied' ? null : codeExpiresAt(createdAt, await codeRetentionDays(db));
 
     if (status === 'awaiting_approval') {
         const { events } = await postSystemMessage(db, {
@@ -170,14 +193,30 @@ export type ReviewResult = { ok: true; status: string } | { ok: false; status: n
 
 /** Approve or deny a run awaiting approval. Caller has already checked the reviewer's permissions. */
 export async function reviewRun(db: Pool, runId: string, reviewerId: string, approve: boolean): Promise<ReviewResult> {
-    const run = (await db.query('SELECT status, created_at, submitted_by FROM exec_runs WHERE id = $1', [runId])).rows[0];
+    const run = (await db.query(
+        `SELECT r.status, r.created_at, r.submitted_by, r.channel_id,
+                u.runtime_access, u.bot_paused_at, u.account_status,
+                CASE WHEN r.channel_id IS NULL THEN true
+                     ELSE EXISTS (SELECT 1 FROM bot_channel_access bca WHERE bca.bot_id = r.submitted_by AND bca.channel_id = r.channel_id)
+                END AS has_channel_access
+         FROM exec_runs r LEFT JOIN users u ON u.id = r.submitted_by WHERE r.id = $1`,
+        [runId]
+    )).rows[0];
     if (!run) return { ok: false, status: 404, error: 'Run not found' };
     if (run.submitted_by?.trim() === reviewerId.trim()) return { ok: false, status: 403, error: 'You cannot review your own run' };
     if (run.status !== 'awaiting_approval') return { ok: false, status: 409, error: `Run is ${run.status}, not awaiting approval` };
 
     const expired = Date.now() - new Date(run.created_at).getTime() > APPROVAL_TTL_MS;
-    const finalStatus = approve && !expired ? 'queued' : 'denied';
+    const accessRevoked = approve && !expired && run.submitted_by && (
+        run.runtime_access === 'none' || run.bot_paused_at || run.account_status !== 'active' || !run.has_channel_access
+    );
+    const finalStatus = approve && !expired && !accessRevoked ? 'queued' : 'denied';
     const approved = finalStatus === 'queued';
+    const denyReason = expired
+        ? 'Approval window expired'
+        : accessRevoked
+            ? 'Bot runtime or channel access was revoked'
+            : 'Denied by a reviewer';
     const res = await db.query(
         `UPDATE exec_runs SET status = $1,
              approved_by = CASE WHEN $5::boolean THEN $2 ELSE approved_by END,
@@ -185,7 +224,7 @@ export async function reviewRun(db: Pool, runId: string, reviewerId: string, app
              gate_reason = CASE WHEN $5::boolean THEN gate_reason ELSE $3 END,
              finished_at = CASE WHEN $5::boolean THEN finished_at ELSE NOW() END
          WHERE id = $4 AND status = 'awaiting_approval' RETURNING status`,
-        [finalStatus, reviewerId, expired ? 'Approval window expired' : 'Denied by a reviewer', runId, approved]
+        [finalStatus, reviewerId, denyReason, runId, approved]
     );
     if (res.rows.length === 0) return { ok: false, status: 409, error: 'Run was already reviewed' };
 
@@ -220,14 +259,18 @@ export async function postRunResult(db: Pool, runId: string, publish: (events: B
 
     const icon: Record<string, string> = { succeeded: '✅', failed: '❌', timeout: '⏱️', killed: '🛑', error: '⚠️', denied: '🚫' };
     const expires = codeExpiresAt(run.created_at, await codeRetentionDays(db));
-    const tail = (s: string | null, n = 1500) => (s ? (s.length > n ? `…${s.slice(-n)}` : s).trim() : '');
+    const tail = (s: string | null, n = 1500) => {
+        if (!s) return '';
+        const clean = sanitizeMessageText(s);
+        return (clean.length > n ? `…${clean.slice(-n)}` : clean).trim().replace(/`{4,}/g, '```');
+    };
     const out = tail(run.stdout_tail);
     const err = tail(run.stderr_tail, 800);
     const lines = [
         `${icon[run.status] ?? ''} Run ${runId} ${run.status} in ${fmtDuration(run.started_at, run.finished_at)} · `
             + `${run.capability_calls} capability call(s) · ${run.artifact_count ?? 0} file(s)${run.error ? ` · ${run.error}` : ''}`,
-        ...(out ? ['```', out, '```'] : []),
-        ...(err ? ['stderr:', '```', err, '```'] : []),
+        ...(out ? ['````', out, '````'] : []),
+        ...(err ? ['stderr:', '````', err, '````'] : []),
         retentionNote(expires),
     ];
 

@@ -117,7 +117,10 @@ export type StopReason = 'paused' | 'inactive';
  */
 export async function submitterStopReason(db: Pool, runId: string): Promise<StopReason | null> {
     const res = await db.query(
-        `SELECT u.bot_paused_at, u.account_status, o.account_status AS owner_status
+        `SELECT u.bot_paused_at, u.account_status, u.runtime_access, o.account_status AS owner_status,
+                CASE WHEN r.channel_id IS NULL THEN true
+                     ELSE EXISTS (SELECT 1 FROM bot_channel_access bca WHERE bca.bot_id = r.submitted_by AND bca.channel_id = r.channel_id)
+                END AS has_channel_access
          FROM exec_runs r JOIN users u ON u.id = r.submitted_by LEFT JOIN users o ON o.id = u.bot_owner_id
          WHERE r.id = $1`,
         [runId]
@@ -125,5 +128,10 @@ export async function submitterStopReason(db: Pool, runId: string): Promise<Stop
     const row = res.rows[0];
     if (!row) return null;
     if (row.bot_paused_at) return 'paused';
-    return row.account_status !== 'active' || row.owner_status !== 'active' ? 'inactive' : null;
+    return row.account_status !== 'active'
+        || row.owner_status !== 'active'
+        || row.runtime_access === 'none'
+        || !row.has_channel_access
+        ? 'inactive'
+        : null;
 }

@@ -5,9 +5,11 @@ import { CAPABILITIES, type Capability, type ConversationMessage, type Usage } f
 import { resolveRoute, checkBudget, recordUsage, type ResolvedRoute } from '../ai/routing';
 import { parseDialogue, synthesizeDialogue } from '../ai/speech';
 import { screeningPrecheck, screenSearchResult } from '../ai/search-screening';
-import { storeFile } from '../lib/file-store';
+import { storeFile, uploadByteLimit } from '../lib/file-store';
 import { searchChannelFiles, MAX_LIMIT as FILE_SEARCH_MAX_LIMIT } from '../lib/file-search';
 import { readFileText, READ_MAX_CHARS } from '../lib/file-read';
+import { checkChannelPermissions, uploadPermissions } from '../lib/channel-access';
+import { sanitizeMessageText } from '../lib/sanitize-text';
 import { storage } from '../lib/storage';
 import { config } from '../config';
 import { publishEvents, type BridgedEvent } from '../lib/event-bridge';
@@ -215,15 +217,16 @@ const HANDLERS: Partial<Record<Capability, Handler>> = {
         // Gemini grounding terms: show the answer unmodified with Google's Search
         // Suggestions. The gateway posts that display into the run's thread itself.
         if (!run.channelId) return { status: 409, body: { error: 'This run has no channel to show grounded results in', code: 'no_channel' } };
+        const safeAnswer = sanitizeMessageText(answer);
         const { messageId, events } = await postSystemMessage(db, {
             channelId: run.channelId,
             threadId: run.threadId,
             systemEvent: 'runtime_search',
-            systemData: { kind: 'runtime_search', runId: run.runId, query: input.query, citations, suggestionsHtml: display.html, queries: display.queries },
-            content: answer,
+            systemData: { kind: 'runtime_search', runId: run.runId, query: sanitizeMessageText(String(input.query ?? '')), citations, suggestionsHtml: display.html, queries: display.queries },
+            content: safeAnswer,
         });
         await ctx.publish(events);
-        return { body: { answer, citations, usage, screening, displayedIn: messageId } };
+        return { body: { answer: safeAnswer, citations, usage, screening, displayedIn: messageId } };
     },
 
     image: async (ctx) => {
@@ -255,6 +258,8 @@ const HANDLERS: Partial<Record<Capability, Handler>> = {
     video: async (ctx) => {
         const { run, route, input, db } = ctx;
         if (!run.channelId) return { status: 409, body: { error: 'This run has no channel to post the video to', code: 'no_channel' } };
+        const permCheck = await checkChannelPermissions(db, run.channelId, run.submittedBy, uploadPermissions(true), { isBot: true });
+        if (!permCheck.allowed) return { status: permCheck.status ?? 403, body: { error: permCheck.error ?? 'Missing UploadFiles permission', code: 'forbidden' } };
         if (!(await reserveArtifactSlot(db, run))) return artifactLimit(run);
 
         const result = await metered(ctx, 'video', () => route.adapter.generateVideo!(route.credentials, {
@@ -282,11 +287,24 @@ const HANDLERS: Partial<Record<Capability, Handler>> = {
             await ctx.publish(events);
             return { status: 201, body: { fileId: stored.file.id, url: stored.file.url, messageId, mime: stored.file.mime, size: stored.file.size } };
         } catch (err) {
+            await cleanupStoredFile(db, stored.file.id);
+            await releaseArtifactSlot(db, run);
             if (err instanceof PostError) return { status: err.status, body: { error: err.message, code: err.code } };
             throw err;
         }
     },
 };
+
+async function cleanupStoredFile(db: Pool, fileId: string): Promise<void> {
+    try {
+        const res = await db.query(
+            'UPDATE files SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL RETURNING storage_key',
+            [fileId],
+        );
+        const key = res.rows[0]?.storage_key?.trim();
+        if (key) await storage.remove(key).catch(() => {});
+    } catch { /* best-effort cleanup */ }
+}
 
 function fail(reply: FastifyReply, status: number, code: string, error: string) {
     return reply.status(status).send({ error, code });
@@ -337,7 +355,10 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
         const tokenHash = hashToken(token);
         const res = await db.query(
             `SELECT t.capabilities, t.bound_ip, r.id, r.server_id, r.channel_id, r.thread_id, r.submitted_by, r.limits,
-                    u.bot_paused_at, u.account_status, o.account_status AS owner_status
+                    u.bot_paused_at, u.account_status, u.runtime_access, o.account_status AS owner_status,
+                    CASE WHEN r.channel_id IS NULL THEN true
+                         ELSE EXISTS (SELECT 1 FROM bot_channel_access bca WHERE bca.bot_id = r.submitted_by AND bca.channel_id = r.channel_id)
+                    END AS has_channel_access
              FROM exec_run_tokens t
              JOIN exec_runs r ON r.id = t.run_id
              LEFT JOIN users u ON u.id = r.submitted_by
@@ -370,6 +391,8 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
         // Same account rules as bot tokens (requireAuth): the bot and its owner must be active
         if (row.account_status !== 'active') return fail(reply, 403, `account_${row.account_status}`, 'The bot that submitted this run is not active');
         if (row.owner_status !== 'active') return fail(reply, 403, 'bot_owner_inactive', 'The owner of the bot that submitted this run is not active');
+        if (row.runtime_access === 'none') return fail(reply, 403, 'runtime_access_revoked', 'The bot that submitted this run no longer has runtime access');
+        if (!row.has_channel_access) return fail(reply, 403, 'no_channel_access', 'The submitting bot no longer has access to this channel');
 
         request.run = {
             runId: row.id.trim(),
@@ -548,6 +571,8 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
 
         let fileId: string | undefined;
         if (body.attachment) {
+            const permCheck = await checkChannelPermissions(db, run.channelId, run.submittedBy, uploadPermissions(true), { isBot: true });
+            if (!permCheck.allowed) return fail(reply, permCheck.status ?? 403, 'forbidden', permCheck.error ?? 'Missing UploadFiles permission');
             if (!(await reserveArtifact(run))) return fail(reply, 429, 'artifact_limit', `Artifact limit reached (${run.limits.artifacts ?? 10} per run)`);
             const stored = await storeFile(db, db, {
                 buffer: Buffer.from(body.attachment.content, 'utf8'), filename: body.attachment.name,
@@ -560,15 +585,25 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
             fileId = stored.file.id;
         }
 
+        const safeTitle = sanitizeMessageText(body.title);
+        const safeSummary = body.summary !== undefined ? sanitizeMessageText(body.summary) : undefined;
+        const safeSuites = (body.suites ?? []).map((s: any) => ({ ...s, name: typeof s?.name === 'string' ? sanitizeMessageText(s.name) : s?.name }));
+        const safeFailures = (body.failures ?? []).map((f: any) => ({
+            ...f,
+            name: typeof f?.name === 'string' ? sanitizeMessageText(f.name) : f?.name,
+            ...(typeof f?.suite === 'string' ? { suite: sanitizeMessageText(f.suite) } : {}),
+            message: typeof f?.message === 'string' ? sanitizeMessageText(f.message) : f?.message,
+        }));
+
         const { passed, failed, skipped } = body.totals;
         const systemData = {
-            kind: 'runtime_report', runId: run.runId, title: body.title,
-            summary: body.summary ?? null, summarySource: body.summarySource ?? null,
-            totals: body.totals, suites: body.suites ?? [], failures: body.failures ?? [],
+            kind: 'runtime_report', runId: run.runId, title: safeTitle,
+            summary: safeSummary ?? null, summarySource: body.summarySource ?? null,
+            totals: body.totals, suites: safeSuites, failures: safeFailures,
         };
         // Plain-text fallback for clients that don't render cards (e.g. agents reading chat)
-        const content = `${failed ? '❌' : '✅'} ${body.title}: ${passed} passed, ${failed} failed, ${skipped} skipped`
-            + (body.summary ? `\n\n${body.summary}` : '');
+        const content = `${failed ? '❌' : '✅'} ${safeTitle}: ${passed} passed, ${failed} failed, ${skipped} skipped`
+            + (safeSummary ? `\n\n${safeSummary}` : '');
         try {
             const { messageId, events } = await postBotMessage(db, {
                 channelId: run.channelId, threadId: run.threadId, authorId: run.submittedBy,
@@ -578,6 +613,10 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
             await publishEvents(redis, events);
             return reply.status(201).send({ id: messageId, ...(fileId ? { fileId } : {}) });
         } catch (err) {
+            if (fileId) {
+                await cleanupStoredFile(db, fileId);
+                await releaseArtifact(run);
+            }
             if (err instanceof PostError) return fail(reply, err.status, err.code, err.message);
             throw err;
         }
@@ -593,6 +632,10 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
             if (!run.channelId) return fail(reply, 409, 'no_channel', 'This run has no channel to post to');
             const body = request.body;
             if (!Buffer.isBuffer(body) || body.length === 0) return fail(reply, 400, 'empty_file', 'File body is empty');
+            if (!(await consumeOrTrip(run, reply))) return reply;
+
+            const permCheck = await checkChannelPermissions(db, run.channelId, run.submittedBy, uploadPermissions(true), { isBot: true });
+            if (!permCheck.allowed) return fail(reply, permCheck.status ?? 403, 'forbidden', permCheck.error ?? 'Missing UploadFiles permission');
 
             let filename: string;
             let message = '';
@@ -603,6 +646,9 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
                 return fail(reply, 400, 'bad_header', 'Filename or message header is not valid URI encoding');
             }
             if (!filename || filename.length > 255) return fail(reply, 400, 'bad_filename', 'X-Agora-Filename is required (max 255 chars)');
+
+            const maxBytes = await uploadByteLimit(db);
+            if (body.length > maxBytes) return fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
 
             if (!(await reserveArtifact(run))) return fail(reply, 429, 'artifact_limit', `Artifact limit reached (${run.limits.artifacts ?? 10} per run)`);
 
@@ -619,6 +665,8 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
                 });
                 await publishEvents(redis, events);
             } catch (err) {
+                await cleanupStoredFile(db, stored.file.id);
+                await releaseArtifact(run);
                 if (err instanceof PostError) return fail(reply, err.status, err.code, err.message);
                 throw err;
             }

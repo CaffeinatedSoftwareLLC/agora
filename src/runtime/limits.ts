@@ -73,15 +73,18 @@ export function resolveLimits(
     const out = {} as RunLimits;
     for (const key of Object.keys(DEFAULT_LIMITS) as (keyof typeof DEFAULT_LIMITS)[]) {
         const ceiling = HARD_CEILINGS[key];
-        const base = clamp(overrides.defaults?.[key] ?? DEFAULT_LIMITS[key], 1, ceiling);
+        const base = clamp(overrides.defaults?.[key] ?? DEFAULT_LIMITS[key], key === 'cpus' ? 0.1 : 1, ceiling);
         const want = requested[key];
-        out[key] = typeof want === 'number' && Number.isFinite(want) && want > 0 ? Math.min(want, base) : base;
+        const valid = typeof want === 'number' && Number.isFinite(want) && want > 0;
+        const raw = valid ? Math.min(want, base) : base;
+        out[key] = key === 'cpus' ? Math.max(0.1, raw) : Math.max(1, Math.floor(raw));
     }
 
     const p = TIME_PROFILES[profile];
     const ceilingMs = clamp(overrides.profiles?.[profile]?.ceilingMs ?? p.ceilingMs, 1_000, p.ceilingMs);
     const defaultMs = clamp(overrides.profiles?.[profile]?.defaultMs ?? p.defaultMs, 1_000, ceilingMs);
     const wantMs = requested.wallClockMs;
-    out.wallClockMs = typeof wantMs === 'number' && Number.isFinite(wantMs) && wantMs > 0 ? Math.min(wantMs, defaultMs) : defaultMs;
+    const rawMs = typeof wantMs === 'number' && Number.isFinite(wantMs) && wantMs > 0 ? Math.min(wantMs, defaultMs) : defaultMs;
+    out.wallClockMs = Math.max(1, Math.floor(rawMs));
     return out;
 }

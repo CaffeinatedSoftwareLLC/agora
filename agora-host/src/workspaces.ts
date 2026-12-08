@@ -12,13 +12,14 @@ const exec = promisify(execFile);
 const gitContext = new AsyncLocalStorage<AbortSignal>();
 export const withGitSignal = <T>(signal: AbortSignal, fn: () => Promise<T>) => gitContext.run(signal,fn);
 export const gitSignal = () => gitContext.getStore();
+const SAFE_GIT_CONFIG = ['-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null'];
 export async function git(cwd: string, args: string[]): Promise<string> {
-    return (await executeGit(cwd, ['-c', 'core.longpaths=true', ...args], { timeout: 60000,
+    return (await executeGit(cwd, [...SAFE_GIT_CONFIG, ...args], { timeout: 60000,
         signal: gitSignal(), env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 4 * 1024 * 1024 })).stdout;
 }
 // Identity probes cannot acquire an index lock or replace a dead writer's ownership record.
 async function probeGit(cwd: string, args: string[]) {
-    return (await exec('git', ['--no-optional-locks', '-c', 'core.longpaths=true', ...args], {
+    return (await exec('git', ['--no-optional-locks', ...SAFE_GIT_CONFIG, ...args], {
         cwd, windowsHide: true, timeout: 10000, signal: gitSignal(), maxBuffer: 16384,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
     })).stdout;
@@ -37,17 +38,22 @@ async function hasBranch(cwd: string, branch: string) {
     }
 }
 export async function validateWorkspace(w: Workspace) {
-    // A parent checkout also answers is-inside-work-tree=true. Require the exact root.
+    // A parent checkout also answers is-inside-work-tree=true. Require the exact root,
+    // a regular non-symlink .git file, and a real gitdir under <commonDir>/worktrees.
+    const dotGit = await lstat(join(w.cwd, '.git')).catch(() => null);
     if ((await lstat(w.cwd)).isSymbolicLink()
+        || !dotGit || dotGit.isSymbolicLink() || !dotGit.isFile()
         || !samePath(await realpath(w.cwd), (await probeGit(w.cwd, ['rev-parse', '--show-toplevel'])).trim())
         || !samePath(await common(w.cwd), w.commonDir)
         || (await probeGit(w.cwd, ['symbolic-ref', '--short', 'HEAD'])).trim() !== w.branch) throw new Error('unsafe_workspace_reuse');
+    const gitDirPath = (await probeGit(w.cwd, ['rev-parse', '--absolute-git-dir'])).trim();
+    const gitDir = await realpath(gitDirPath);
+    const rel = relative(join(w.commonDir, 'worktrees'), gitDir);
+    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`) || (await lstat(gitDirPath)).isSymbolicLink())
+        throw new Error('unsafe_workspace_git_dir');
 }
 async function registerWorkspaceGit(w: Workspace, local: LocalProfile, log?: (code: string) => void) {
-    const path = (await probeGit(w.cwd, ['rev-parse', '--absolute-git-dir'])).trim();
-    const gitDir = await realpath(path), rel = relative(join(w.commonDir, 'worktrees'), gitDir);
-    if (!rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`) || (await lstat(path)).isSymbolicLink())
-        throw new Error('unsafe_workspace_git_dir');
+    const gitDir = await realpath((await probeGit(w.cwd, ['rev-parse', '--absolute-git-dir'])).trim());
     const record = metadata(local, w.sessionId).replace(/\.json$/, '.git-process.json');
     registerGitWorkspace(w.cwd, gitDir, record, log);
     await recoverGitLocks(w.cwd);

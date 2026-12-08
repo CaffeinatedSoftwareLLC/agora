@@ -78,6 +78,8 @@ beforeAll(async () => {
 
     const bot = await ctx.request.post(`/servers/${serverId}/bots`).set(owner.auth).send({ username: 'finder' });
     botId = bot.body.id;
+    // The capability gateway re-checks the submitting bot's runtime access on every call
+    await ctx.db.query("UPDATE users SET runtime_access = 'auto' WHERE id = $1", [botId]);
     const token = await ctx.request.post(`/servers/${serverId}/bots/${botId}/tokens`).set(owner.auth).send({ name: 'test' });
     botAuth = { Authorization: `Bot ${token.body.token}` };
 
@@ -423,7 +425,8 @@ describe('sandboxed runs (C.8)', () => {
         const elsewhere = await makeRun({ channel: otherChannelId });   // the bot has no access there
         const refused = await gwSearch(elsewhere.auth, { query: 'protocol' });
         expect(refused.statusCode).toBe(403);
-        expect(refused.json().code).toBe('forbidden');
+        // Refused by the gateway's own check of the submitting bot's channel access, before the route's
+        expect(refused.json().code).toBe('no_channel_access');
         expect(calls).toHaveLength(0);
     });
 

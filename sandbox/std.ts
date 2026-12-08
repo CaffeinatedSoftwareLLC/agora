@@ -26,12 +26,13 @@ export class AgoraError extends Error {
 
 const CAP_URL = (Deno.env.get('AGORA_CAP_URL') ?? '').replace(/\/+$/, '');
 const TOKEN = Deno.env.get('AGORA_RUN_TOKEN') ?? '';
+const nativeFetch = globalThis.fetch.bind(globalThis);
 
 async function request(path: string, init: RequestInit): Promise<unknown> {
     if (!CAP_URL || !TOKEN) throw new AgoraError('Capability gateway is not configured for this run', 0, 'not_configured');
     let res: Response;
     try {
-        res = await fetch(`${CAP_URL}${path}`, {
+        res = await nativeFetch(`${CAP_URL}${path}`, {
             ...init,
             headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${TOKEN}` },
         });
@@ -321,4 +322,5 @@ export async function testReport(
     return postReport(card);
 }
 
-export const agora = { call, chat, search, generateImage, tts, generateVideo, decide, searchFiles, readFileText, postFile, postMessage, postReport, testReport, parseTestResults, AgoraError };
+Object.freeze(AgoraError.prototype);
+export const agora = Object.freeze({ call, chat, search, generateImage, tts, generateVideo, decide, searchFiles, readFileText, postFile, postMessage, postReport, testReport, parseTestResults, AgoraError });

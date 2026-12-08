@@ -493,13 +493,13 @@ export class AgoraApi {
 
     /** Who may give agents instructions in a channel right now. */
     async getDirectors(channelId: string): Promise<Director[]> {
-        const res = await this.request<{ directors: Director[] }>('GET', `/channels/${channelId}/directors`);
+        const res = await this.request<{ directors: Director[] }>('GET', `/channels/${encodeURIComponent(channelId)}/directors`);
         return res.directors;
     }
 
     /** The channel's project context: instructions and pinned files. */
     async getProject(channelId: string): Promise<ProjectContext> {
-        return this.request('GET', `/channels/${channelId}/project`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/project`);
     }
 
     async getMessages(
@@ -510,7 +510,7 @@ export class AgoraApi {
         if (opts?.limit) params.set('limit', String(opts.limit));
         if (opts?.before) params.set('before', opts.before);
         const qs = params.toString();
-        return this.request('GET', `/channels/${channelId}/messages${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages${qs ? `?${qs}` : ''}`);
     }
 
     /**
@@ -529,27 +529,27 @@ export class AgoraApi {
         if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
         const body: Record<string, unknown> = clientKey ? { content, client_key: clientKey } : { content };
         if (opts?.requireDirect) body.require_direct = true;
-        return this.request('POST', `/channels/${channelId}/messages`, body, headers);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/messages`, body, headers);
     }
 
     /** Session commands: start, end, resume (need can_direct) and sessions (listing). */
     async agentCommand(channelId: string, body: AgentCommand): Promise<AgentCommandResult> {
-        return this.request('POST', `/channels/${channelId}/agent-commands`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/agent-commands`, body);
     }
     async tasks(channelId: string): Promise<{ cards: TaskCard[]; canManage: boolean }> {
-        return this.request('GET', `/channels/${channelId}/tasks`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/tasks`);
     }
     async createTask(channelId: string, body: { title: string; description?: string; profile?: string; start?: boolean }): Promise<{ action: string; card: TaskCard }> {
-        return this.request('POST', `/channels/${channelId}/tasks`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/tasks`, body);
     }
     async updateTask(channelId: string, taskId: string, body: { title?: string; description?: string; status?: TaskCard['status']; profile?: string | null }): Promise<{ card: TaskCard }> {
-        return this.request('PATCH', `/channels/${channelId}/tasks/${encodeURIComponent(taskId)}`, body);
+        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/tasks/${encodeURIComponent(taskId)}`, body);
     }
     async startTask(channelId: string, taskId: string): Promise<{ action: string; card: TaskCard }> {
-        return this.request('POST', `/channels/${channelId}/tasks/${encodeURIComponent(taskId)}/start`);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/tasks/${encodeURIComponent(taskId)}/start`);
     }
     async startSubtask(channelId: string, body: SubtaskRequest): Promise<{ action: string; session: AgentSession }> {
-        return this.request('POST', `/channels/${channelId}/subtasks`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/subtasks`, body);
     }
     /** The receipts ledger (docs/receipts.md): a thread's receipts oldest first, or the channel's most recently changed first. */
     async receipts(channelId: string, opts: { threadId?: string; kind?: Receipt['kind']; since?: string; limit?: number } = {}): Promise<{ receipts: Receipt[] }> {
@@ -558,11 +558,11 @@ export class AgoraApi {
         if (!opts.threadId && opts.since) query.set('since', opts.since);
         if (!opts.threadId && opts.limit) query.set('limit', String(opts.limit));
         const qs = query.toString();
-        const path = opts.threadId ? `/channels/${channelId}/threads/${encodeURIComponent(opts.threadId)}/receipts` : `/channels/${channelId}/receipts`;
+        const path = opts.threadId ? `/channels/${encodeURIComponent(channelId)}/threads/${encodeURIComponent(opts.threadId)}/receipts` : `/channels/${encodeURIComponent(channelId)}/receipts`;
         return this.request('GET', `${path}${qs ? `?${qs}` : ''}`);
     }
     async attachReceiptEvidence(channelId: string, receiptId: string, body: { sha?: string; paths?: string[]; tested?: boolean; note?: string }): Promise<{ receipt: Receipt }> {
-        return this.request('POST', `/channels/${channelId}/receipts/${encodeURIComponent(receiptId)}/attach`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/receipts/${encodeURIComponent(receiptId)}/attach`, body);
     }
     /** agent_status (#230): context and usage-window use, stored on this bot's live terminal sessions. */
     async reportStatus(body: AgentStatusReport): Promise<{ sessions: string[]; warned: boolean }> {
@@ -572,18 +572,18 @@ export class AgoraApi {
         action: 'reserve' | 'renew' | 'release'; paths?: string[]; reservationId?: string;
         ttlSeconds?: number; reason?: string; threadId?: string; force?: boolean;
     }): Promise<{ reservation?: FileReservation; released?: string[] }> {
-        return this.request('POST', `/channels/${channelId}/file-reservations`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/file-reservations`, body);
     }
     async fileReservations(channelId: string): Promise<{ reservations: FileReservation[] }> {
-        return this.request('GET', `/channels/${channelId}/file-reservations`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/file-reservations`);
     }
 
     async handoffOffer(channelId: string, body: { threadId: string; to: string; summary: string; ttlSeconds?: number }): Promise<{ offer: HandoffOffer }> {
-        return this.request('POST', `/channels/${channelId}/handoffs`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/handoffs`, body);
     }
     async handoffAnswer(channelId: string, offerId: string, body: { action: 'accept' | 'decline' | 'cancel'; reason?: string }):
         Promise<{ offer: HandoffOffer; alreadyAccepted?: boolean; transferred?: string[]; skipped?: string[] }> {
-        return this.request('POST', `/channels/${channelId}/handoffs/${offerId}`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/handoffs/${encodeURIComponent(offerId)}`, body);
     }
 
     async getCursors(): Promise<Cursor[]> {
@@ -598,7 +598,7 @@ export class AgoraApi {
         const params = new URLSearchParams();
         if (opts?.after) params.set('after', opts.after);
         if (opts?.limit) params.set('limit', String(opts.limit));
-        return this.request('GET', `/channels/${channelId}/attention?${params}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/attention?${params}`);
     }
 
     async getAttentionCursors(): Promise<Cursor[]> {
@@ -606,14 +606,14 @@ export class AgoraApi {
     }
 
     async updateAttentionCursor(channelId: string, lastReadId: string): Promise<{ channelId: string; lastReadId: string }> {
-        return this.request('PUT', `/bots/@me/attention-cursors/${channelId}`, { lastReadId });
+        return this.request('PUT', `/bots/@me/attention-cursors/${encodeURIComponent(channelId)}`, { lastReadId });
     }
 
     async updateCursor(
         channelId: string,
         lastReadId: string,
     ): Promise<{ channelId: string; lastReadId: string }> {
-        return this.request('PUT', `/bots/@me/cursors/${channelId}`, { lastReadId });
+        return this.request('PUT', `/bots/@me/cursors/${encodeURIComponent(channelId)}`, { lastReadId });
     }
 
     /** Thread replies, oldest-first. `after` returns only replies newer than that ID. */
@@ -626,7 +626,7 @@ export class AgoraApi {
         if (opts?.limit) params.set('limit', String(opts.limit));
         if (opts?.after) params.set('after', opts.after);
         const qs = params.toString();
-        return this.request('GET', `/channels/${channelId}/messages/${threadId}/replies${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies${qs ? `?${qs}` : ''}`);
     }
 
     /**
@@ -640,7 +640,7 @@ export class AgoraApi {
         let truncated = false;
         for (let page = 0, cursor = after; page < maxPages; page++) {
             const res = await agoraFetch(this.baseUrl,
-                `${this.baseUrl}/channels/${channelId}/messages/${threadId}/replies?limit=100&order=asc&after=${encodeURIComponent(cursor)}`, { headers: this.auth() });
+                `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies?limit=100&order=asc&after=${encodeURIComponent(cursor)}`, { headers: this.auth() });
             if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET replies`, res.status, null, null);
             const state = res.headers.get('x-agora-thread-state');
             open = state === 'open' ? true : state === 'closed' ? false : null;
@@ -663,7 +663,7 @@ export class AgoraApi {
         const headers: Record<string, string> = {};
         if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
         const body = clientKey ? { content, client_key: clientKey } : { content };
-        return this.request('POST', `/channels/${channelId}/messages/${threadId}/replies`, body, headers);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies`, body, headers);
     }
 
     /** Open threads in a channel, most recently active first. */
@@ -676,7 +676,7 @@ export class AgoraApi {
         if (opts?.before) params.set('before', opts.before);
         if (opts?.state === 'closed') params.set('state', 'closed');
         const qs = params.toString();
-        return this.request('GET', `/channels/${channelId}/threads${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/threads${qs ? `?${qs}` : ''}`);
     }
 
     async setThreadClosed(
@@ -685,7 +685,7 @@ export class AgoraApi {
         closed: boolean,
         opts?: { reason?: ThreadCloseReason; successor?: string },
     ): Promise<{ id: string; threadClosedAt: string | null; closeReason?: ThreadCloseReason | null; successorId?: string | null }> {
-        return this.request('PATCH', `/channels/${channelId}/messages/${threadId}/thread`, {
+        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/thread`, {
             closed,
             ...(opts?.reason ? { reason: opts.reason } : {}),
             ...(opts?.successor ? { successor: opts.successor } : {}),
@@ -700,7 +700,7 @@ export class AgoraApi {
         threadId: string,
         lastReadId: string,
     ): Promise<{ threadId: string; channelId: string; lastReadId: string }> {
-        return this.request('PUT', `/bots/@me/thread-cursors/${threadId}`, { lastReadId });
+        return this.request('PUT', `/bots/@me/thread-cursors/${encodeURIComponent(threadId)}`, { lastReadId });
     }
 
     /** Submit code to the sandboxed runtime. Denied runs come back as 403 with the run body. */
@@ -727,7 +727,7 @@ export class AgoraApi {
         if (opts.tag) params.set('tag', opts.tag);
         if (opts.limit) params.set('limit', String(opts.limit));
         const qs = params.toString();
-        return this.request('GET', `/channels/${channelId}/files/search${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/files/search${qs ? `?${qs}` : ''}`);
     }
 
     /** The readable text of a file (text files, PDFs and Office documents), one page at a time. */
@@ -736,21 +736,21 @@ export class AgoraApi {
         if (opts.offset) params.set('offset', String(opts.offset));
         if (opts.limit) params.set('limit', String(opts.limit));
         const qs = params.toString();
-        return this.request('GET', `/files/${fileId}/text${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/files/${encodeURIComponent(fileId)}/text${qs ? `?${qs}` : ''}`);
     }
 
     /** An image file (PNG, JPEG, GIF, WebP), scaled down by the server to fit a model. */
     async readFileImage(fileId: string): Promise<FileImage> {
-        return this.request('GET', `/files/${fileId}/image`);
+        return this.request('GET', `/files/${encodeURIComponent(fileId)}/image`);
     }
 
     /** Claude Code Channel: post a Claude Code permission prompt as an owner-only approval card. */
     async relayPermission(channelId: string, body: { relayId: string; toolName: string; description: string; inputPreview: string }): Promise<{ id: string; relayId: string; status: string }> {
-        return this.request('POST', `/channels/${channelId}/permission-relays`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/permission-relays`, body);
     }
 
     async getPermissionRelay(channelId: string, requestId: string): Promise<{ id: string; relayId: string; status: string }> {
-        return this.request('GET', `/channels/${channelId}/permission-relays/${requestId}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/permission-relays/${encodeURIComponent(requestId)}`);
     }
 
     /** Stream multipart bytes without loading an admin-sized file into memory. Never retry a blob upload. */
@@ -767,7 +767,9 @@ export class AgoraApi {
     }
 
     async postFile(channelId: string, fileId: string, content: string | undefined, opts: { threadId?: string; idempotencyKey: string }): Promise<Message & { replayed?: boolean }> {
-        const path = opts.threadId ? `/channels/${channelId}/messages/${opts.threadId}/replies` : `/channels/${channelId}/messages`;
+        const path = opts.threadId
+            ? `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(opts.threadId)}/replies`
+            : `/channels/${encodeURIComponent(channelId)}/messages`;
         return this.request('POST', path, { ...(content ? { content } : {}), attachments: [fileId] }, { 'Idempotency-Key': opts.idempotencyKey });
     }
 
@@ -775,29 +777,31 @@ export class AgoraApi {
     async postArtifact(channelId: string, body: { content?: string; artifact: { id?: string; title?: string; kind?: ArtifactKind; content: string } },
         opts: { threadId?: string; clientKey?: string; idempotencyKey?: string } = {}): Promise<Message> {
         const headers: Record<string, string> = opts.idempotencyKey ? { 'idempotency-key': opts.idempotencyKey } : {};
-        const path = opts.threadId ? `/channels/${channelId}/messages/${opts.threadId}/replies` : `/channels/${channelId}/messages`;
+        const path = opts.threadId
+            ? `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(opts.threadId)}/replies`
+            : `/channels/${encodeURIComponent(channelId)}/messages`;
         return this.request('POST', path, { ...body, ...(opts.clientKey ? { client_key: opts.clientKey } : {}) }, headers);
     }
     async getArtifact(channelId: string, artifactId: string): Promise<ArtifactInfo> {
-        return this.request('GET', `/channels/${channelId}/artifacts/${encodeURIComponent(artifactId)}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${encodeURIComponent(artifactId)}`);
     }
     async getArtifactVersion(channelId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
-        return this.request('GET', `/channels/${channelId}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`);
     }
     async requestPreview(channelId: string, body: { url: string; threadId?: string; width?: number; height?: number; fullPage?: boolean }): Promise<{ id: string; status: string }> {
-        return this.request('POST', `/channels/${channelId}/browser-previews`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/browser-previews`, body);
     }
     async getPreview(channelId: string, previewId: string): Promise<BrowserPreview> {
-        return this.request('GET', `/channels/${channelId}/browser-previews/${previewId}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/browser-previews/${encodeURIComponent(previewId)}`);
     }
     /** The PNG a finished preview posted. */
     async getPreviewScreenshot(channelId: string, previewId: string): Promise<Buffer> {
-        const res = await agoraFetch(this.baseUrl, `${this.baseUrl}/channels/${channelId}/browser-previews/${previewId}/screenshot`, { headers: this.auth() });
+        const res = await agoraFetch(this.baseUrl, `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/browser-previews/${encodeURIComponent(previewId)}/screenshot`, { headers: this.auth() });
         if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET screenshot`, res.status, null, null);
         return Buffer.from(await res.arrayBuffer());
     }
 
     async getRun(runId: string): Promise<RuntimeRun> {
-        return this.request('GET', `/runtime/runs/${runId}`);
+        return this.request('GET', `/runtime/runs/${encodeURIComponent(runId)}`);
     }
 }

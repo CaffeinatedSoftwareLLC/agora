@@ -505,11 +505,22 @@ export async function botRoutes(app: FastifyInstance) {
 
     // ─── Bot Token Management (human auth, bot owner or Administrator) ───
 
-    // Inline preHandler: verify caller is the bot's owner or has Administrator
+    // Inline preHandler: verify caller is a server member and either the bot's owner or an Administrator
     async function requireBotOwnerOrAdmin(request: FastifyRequest, reply: FastifyReply) {
+        if (request.isBot) {
+            return reply.status(403).send({ error: 'Bots cannot manage bot tokens' });
+        }
         const { serverId, id: botId } = request.params as any;
         const userId = request.userId;
         const db = request.dbClient!;
+
+        const member = await db.query(
+            'SELECT 1 FROM server_members WHERE server_id = $1 AND user_id = $2',
+            [serverId, userId]
+        );
+        if (member.rows.length === 0) {
+            return reply.status(403).send({ error: 'Not a member of this server' });
+        }
 
         const botRow = await db.query(
             'SELECT bot_owner_id FROM users WHERE id = $1 AND bot = true AND server_id = $2',

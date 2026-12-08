@@ -1,5 +1,5 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -108,19 +108,34 @@ export class ProcessRunner implements Runner {
     }
 }
 
+const MAX_SNAPSHOT_FILE_BYTES = 16 * 1024 * 1024;
+
 /** Compare dirty file contents, including files already dirty at launch and untracked files. */
 export async function worktreeSnapshot(cwd: string): Promise<Map<string, string> | null> {
     try {
-        const { stdout } = await promisify(execFile)('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all'],
-            { cwd, windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024 });
+        const { stdout } = await promisify(execFile)('git',
+            ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', 'status', '--porcelain=v1', '-z', '--untracked-files=all'],
+            { cwd, windowsHide: true, timeout: 10000, maxBuffer: 2 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
         const entries = stdout.split('\0');
         const snapshot = new Map<string, string>();
         for (let i = 0; i < entries.length; i++) {
             const entry = entries[i];
             if (!entry) continue;
             const path = entry.slice(3);
-            const bytes = await readFile(join(cwd, path)).catch(() => null);
-            snapshot.set(path, entry.slice(0, 2) + (bytes ? createHash('sha256').update(bytes).digest('hex') : 'deleted'));
+            const full = join(cwd, path);
+            const info = await lstat(full).catch(() => null);
+            let digest = 'deleted';
+            if (info) {
+                if (info.isSymbolicLink() || !info.isFile()) {
+                    digest = 'nonfile';
+                } else if (info.size > MAX_SNAPSHOT_FILE_BYTES) {
+                    digest = `oversized:${info.size}`;
+                } else {
+                    const bytes = await readFile(full).catch(() => null);
+                    digest = bytes ? createHash('sha256').update(bytes).digest('hex') : 'deleted';
+                }
+            }
+            snapshot.set(path, entry.slice(0, 2) + digest);
             if (/[RC]/.test(entry.slice(0, 2))) { const old = entries[++i]; if (old) snapshot.set(old, 'renamed'); }
         }
         return snapshot;

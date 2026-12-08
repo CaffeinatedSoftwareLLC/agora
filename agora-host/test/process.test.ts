@@ -67,7 +67,10 @@ it('compares worktree fingerprints including already dirty, removed and newly un
 it('snapshots renamed and untracked paths with spaces using nul-delimited git status', async () => {
     const { worktreeSnapshot } = await import('../src/process.js');
     mocked.execFile.mockImplementation((_exe, args, opts, cb) => {
-        expect(args).toEqual(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+        expect(args).toEqual([
+            '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
+            'status', '--porcelain=v1', '-z', '--untracked-files=all',
+        ]);
         expect(opts.windowsHide).toBe(true);
         cb(null, { stdout: 'R  new name.txt\0old name.txt\0?? untracked file\0', stderr: '' });
     });

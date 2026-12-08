@@ -81,7 +81,12 @@ describe('argv/config isolation', () => {
         expect(launch.args).toContain('1.5'); expect(launch.args).not.toContain('--dangerously-skip-permissions');
         expect(launch.args).toContain('mcp__agora__chat_history,mcp__agora__chat_send,mcp__agora__thread_start');
         const mcp = await readFile(launch.args[launch.args.indexOf('--mcp-config') + 1], 'utf8');
-        expect(Object.keys(JSON.parse(mcp).mcpServers)).toEqual(['agora']); expect(mcp).not.toContain('.secret');
+        const parsedMcp = JSON.parse(mcp);
+        expect(Object.keys(parsedMcp.mcpServers)).toEqual(['agora']);
+        expect(parsedMcp.mcpServers.agora.env.AGORA_BOT_TOKEN).toBe('bot_selected.secret');
+        expect(launch.env.AGORA_BOT_TOKEN).toBeUndefined();
+        expect(mcp).not.toContain(c.hostToken);
+        expect(mcp).not.toContain('bot_sibling');
         expect(launch.env.CLAUDE_CONFIG_DIR).toBe(c.profiles.builder.stateDir);
         expect(launch.env.AGORA_HOOKS).toBe('off'); expect(launch.env.AGORA_STOP_HOOK).toBe('off');
     });

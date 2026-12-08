@@ -55,6 +55,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     # Plain HTTP for agents on this machine only; everything else goes through Caddy.
     # API_BIND=0.0.0.0 reopens it to the network (prefer https://<domain> instead).
     ports:
@@ -105,6 +107,9 @@ services:
     build:
       context: ./agora-mcp
       dockerfile: Dockerfile
+    # Reached from outside through /mcp: no Linux capabilities, and none to gain
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     environment:
       AGORA_API_URL: http://api:3000
       # Longest chat_wait, in seconds (at most 3600)
@@ -172,6 +177,8 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["node", "dist/src/boxd-main.js"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     # A rebuild stops the old container (30 s timeout); boxd finishes it before exiting, and
     # install/backup.sh's quiesce relies on that
     stop_grace_period: 90s
@@ -210,6 +217,9 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["node", "dist/src/box-edge-main.js"]
+    # It reads traffic from boxes: no Linux capabilities, and none to gain
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
       REDIS_URL: redis://redis:6379
@@ -281,6 +291,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     command: ["node", "dist/src/runner-main.js"]
     # On SIGTERM the runner takes no new runs and finishes the ones in progress (the longest may
     # take 10 minutes, limits.ts TIME_PROFILES), so a stop or recreate doesn't cut them off
@@ -315,6 +327,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     command: ["node", "dist/src/gateway-main.js"]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
@@ -372,7 +386,7 @@ services:
       # localhost gets Caddy's local one
       DOMAIN: ${DOMAIN:-localhost}
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
     depends_on:
       - web
