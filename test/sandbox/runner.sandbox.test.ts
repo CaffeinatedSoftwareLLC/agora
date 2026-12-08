@@ -132,8 +132,9 @@ describe('running code', () => {
     test('pausing the submitting bot kills its running container (3.8)', async () => {
         const botId = generateUlid();
         await ctx.db.query(
-            // An active owner: since 43588e3 a bot without one is denied before it runs
-            `INSERT INTO users (id, username, bot, server_id, bot_owner_id) VALUES ($1, $2, true, $3, $4)`,
+            // An active owner: since 43588e3 a bot without one is denied before it runs. Runtime access
+            // 'auto': the runner now denies a bot whose access is 'none' (the column's default) at claim
+            `INSERT INTO users (id, username, bot, server_id, bot_owner_id, runtime_access) VALUES ($1, $2, true, $3, $4, 'auto')`,
             [botId, `pausebot${botId.slice(-6).toLowerCase()}`, serverId, ownerId]
         );
         const id = await insertRun('while (true) {}', { limits: { wallClockMs: 30_000 } });
