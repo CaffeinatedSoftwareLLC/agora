@@ -140,7 +140,7 @@ describe('opencode in live terminal mode', () => {
         expect(ptys[0].child.stdin!.bytesWritten ?? 0).toBe(typedBefore);
         // The assistant message's tokens: input 1200, output 300 + thinking 50, cache read 400, cache write 100
         await until(() => t.of('live:usage').length === 1);
-        expect(t.of('live:usage')[0]).toEqual({ sessionId: SID, tokens: 2050, model: 'openrouter/qwen/qwen3-coder', inputTokens: 1200, outputTokens: 350, cachedInputTokens: 400, cacheWriteTokens: 100 });
+        expect(t.of('live:usage')[0]).toEqual({ sessionId: SID, tokens: 2050, model: 'openrouter/qwen/qwen3-coder', inputTokens: 1200, outputTokens: 350, cachedInputTokens: 400, cacheWriteTokens: 100, reportId: expect.stringMatching(/^msg_/) });
     });
 
     it('a repeat of a message the CLI took is answered with its receipt and not handed over again; one the CLI refused can be tried again', async () => {
@@ -263,7 +263,7 @@ describe('the pieces', () => {
         const done = { id: 'msg_2', role: 'assistant', providerID: 'openrouter', modelID: 'qwen/qwen3-coder', tokens: { input: 10, output: 5 }, time: { completed: 1 } };
         // Not finished yet: nothing; finished: once, with its split; the same again: nothing
         expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: { ...done, time: {} } } })).toEqual([]);
-        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: done } })).toEqual([{ kind: 'usage', tokens: 15, inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, cacheWriteTokens: 0, model: 'openrouter/qwen/qwen3-coder' }]);
+        expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: done } })).toEqual([{ kind: 'usage', tokens: 15, inputTokens: 10, outputTokens: 5, cachedInputTokens: 0, cacheWriteTokens: 0, model: 'openrouter/qwen/qwen3-coder', reportId: 'msg_2' }]);
         expect(sig({ type: 'message.updated', properties: { sessionID: mine, info: done } })).toEqual([]);
         expect(sig({ type: 'permission.asked', properties: { sessionID: mine } })).toEqual([{ kind: 'waiting' }]);
         expect(sig({ type: 'session.idle', properties: { sessionID: mine } })).toEqual([{ kind: 'idle' }]);

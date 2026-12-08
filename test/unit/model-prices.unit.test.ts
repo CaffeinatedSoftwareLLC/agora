@@ -29,6 +29,15 @@ describe('costMicros', () => {
             .toBe(Math.round((12_000 * 2 + 3_500 * 10 + 480_000 * 0.1 + 20_000 * 2.5)));
         expect(costMicros(sonnet, { inputTokens: 0, outputTokens: 0 })).toBe(0);
     });
+    it('counts near the safe-integer limit neither overflow nor lose precision', () => {
+        const p = { inputPriceMicrosPerMtok: 15_000_000, outputPriceMicrosPerMtok: 75_000_000, cachedInputPriceMicrosPerMtok: 1_500_000, cacheWritePriceMicrosPerMtok: 18_750_000 };
+        const n = 9_007_199_254_740_991;
+        const exact = (BigInt(n) * 15_000_000n + 500_000n) / 1_000_000n;
+        expect(BigInt(costMicros(p, { inputTokens: n, outputTokens: 0 }))).toBe(exact > BigInt(n) ? BigInt(n) : exact);
+        expect(costMicros(p, { inputTokens: n, outputTokens: n, cachedInputTokens: n, cacheWriteTokens: n })).toBe(Number.MAX_SAFE_INTEGER);
+        // Exact where the float product would not be
+        expect(costMicros({ inputPriceMicrosPerMtok: 3_000_000, outputPriceMicrosPerMtok: 0 }, { inputTokens: 1_000_000_000_000_001, outputTokens: 0 })).toBe(3_000_000_000_000_003);
+    });
     it('a missing cache price charges those tokens as plain input', () => {
         const neon = TABLE[4];
         expect(costMicros(neon, { inputTokens: 0, outputTokens: 0, cachedInputTokens: 1_000_000 })).toBe(150_000);

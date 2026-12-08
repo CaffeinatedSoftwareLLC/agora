@@ -33,3 +33,15 @@ CREATE INDEX idx_ai_usage_agent_session ON ai_usage_events(agent_session_id, cre
 
 -- The ledger was append-only for the app role. Agent rows are written by the server's own
 -- connection (the agent host routes), never by app_user, so the grants stay as they are.
+
+-- A live terminal's usage reports are additive, one per assistant message, and a host that
+-- reconnects or restarts can send one again. A report that names the thing it reports (`reportId`:
+-- for opencode, the message's id) is booked once per session: the server claims the pair here, in
+-- the same statement that adds the tokens to the session, so a repeat changes neither. A report
+-- without an id (an older host) is booked as it always was.
+CREATE TABLE agent_live_reports (
+    session_id CHAR(26) NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    report_id VARCHAR(100) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (session_id, report_id)
+);

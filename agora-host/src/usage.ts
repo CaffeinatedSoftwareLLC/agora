@@ -17,7 +17,7 @@ export interface ModelUsage {
 }
 
 const count = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
-const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]{0,127}$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/\[\]-]{0,99}$/;
 export const modelName = (v: unknown): string | null => (typeof v === 'string' && MODEL.test(v) ? v : null);
 
 /** Adds `b` to `a`, model by model. Undefined only when both are. */
@@ -101,11 +101,17 @@ export function acpUsage(usage: any, model: string | null): ModelUsage | null {
     const thought = count(usage.thoughtTokens) ? usage.thoughtTokens : 0;
     const total = count(usage.totalTokens) ? usage.totalTokens : null;
     const make = (input: number, output: number): ModelUsage => ({ model: modelName(model), inputTokens: input, outputTokens: output, cachedInputTokens: read, cacheWriteTokens: write });
-    if (read + write === 0 && (thought === 0 || total === null || total === usage.inputTokens + usage.outputTokens)) return make(usage.inputTokens, usage.outputTokens);
+    if (read + write === 0 && thought === 0) return make(usage.inputTokens, usage.outputTokens);
     if (total === null) return null;
-    for (const output of thought ? [usage.outputTokens, usage.outputTokens + thought] : [usage.outputTokens]) {
-        if (total === usage.inputTokens + output + read + write) return make(usage.inputTokens, output);
-        if (read + write > 0 && total === usage.inputTokens + output && read + write <= usage.inputTokens) return make(usage.inputTokens - read - write, output);
+    // Every reading of the numbers that adds up to the total; a split is given only when exactly one does
+    const candidates: ModelUsage[] = [];
+    const outputs = [usage.outputTokens, ...(thought > 0 ? [usage.outputTokens + thought] : [])];
+    // "Thinking is inside the output" is the first reading: it needs thought <= output, and the output stays as it is
+    if (thought > usage.outputTokens) outputs.shift();
+    for (const output of outputs) {
+        if (total === usage.inputTokens + output + read + write) candidates.push(make(usage.inputTokens, output));
+        if (read + write > 0 && total === usage.inputTokens + output && read + write <= usage.inputTokens) candidates.push(make(usage.inputTokens - read - write, output));
     }
-    return null;
+    const distinct = candidates.filter((x, i) => candidates.findIndex(y => y.inputTokens === x.inputTokens && y.outputTokens === x.outputTokens) === i);
+    return distinct.length === 1 ? distinct[0] : null;
 }

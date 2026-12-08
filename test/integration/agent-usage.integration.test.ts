@@ -108,6 +108,35 @@ describe('a run reported with a split', () => {
         expect(rows[0]).toMatchObject({ input: 6_000, output: 3_000, cost_micros: 12_000, unsplit: 0 });
     });
 
+    it('a model that changes its spelling between a heartbeat and the completion is not counted twice', async () => {
+        const { c } = await wake();
+        const at = (model: string, input: number, output: number) => [{ model, inputTokens: input, outputTokens: output, cachedInputTokens: 0, cacheWriteTokens: 0 }];
+        await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) });
+        expect((await complete(c, { tokensUsed: 4_500, usage: at('usage-test-model[1m]', 3_000, 1_500) })).status).toBe(200);
+        const rows = await ledger(c.run.id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ model: 'usage-test-model[1m]', usage_kind: 'split', input: 3_000, output: 1_500, unsplit: 0 });
+        // A late, lower report under the old name adds nothing
+        await beat(c, { tokensUsed: 3_000, usage: at('usage-test-model', 2_000, 1_000) });
+        expect(await ledger(c.run.id)).toMatchObject([{ model: 'usage-test-model[1m]', input: 3_000, output: 1_500 }]);
+    });
+
+    it('huge counts never fail the request: caps on every kind, the excess kept as unsplit tokens', async () => {
+        const { c } = await wake();
+        const big = 9_000_000_000_000_000;
+        const res = await complete(c, { usage: [{ model: 'usage-test-model', inputTokens: 3_000_000_000, outputTokens: 10, cachedInputTokens: big, cacheWriteTokens: big }] });
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        const rows = await ledger(c.run.id);
+        expect(rows[0]).toMatchObject({ usage_kind: 'split', input: 1_000_000_000, output: 10, cached: 1e12, write: 1e12, unsplit: 0 });
+        expect(Number.isSafeInteger(rows[0].cost_micros)).toBe(true);
+        // 2e9 cut off the input, and 2 x (9e15 - 1e12) off the cache kinds: more than a safe integer, so held at the largest one
+        expect(rows[1]).toMatchObject({ usage_kind: 'total', unsplit: Number.MAX_SAFE_INTEGER, cost_micros: null });
+        // With no total reported, a cut-off is not lost either
+        const again = await wake();
+        expect((await complete(again.c, { usage: [{ model: 'usage-test-model', inputTokens: 3_000_000_000, outputTokens: 10 }] })).status).toBe(200);
+        expect(await ledger(again.c.run.id)).toMatchObject([{ usage_kind: 'split', input: 1_000_000_000 }, { usage_kind: 'total', unsplit: 2_000_000_000 }]);
+    });
+
     it('keeps its cost when the price table changes afterwards', async () => {
         const { c } = await wake();
         await complete(c, { tokensUsed: 2_000_000, usage: [{ model: 'usage-test-model', inputTokens: 1_000_000, outputTokens: 1_000_000 }] });
@@ -170,6 +199,14 @@ describe('a live terminal\'s report', () => {
             `SELECT usage_kind, input_tokens::int AS input, output_tokens::int AS output, unsplit_tokens::int AS unsplit, cost_micros, agent_run_id
              FROM ai_usage_events WHERE agent_session_id = $1 AND agent_run_id IS NULL ORDER BY usage_kind`, [sessionId])).rows;
         expect(rows).toMatchObject([{ usage_kind: 'split', input: 1_000, output: 500, unsplit: 0, cost_micros: '2000' }, { usage_kind: 'total', unsplit: 900, cost_micros: null }]);
+    });
+
+    it('what the split does not account for is a separate unpriced row, never part of the priced one', async () => {
+        const { sessionId } = await wake();
+        await bookLiveUsage(ctx.db, { sessionId, serverId, channelId, adapter: 'claude', profileModel: 'usage-test-model' }, 2_000, { model: null, inputTokens: 1_000, outputTokens: 500, cachedInputTokens: null, cacheWriteTokens: null });
+        const rows = (await ctx.db.query(
+            `SELECT usage_kind, unsplit_tokens::int AS unsplit, cost_micros FROM ai_usage_events WHERE agent_session_id = $1 AND agent_run_id IS NULL ORDER BY usage_kind`, [sessionId])).rows;
+        expect(rows).toMatchObject([{ usage_kind: 'split', unsplit: 0, cost_micros: '2000' }, { usage_kind: 'total', unsplit: 500, cost_micros: null }]);
     });
 
     it('opencode and oh-my-pi are priced from OpenRouter rows, by the whole model ID', async () => {

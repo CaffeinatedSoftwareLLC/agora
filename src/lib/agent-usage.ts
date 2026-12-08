@@ -25,6 +25,8 @@ export interface ModelUsageReport {
     outputTokens: number;
     cachedInputTokens: number;
     cacheWriteTokens: number;
+    /** Tokens of this report that a cap cut off (readUsage): kept as unsplit tokens, never lost */
+    excessTokens?: number;
 }
 
 const COUNT = { type: 'integer', minimum: 0, maximum: 9007199254740991 } as const;
@@ -34,7 +36,7 @@ export const usageSchema = {
     items: {
         type: 'object', required: ['inputTokens', 'outputTokens'],
         properties: {
-            model: { type: ['string', 'null'], maxLength: 128 },
+            model: { type: ['string', 'null'], maxLength: 100 },
             inputTokens: COUNT, outputTokens: COUNT, cachedInputTokens: COUNT, cacheWriteTokens: COUNT,
         },
     },
@@ -54,6 +56,12 @@ const whole = (v: unknown): number => (typeof v === 'number' && Number.isSafeInt
  */
 const INT_CAP = 1_000_000_000;
 const int = (v: number): number => Math.min(v, INT_CAP);
+/** Cached input and cache writes are BIGINT columns, and the cost sum has to stay exact: 10^12 each is far beyond any real run. */
+const CACHE_CAP = 1_000_000_000_000;
+const SAFE = Number.MAX_SAFE_INTEGER;
+/** `v` capped, and what the cap cut off */
+const capped = (v: number, cap: number): [number, number] => (v > cap ? [cap, v - cap] : [v, 0]);
+const addSafe = (a: number, b: number): number => Math.min(SAFE, a + b);
 
 /** What a host sent, as rows this file trusts the shape of; null when it sent no split. */
 export function readUsage(raw: unknown): ModelUsageReport[] | null {
@@ -62,10 +70,13 @@ export function readUsage(raw: unknown): ModelUsageReport[] | null {
     for (const u of raw.slice(0, 16)) {
         if (!u || typeof u !== 'object') continue;
         const r = u as Record<string, unknown>;
+        const [inputTokens, e1] = capped(whole(r.inputTokens), INT_CAP);
+        const [outputTokens, e2] = capped(whole(r.outputTokens), INT_CAP);
+        const [cachedInputTokens, e3] = capped(whole(r.cachedInputTokens), CACHE_CAP);
+        const [cacheWriteTokens, e4] = capped(whole(r.cacheWriteTokens), CACHE_CAP);
         out.push({
             model: typeof r.model === 'string' ? r.model : null,
-            inputTokens: int(whole(r.inputTokens)), outputTokens: int(whole(r.outputTokens)),
-            cachedInputTokens: whole(r.cachedInputTokens), cacheWriteTokens: whole(r.cacheWriteTokens),
+            inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, excessTokens: addSafe(addSafe(e1, e2), addSafe(e3, e4)),
         });
     }
     return out.length ? out : null;
@@ -128,7 +139,7 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
     if (!ctx) return;
     const runId = run.id.trim();
     const have = (await c.query(
-        `SELECT model, usage_kind, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens
+        `SELECT model, usage_kind, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, unsplit_tokens
          FROM ai_usage_events WHERE agent_run_id = $1`, [runId])).rows;
     const split = new Map<string, Omit<ModelUsageReport, 'model'>>();
     for (const r of have) {
@@ -137,12 +148,29 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
     }
     // The same model reported under two spellings of "nobody said" is one model
     const reported = new Map<string, Omit<ModelUsageReport, 'model'>>();
+    let excess = 0;
     for (const u of usage ?? []) {
         const key = modelKey(u.model, ctx.model);
         const sum = reported.get(key) ?? { inputTokens: 0, outputTokens: 0, cachedInputTokens: 0, cacheWriteTokens: 0 };
-        sum.inputTokens = int(sum.inputTokens + u.inputTokens); sum.outputTokens = int(sum.outputTokens + u.outputTokens);
-        sum.cachedInputTokens += u.cachedInputTokens; sum.cacheWriteTokens += u.cacheWriteTokens;
+        const parts = [capped(sum.inputTokens + u.inputTokens, INT_CAP), capped(sum.outputTokens + u.outputTokens, INT_CAP),
+            capped(sum.cachedInputTokens + u.cachedInputTokens, CACHE_CAP), capped(sum.cacheWriteTokens + u.cacheWriteTokens, CACHE_CAP)];
+        [sum.inputTokens, sum.outputTokens, sum.cachedInputTokens, sum.cacheWriteTokens] = parts.map(p => p[0]);
+        excess = addSafe(excess, addSafe(u.excessTokens ?? 0, parts.reduce((a, p) => addSafe(a, p[1]), 0)));
         reported.set(key, sum);
+    }
+    // A report is a cumulative snapshot of the whole run. When it is at least as large as what is stored and
+    // names its models differently (a heartbeat reads `message.model`, the completion `modelUsage`, which may
+    // add a suffix), the stored models it no longer names are the same tokens under an old spelling: they go.
+    // A late, smaller report never removes anything.
+    if (reported.size) {
+        const total = (m: Iterable<Omit<ModelUsageReport, 'model'>>) => { let t = 0; for (const u of m) t += u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens; return t; };
+        if (total(reported.values()) >= total(split.values())) {
+            const gone = [...split.keys()].filter(k => !reported.has(k));
+            if (gone.length) {
+                await c.query(`DELETE FROM ai_usage_events WHERE agent_run_id = $1 AND usage_kind = 'split' AND model = ANY($2::varchar[])`, [runId, gone]);
+                for (const k of gone) split.delete(k);
+            }
+        }
     }
     const changed = new Set<string>();
     for (const [key, u] of reported) {
@@ -175,8 +203,10 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
     // What the total holds beyond the split: unpriced, and said to be
     let splitSum = 0;
     for (const u of split.values()) splitSum += u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens;
-    const rest = Math.max(0, (totalTokens ?? 0) - splitSum);
     const old = have.find(r => r.usage_kind === 'total');
+    // Whatever a cap cut off goes here too, even when the total is missing or lower; a report with no split keeps what an earlier one set aside
+    const floor = usage ? excess : Math.max(excess, Number(old?.unsplit_tokens ?? 0));
+    const rest = Math.min(SAFE, Math.max(0, (totalTokens ?? 0) - splitSum, floor));
     if (rest > 0) {
         await c.query(
             `INSERT INTO ai_usage_events (id, server_id, channel_id, user_id, provider, model, input_tokens, output_tokens, unsplit_tokens,
@@ -210,16 +240,28 @@ export async function bookLiveUsage(db: Queryable, s: { sessionId: string; serve
     const model = modelKey(detail.model, s.profileModel ?? null);
     const provider = usageProvider(s.adapter).slice(0, 20);
     if (detail.inputTokens !== null && detail.outputTokens !== null) {
-        const u = { inputTokens: int(detail.inputTokens), outputTokens: int(detail.outputTokens), cachedInputTokens: detail.cachedInputTokens ?? 0, cacheWriteTokens: detail.cacheWriteTokens ?? 0 };
+        const [inputTokens, e1] = capped(whole(detail.inputTokens), INT_CAP);
+        const [outputTokens, e2] = capped(whole(detail.outputTokens), INT_CAP);
+        const [cachedInputTokens, e3] = capped(whole(detail.cachedInputTokens), CACHE_CAP);
+        const [cacheWriteTokens, e4] = capped(whole(detail.cacheWriteTokens), CACHE_CAP);
+        const u = { inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens };
         const { costMicros: cost, price } = priceUsage(await listModelPrices(db), s.adapter, model, u);
-        const rest = Math.max(0, tokens - (u.inputTokens + u.outputTokens + u.cachedInputTokens + u.cacheWriteTokens));
+        const rest = Math.min(SAFE, Math.max(0, tokens - (inputTokens + outputTokens + cachedInputTokens + cacheWriteTokens), addSafe(addSafe(e1, e2), addSafe(e3, e4))));
         await db.query(
-            `INSERT INTO ai_usage_events (id, server_id, channel_id, user_id, provider, model, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, unsplit_tokens,
+            `INSERT INTO ai_usage_events (id, server_id, channel_id, user_id, provider, model, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens,
                                           capability, cost_micros, price, usage_kind, agent_session_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'agent', $12, $13, 'split', $14)`,
-            [generateUlid(), s.serverId, s.channelId ?? null, s.bookedTo ?? null, provider, model, u.inputTokens, u.outputTokens, u.cachedInputTokens, u.cacheWriteTokens, rest,
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'agent', $11, $12, 'split', $13)`,
+            [generateUlid(), s.serverId, s.channelId ?? null, s.bookedTo ?? null, provider, model, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens,
              cost, price ? JSON.stringify(price) : null, s.sessionId]
         );
+        // What the split does not account for is a row of its own, unpriced (as in bookRunUsage)
+        if (rest > 0) {
+            await db.query(
+                `INSERT INTO ai_usage_events (id, server_id, channel_id, user_id, provider, model, input_tokens, output_tokens, unsplit_tokens, capability, usage_kind, agent_session_id)
+                 VALUES ($1, $2, $3, $4, $5, $6, 0, 0, $7, 'agent', 'total', $8)`,
+                [generateUlid(), s.serverId, s.channelId ?? null, s.bookedTo ?? null, provider, model, rest, s.sessionId]
+            );
+        }
         return;
     }
     await db.query(

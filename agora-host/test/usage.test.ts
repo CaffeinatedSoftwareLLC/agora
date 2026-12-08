@@ -114,3 +114,21 @@ describe('adding turns up', () => {
         expect(mergeUsage(undefined, b)).toEqual(b);
     });
 });
+
+describe('acpUsage: ambiguous reports', () => {
+    it('thinking tokens with no total are not dropped: the total alone', () => {
+        expect(acpUsage({ inputTokens: 100, outputTokens: 20, thoughtTokens: 70 }, 'm')).toBeNull();
+    });
+    it('thinking larger than the output cannot be "inside" it', () => {
+        // in 1000, out 100, cached 200 beside, thought 200 inside? not possible (200 > 100); only "thought beside the output, cached inside the input" fits
+        expect(acpUsage({ inputTokens: 1000, outputTokens: 100, cachedReadTokens: 200, thoughtTokens: 200, totalTokens: 1300 }, 'm'))
+            .toEqual({ model: 'm', inputTokens: 800, outputTokens: 300, cachedInputTokens: 200, cacheWriteTokens: 0 });
+    });
+    it('two readings that both match the total: no split', () => {
+        // beside: 100 + 100 + 200 = 400 ; inside: input 100 - 200 is impossible, so craft a real tie
+        // in 500, out 100, read 200, thought 100 (<= out), total 800: beside+inside-out = 500+100+200 = 800; cached-in-input + thought beside = 500+200 = 700, no.
+        expect(acpUsage({ inputTokens: 500, outputTokens: 100, cachedReadTokens: 200, thoughtTokens: 100, totalTokens: 800 }, 'm')).toMatchObject({ inputTokens: 500, outputTokens: 100 });
+        // a genuine tie: in 300, out 100, read 100, thought 100, total 500: (in+out+read) = 500 with thought inside; (in-read)+(out+thought)+read = 500 with thought beside
+        expect(acpUsage({ inputTokens: 300, outputTokens: 100, cachedReadTokens: 100, thoughtTokens: 100, totalTokens: 500 }, 'm')).toBeNull();
+    });
+});

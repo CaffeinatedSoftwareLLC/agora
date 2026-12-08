@@ -325,6 +325,28 @@ describe('scheduler verify step', () => {
             verification: expect.objectContaining({ status: 'failed', attempts: 1, reason: 'fix_turn_failed', output: 'boom' }) }), expect.anything());
     });
 
+    const u = (model: string, inputTokens: number, outputTokens: number) => ({ model, inputTokens, outputTokens, cachedInputTokens: 5, cacheWriteTokens: 0 });
+
+    it("passes the split of the run's tokens (usage) through on complete", async () => {
+        const s = setup([changed(['a.ts'], { usage: [u('m1', 10, 20)] })], []);
+        await s.scheduler.submit(claim(), Date.now());
+        expect(s.api.complete).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ usage: [u('m1', 10, 20)] }), expect.anything());
+    });
+
+    it('passes usage through on fail too', async () => {
+        const s = setup([{ success: false, nativeSessionId: null, tokensUsed: 35, summary: null, error: 'cli_failed', usage: [u('m1', 10, 20)] }], []);
+        await s.scheduler.submit(claim(), Date.now());
+        expect(s.api.fail).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ tokensUsed: 35, usage: [u('m1', 10, 20)] }), expect.anything());
+    });
+
+    it("adds a verify-fix turn's usage to the first turn's, model by model", async () => {
+        const s = setup([changed(['a.ts'], { tokensUsed: 35, usage: [u('m1', 10, 20)] }), changed(['b.ts'], { tokensUsed: 40, usage: [u('m1', 1, 2), u('m2', 3, 4)] })],
+            [outcome(false, 'FAIL'), outcome(true)]);
+        await s.scheduler.submit(verifyClaim(), Date.now());
+        expect(s.api.complete).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+            tokensUsed: 75, usage: [{ ...u('m1', 11, 22), cachedInputTokens: 10 }, u('m2', 3, 4)] }), expect.anything());
+    });
+
     it('halts the host, with no fix turn and no report, when the verify tree could not be killed', async () => {
         const s = setup([changed(['a.ts']), changed(['b.ts'])], []);
         s.verify.mockRejectedValueOnce(new Error('process_tree_kill_failed'));

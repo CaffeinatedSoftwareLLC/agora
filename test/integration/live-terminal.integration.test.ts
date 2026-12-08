@@ -2021,6 +2021,27 @@ describe('delivery through the host (opencode)', () => {
         expect(liveHub()!.stateOf(ocSession)!.held).toBe(false);
     });
 
+    test('a usage report that names what it is of is booked once: a repeat changes neither the session nor the ledger', async () => {
+        says('live:state', { state: 'idle', note: null });
+        const ledger = async () => Number((await rows(`SELECT COUNT(*)::int AS n FROM ai_usage_events WHERE agent_session_id = $1`, [ocSession]))[0].n);
+        const startTokens = Number((await used()).tokens_used), startRows = await ledger();
+        const report = (reportId?: string) => says('live:usage', { tokens: 30, inputTokens: 20, outputTokens: 10, ...(reportId ? { reportId } : {}) });
+        report('msg_dup'); report('msg_dup'); report('msg_dup');
+        await until(async () => Number((await used()).tokens_used) === startTokens + 30);
+        await until(async () => (await ledger()) === startRows + 1);
+        await settle(300);
+        expect(Number((await used()).tokens_used)).toBe(startTokens + 30);
+        expect(await ledger()).toBe(startRows + 1);
+        // Another id is another report
+        report('msg_other');
+        await until(async () => Number((await used()).tokens_used) === startTokens + 60);
+        await until(async () => (await ledger()) === startRows + 2);
+        // No id (an older host): booked each time, as before
+        report(); report();
+        await until(async () => Number((await used()).tokens_used) === startTokens + 120);
+        await until(async () => (await ledger()) === startRows + 4);
+    });
+
     test('one message at a time: the next is handed over only when the CLI has taken the one before it', async () => {
         says('live:state', { state: 'idle', note: null });
         const first = await postAs(owner, '@qwen first');

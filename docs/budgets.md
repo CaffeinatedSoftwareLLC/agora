@@ -28,6 +28,7 @@ Which harness reports what:
 |---|---|---|
 | Claude Code (headless) | Yes, per model | Yes |
 | Codex (headless) | Yes; no cache writes | No: the agent's own model setting is used |
+| Codex on a ChatGPT plan (sign in with ChatGPT) | No: a total only, which is booked as unpriced | |
 | Gemini CLI, opencode, oh-my-pi, Devin (over ACP) | Only when the agent's report can be split with certainty; otherwise the total alone | The agent's model setting |
 | opencode (live terminal) | Yes | Yes |
 | Claude Code (live terminal) | Not counted at all | |
