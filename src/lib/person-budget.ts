@@ -1,6 +1,7 @@
 import { BOX_APPROVER_SQL } from './boxes/owner';
 import { findPrice, listModelPrices } from './model-prices';
 import { usageProvider } from './agent-usage';
+import { boxLive } from './boxes/adapters';
 
 /**
  * A budget per person (docs/budgets.md, migration 111).
@@ -14,11 +15,14 @@ import { usageProvider } from './agent-usage';
  * `agent_runs.booked_to`, then on each of its ledger rows):
  *   1. the person who wrote the earliest message of the run's batch that a person wrote, lurk
  *      reads left out (they woke it);
- *   2. else, when the batch holds the session's start notice (/start, /resume: `hello`) or lurk
+ *   2. else, for a subtask's brief or summary (reason 'delegate'), the person the run that started
+ *      the subtask was booked to: on the inbox row (`agent_inbox.booked_to`), else on the subtask
+ *      session (`agent_sessions.booked_to`), both set by routes/subtasks.ts and lib/agent-subtasks.ts;
+ *   3. else, when the batch holds the session's start notice (/start, /resume: `hello`) or lurk
  *      reads, the person who started or last resumed the session (`started_by`), if a person;
- *   3. else (a bot or a system event caused it) the box's owner: BOX_APPROVER_SQL, which is the
+ *   4. else (a bot or a system event caused it) the box's owner: BOX_APPROVER_SQL, which is the
  *      server's owner for a box that has no owner;
- *   4. else, for an agent that is not in a box, the server's owner.
+ *   5. else, for an agent that is not in a box, the server's owner.
  * A live terminal has no runs: its usage is booked to the box's owner (the hub's `ownerId`, the same
  * BOX_APPROVER_SQL), the one person who sees and types in it.
  *
@@ -114,14 +118,18 @@ export async function personOfBatch(c: Queryable, sessionId: string, inboxIds: s
          ORDER BY i.id LIMIT 1`, [sessionId, inboxIds])).rows[0];
     if (author) return author.id;
     const r = (await c.query(
-        `SELECT EXISTS (SELECT 1 FROM agent_inbox i WHERE i.session_id = s.id AND i.id = ANY($2::char(26)[]) AND (i.hello OR i.reason = 'lurk')) AS started,
+        `SELECT (SELECT btrim(i.booked_to) FROM agent_inbox i WHERE i.session_id = s.id AND i.id = ANY($2::char(26)[]) AND i.reason = 'delegate' AND i.booked_to IS NOT NULL
+                 ORDER BY i.id LIMIT 1) AS delegated,
+                CASE WHEN EXISTS (SELECT 1 FROM agent_inbox i WHERE i.session_id = s.id AND i.id = ANY($2::char(26)[]) AND i.reason = 'delegate')
+                     THEN btrim(s.booked_to) END AS subtask_person,
+                EXISTS (SELECT 1 FROM agent_inbox i WHERE i.session_id = s.id AND i.id = ANY($2::char(26)[]) AND (i.hello OR i.reason = 'lurk')) AS started,
                 (SELECT btrim(u.id) FROM users u WHERE u.id = s.started_by AND NOT u.bot) AS starter,
                 btrim((SELECT ${BOX_APPROVER_SQL} FROM agent_boxes b WHERE b.profile_id = p.id AND b.deleted_at IS NULL LIMIT 1)) AS box_owner,
                 btrim(srv.owner_id) AS server_owner
          FROM agent_sessions s JOIN agent_profiles p ON p.id = s.profile_id JOIN servers srv ON srv.id = s.server_id
          WHERE s.id = $1`, [sessionId, inboxIds])).rows[0];
     if (!r) return null;
-    return (r.started && r.starter) || r.box_owner || r.server_owner || null;
+    return r.delegated || r.subtask_person || (r.started && r.starter) || r.box_owner || r.server_owner || null;
 }
 
 const usd = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
@@ -193,6 +201,22 @@ export async function liveHold(db: Queryable, sessionId: string, ownerId: string
     }
     const refusal = await budgetRefusal(db, a.server_id, ownerId, { adapter: a.adapter, model: a.model ?? null });
     return refusal ? budgetNotice(a.name, who, refusal) : null;
+}
+
+/**
+ * The refusal (a 409 body) when this box's agent is in a live mode that reports no tokens and
+ * `personId`, the person its use would be booked to, has a budget: giving the box to them
+ * (routes/boxes.ts PATCH ownerId) or restoring it while they own it. Null: allowed.
+ */
+export async function unmeteredBoxRefusal(db: Queryable, boxId: string, personId: string | null): Promise<{ error: string; boxes: string[]; message: string } | null> {
+    if (!personId) return null;
+    const r = (await db.query(
+        `SELECT p.name, p.adapter, p.session_mode, btrim(b.server_id) AS server_id, (SELECT username FROM users WHERE id = $2) AS who
+         FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1`, [boxId, personId.trim()])).rows[0];
+    if (!r || r.session_mode !== 'live' || boxLive(r.adapter)?.tokens) return null;
+    if (!await budgetOf(db, r.server_id, personId)) return null;
+    return { error: 'budget_needs_token_counts', boxes: [r.name],
+        message: `${r.who ?? 'That person'} has a budget on this server, and the box "${r.name}" is in live terminal mode, which does not count tokens, so its use could not be counted against the budget. Switch it to per-wake runs first.` };
 }
 
 /**

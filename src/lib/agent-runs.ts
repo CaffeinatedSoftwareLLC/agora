@@ -319,25 +319,6 @@ async function claimSession(c: PoolClient, host: Host, sessionId: string, notice
         attempt = 1;
     }
 
-    // A budget per person (lib/person-budget.ts): the run is booked to the person who set this work going. When
-    // that person's budget is used up, or the agent's model has no price for them, nothing is started: the
-    // messages stay in the inbox and go out at a later claim once there is room (the owner raised or reset the
-    // budget, or the month turned). The notice is posted for messages that arrived since the last one, not on
-    // every poll, and a held session is tried after the others (claimNext's order).
-    const bookedTo = candidates.length ? await personOfBatch(c, sessionId, candidates.map((r: any) => r.id)) : null;
-    const refused = await budgetRefusal(c, host.serverId, bookedTo, { adapter: session.adapter, model: session.model ?? null });
-    if (refused && bookedTo) {
-        const fresh = session.budget_held_at === null || (await c.query(
-            `SELECT 1 FROM agent_inbox WHERE id = ANY($1::char(26)[]) AND created_at > $2 LIMIT 1`, [candidates.map((r: any) => r.id), session.budget_held_at])).rows.length > 0;
-        if (fresh) {
-            const who = displayName((await c.query(`SELECT username FROM users WHERE id = $1`, [bookedTo])).rows[0]?.username ?? 'that person');
-            notices.push(...await postSessionNotice(c, channelId, session.thread_id?.trim() ?? null, budgetNotice(session.profile_name, who, refused)));
-            await c.query(`UPDATE agent_sessions SET budget_held_at = NOW() WHERE id = $1`, [sessionId]);
-        }
-        return null;
-    }
-    if (session.budget_held_at !== null) await c.query(`UPDATE agent_sessions SET budget_held_at = NULL WHERE id = $1`, [sessionId]);
-
     // A CANCEL or DONE closes a thread under an exclusive lock on its binding and
     // acknowledges that thread's unclaimed rows. Hold a shared lock on the bindings
     // these rows belong to, then read the rows again: whatever a concurrent close
@@ -387,6 +368,28 @@ async function claimSession(c: PoolClient, host: Host, sessionId: string, notice
         }
         return null;
     }
+
+    // A budget per person (lib/person-budget.ts): the run is booked to the person who set this work going, decided
+    // from the rows the run will take (after the recheck, so a dropped row neither picks the person nor holds the
+    // session). When that person's budget is used up, or the agent's model has no price for them, nothing is
+    // started: the kept messages stay in the inbox and go out at a later claim once there is room (the owner raised
+    // or reset the budget, or the month turned); rows the recheck dropped are acknowledged as usual. The notice is
+    // posted for messages that arrived since the last one, not on every poll, and a held session is tried after
+    // the others (claimNext's order).
+    const keptIds = kept.map(k => k.row.id);
+    const bookedTo = await personOfBatch(c, sessionId, keptIds);
+    const refused = await budgetRefusal(c, host.serverId, bookedTo, { adapter: session.adapter, model: session.model ?? null });
+    if (refused && bookedTo) {
+        const fresh = session.budget_held_at === null || (await c.query(
+            `SELECT 1 FROM agent_inbox WHERE id = ANY($1::char(26)[]) AND created_at > $2 LIMIT 1`, [keptIds, session.budget_held_at])).rows.length > 0;
+        if (fresh) {
+            const who = displayName((await c.query(`SELECT username FROM users WHERE id = $1`, [bookedTo])).rows[0]?.username ?? 'that person');
+            notices.push(...await postSessionNotice(c, channelId, session.thread_id?.trim() ?? null, budgetNotice(session.profile_name, who, refused)));
+            await c.query(`UPDATE agent_sessions SET budget_held_at = NOW() WHERE id = $1`, [sessionId]);
+        }
+        return null;
+    }
+    if (session.budget_held_at !== null) await c.query(`UPDATE agent_sessions SET budget_held_at = NULL WHERE id = $1`, [sessionId]);
 
     // Profiles with run approval: the owner approves each wake on a card first
     let ownerApproved = false; let takeApproval = false;

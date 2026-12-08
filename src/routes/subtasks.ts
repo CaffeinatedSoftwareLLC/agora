@@ -8,6 +8,7 @@ import { MAX_LIMIT, limitStopSummary } from '../lib/agent-budget-notice';
 import { insertBotMessage, MAX_LIVE_SUBTASKS } from '../lib/agent-subtasks';
 import { sanitizeMessageText } from '../lib/sanitize-text';
 import { PLAN_OWNER_ONLY, PLAN_OWNER_ONLY_MESSAGE, SUBSCRIPTION_OWNER_ONLY, SUBSCRIPTION_OWNER_ONLY_MESSAGE, wakeAuthMode } from '../lib/provider-terms';
+import { budgetRefusal, budgetSummary } from '../lib/person-budget';
 import { CommandError, SESSION_SELECT, botInChannel, profileByName, requireBoxCli, sessionJson } from './agent-commands';
 
 /**
@@ -103,6 +104,17 @@ export async function subtaskRoutes(app: FastifyInstance) {
                     const limit = await limitReached(db, parent.id.trim());
                     throw new CommandError(409, { error: 'budget_exhausted', ...(limit ? { limit, message: limitStopSummary(limit, parent.id.trim()) } : {}) });
                 }
+                // A budget per person (lib/person-budget.ts): the subtask is the parent run's work, so it is booked to the
+                // person that run is booked to, on the child's own agent; refused like a wake when their budget is used up
+                // or the child's model has no price. A run from before booking has no person: the usual rule applies.
+                const bookedTo: string | null = (await db.query(
+                    `SELECT btrim(booked_to) AS b FROM agent_runs WHERE session_id = $1 AND status = 'claimed' ORDER BY created_at DESC LIMIT 1`, [parent.id])).rows[0]?.b ?? null;
+                const refused = await budgetRefusal(db, parent.server_id.trim(), bookedTo, { adapter: childProfile.adapter, model: childProfile.model ?? null });
+                if (refused) {
+                    const who = (await db.query(`SELECT username FROM users WHERE id = $1`, [bookedTo])).rows[0]?.username ?? 'that person';
+                    throw new CommandError(409, { error: 'person_budget', message: `Subtask not started: it would be booked to ${who}. ${budgetSummary(refused)}`
+                        + (refused.kind === 'exhausted' ? ` The server's owner raises or resets ${who}'s budget.` : " An instance admin adds the model's price under Admin → Model prices.") });
+                }
                 // No limit above it: the child gets what the parent asked for, else its own profile's limit (NULL)
                 const tokenBudget: number | null = remaining === null ? b.tokenBudget ?? null : Math.min(b.tokenBudget ?? remaining, remaining);
 
@@ -124,16 +136,16 @@ export async function subtaskRoutes(app: FastifyInstance) {
                     createdAt: new Date().toISOString(), systemEvent: 'subtask', systemData } });
                 await db.query(
                     `INSERT INTO agent_sessions (id, server_id, channel_id, bot_id, profile_id, started_by, workspace_id,
-                         thread_id, parent_session_id, report_thread_id, title, token_budget)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+                         thread_id, parent_session_id, report_thread_id, title, token_budget, booked_to)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
                     [sessionId, parent.server_id, channelId, childBot, childProfile.id, parent.started_by, childProfile.workspace_id,
-                     threadId, parent.id, reportThreadId, title, tokenBudget]
+                     threadId, parent.id, reportThreadId, title, tokenBudget, bookedTo]
                 );
                 const posted = await insertBotMessage(db, { channelId, botId, content: brief, threadId, clientKey: b.client_key ?? null });
                 notices.push(...posted);
                 await db.query(
-                    `INSERT INTO agent_inbox (id, session_id, message_id, thread_id, reason) VALUES ($1, $2, $3, $4, 'delegate')`,
-                    [generateUlid(), sessionId, posted[0].event.id, threadId]
+                    `INSERT INTO agent_inbox (id, session_id, message_id, thread_id, reason, booked_to) VALUES ($1, $2, $3, $4, 'delegate', $5)`,
+                    [generateUlid(), sessionId, posted[0].event.id, threadId, bookedTo]
                 );
                 notices.push(await sessionUpdate(db, sessionId, false));
                 const row = (await db.query(`${SESSION_SELECT} WHERE s.id = $1`, [sessionId])).rows[0];

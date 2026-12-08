@@ -57,12 +57,21 @@ The server's owner can give each person in the server a budget: an amount in US 
 
 Each run is booked to one person when it is claimed. The person is written on the run (`agent_runs.booked_to`) and on each of its usage rows (`ai_usage_events.user_id`), so a later change of a box's owner does not move money already spent. The rule, in order (`personOfBatch` in `src/lib/person-budget.ts`):
 
-1. The person who wrote the earliest message in the run's batch that a person wrote. Messages the agent only read along (lurk) do not count: the author did not wake it.
-2. Otherwise, if the batch holds the session's start notice (`/start`, `/resume`) or lurk reads, the person who started or last resumed the session.
-3. Otherwise (a bot, another agent or a system event woke it) the box's owner. A box with no owner (its owner left, or it runs on the owner's subscription) is the server owner's.
-4. An agent that is not in a box: the server's owner.
+The person is decided from the messages the run will actually take: messages the claim drops (deleted, in a closed thread, from someone who may no longer direct agents, a bot whose token was revoked, a lurk read after lurk was turned off) are acknowledged first and never decide who pays.
 
-So the person who writes to an agent pays for that turn, whoever's box it is. When one batch holds messages from two people, the earliest one pays for the whole run.
+1. The person who wrote the earliest message in the run's batch that a person wrote. Messages the agent only read along (lurk) do not count: the author did not wake it.
+2. Otherwise, for a subtask's brief or its summary back to the parent: the person the run that started the subtask was booked to. A subtask started during a run booked to Ann is Ann's, its own subtasks are Ann's, and the parent's run that reads its summary is Ann's. A subtask is refused at `subtask_start` (409 `person_budget`) when that person's budget is used up or the child agent's model has no price.
+3. Otherwise, if the batch holds the session's start notice (`/start`, `/resume`) or lurk reads, the person who started or last resumed the session.
+4. Otherwise (a bot, another agent or a system event woke it) the box's owner. A box with no owner (its owner left, or it runs on the owner's subscription) is the server owner's.
+5. An agent that is not in a box: the server's owner.
+
+So the person who writes to an agent pays for that turn, whoever's box it is.
+
+Stated limits of this rule:
+
+- **A bot that mentions or hands off to another agent** is booked to the target box's owner (or the server owner for a box with no owner), not to whoever set the first agent going. Only a subtask carries its person along (rule 2).
+- **Two people who may direct agents, posting before a claim,** share one batch: the earliest of them pays for the whole run, and while that person's budget is used up the other's message waits behind theirs in the same session.
+- **Typing directly into a live terminal is not stopped by a budget.** It is still booked to the box's owner, but nothing holds it back. That is why a person with a budget may only own boxes whose live mode counts tokens: otherwise neither the stop nor the count would see it.
 
 A **live terminal** has no runs. Its use is booked to the box's owner, the one person who sees and types in it.
 
@@ -86,7 +95,17 @@ For a person with a budget:
 
 - **A model with no price** is refused before a run starts: the notice names the model and says an instance admin adds its price under Admin → Model prices. An agent with no model set is refused the same way. A model a CLI picks on its own during a run (a subagent's small model) cannot be checked beforehand; if it has no price, its tokens are booked as unpriced.
 - **Usage with no token breakdown** (a total only: an agent host older than step 1, or Codex on a ChatGPT plan) is booked to the person as unpriced and shown as such. It does not count toward the budget and does not stop them by itself.
-- **Live terminal mode must count tokens.** While the person a box's use is booked to (its owner) has a budget, switching that box's agent to a live mode that reports no tokens (Claude Code) is refused, and setting a budget for a person who owns a box in such a mode is refused with the box's name. opencode's live mode counts tokens and is allowed. If such a box reaches a budgeted person another way (the box is given to them later), its messages are held with a notice until the owner switches it to per-wake runs or removes the budget; their existing budget can still be raised or reset.
+- **Live terminal mode must count tokens.** A person with a budget may not own a box whose agent is in a live mode that reports no tokens (Claude Code). opencode's live mode counts tokens and is allowed. Every way to get there is refused with 409 `budget_needs_token_counts` naming the box, and changes nothing:
+
+  | Route | How it is refused |
+  |---|---|
+  | `PATCH /servers/:serverId/agent-profiles/:profileId` `{ sessionMode: 'live' }` | Refused while the box's owner has a budget |
+  | `PUT /servers/:serverId/budgets/:userId` (a new budget) | Refused while the person owns such a box |
+  | `PATCH /boxes/:boxId` `{ ownerId }` | Refused when the box is in such a mode and the new owner has a budget |
+  | `POST /boxes/:boxId/restore` | Refused when the box is in such a mode and its owner was given a budget while it was deleted |
+  | `POST /servers/:serverId/boxes` | Cannot produce it: a new box starts on per-wake runs, and switching it is the first row |
+
+  A box's adapter and auth cannot be changed after it is created, so they cannot produce it either. Two ways remain that no request can refuse: a box's owner leaves the server or loses their account, so the box falls to the server owner, who has a budget; and raising or resetting a budget the person already has (allowed, so the notice's one action always works). In both, the live terminal hub holds that box's messages with a notice until the owner switches it to per-wake runs or removes the budget. If the budget check itself fails (the database does not answer), the message is held for that pass and tried again at the next, never delivered unchecked.
 
 ### Where to see and set it
 

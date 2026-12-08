@@ -20,7 +20,7 @@ let serverId: string;
 let channelId: string;
 let helperBotId: string;
 
-interface Box { id: string; name: string; profileId: string; botId: string; hostAuth: Record<string, string>; sessionId: string }
+interface Box { id: string; name: string; profileId: string; botId: string; hostAuth: Record<string, string>; botAuth: Record<string, string>; sessionId: string }
 let annBox: Box, annBox2: Box, benBox: Box;
 
 // $1 per million input and per million output tokens
@@ -36,7 +36,8 @@ async function makeBox(name: string, ownerId: string, model = MODEL, adapter = '
     const row = (await ctx.db.query(`SELECT btrim(b.profile_id) AS profile_id, btrim(p.bot_id) AS bot_id FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id WHERE b.id = $1`, [id])).rows[0];
     await ctx.request.post(`/channels/${channelId}/bots/${row.bot_id}`).set(owner.auth);
     return { id, name, profileId: row.profile_id, botId: row.bot_id, sessionId: '',
-        hostAuth: { Authorization: `AgentHost ${t.hostToken}`, ...signEdge(EDGE_SECRET, id, t.generation) } };
+        hostAuth: { Authorization: `AgentHost ${t.hostToken}`, ...signEdge(EDGE_SECRET, id, t.generation) },
+        botAuth: { Authorization: `Bot ${t.botToken}`, ...signEdge(EDGE_SECRET, id, t.generation) } };
 }
 
 const claim = (box: Box) => ctx.request.get('/agent-hosts/@me/runs/next?wait=0').set(box.hostAuth);
@@ -303,5 +304,114 @@ describe('who sees and sets budgets', () => {
         expect((await setBudget(1, ann.userId, { period: 'weekly' })).status).toBe(400);
         expect((await setBudget(1, helperBotId)).status).toBe(404);
         expect((await setBudget(1, outsider.userId)).status).toBe(404);
+    });
+});
+
+// ─── Review findings on step 2 ───
+
+/** Spend already in the ledger for a person, as if earlier runs had cost it */
+const spent = (userId: string, micros: number) => ctx.db.query(
+    `INSERT INTO ai_usage_events (id, server_id, channel_id, user_id, message_id, provider, model, capability, cost_micros)
+     VALUES ($1, $2, $3, $4, $5, 'anthropic', $6, 'agent', $7)`, [ulid(), serverId, channelId, userId, ulid(), MODEL, micros]);
+const lastMessageId = async () => (await ctx.db.query(`SELECT btrim(max(id)) AS id FROM messages WHERE channel_id = $1`, [channelId])).rows[0].id as string;
+
+describe('the person is decided from the rows the run will actually take', () => {
+    it('an invalid row of a person with no budget ahead of a used-up person\'s row does not let the used-up person\'s work through', async () => {
+        await setBudget(1_000_000, ann.userId);
+        await spent(ann.userId, 2_000_000);
+        await post(ben, annBox, 'from ben');
+        const bens = await lastMessageId();
+        await post(ann, annBox, 'from ann');
+        // Ben's message is deleted before the claim: the claim drops it
+        await ctx.db.query(`UPDATE messages SET deleted_at = NOW() WHERE id = $1`, [bens]);
+        const c = await claim(annBox);
+        expect(c.status, JSON.stringify(c.body)).toBe(204);
+        expect((await budgetNotices())[0]).toContain("pbann's budget on this server is used up");
+    });
+
+    it('an invalid row of a used-up person ahead of another person\'s row does not hold the session for ever', async () => {
+        await setBudget(1_000_000, ann.userId);
+        await spent(ann.userId, 2_000_000);
+        await post(ann, annBox, 'from ann');
+        const anns = await lastMessageId();
+        await post(ben, annBox, 'from ben');
+        await ctx.db.query(`UPDATE messages SET deleted_at = NOW() WHERE id = $1`, [anns]);
+        const c = await claim(annBox);
+        expect(c.status, JSON.stringify(c.body)).toBe(200);
+        expect(c.body.inbox.map((m: any) => m.content)).toEqual(['@annbox from ben']);
+        expect(await budgetNotices()).toEqual([]);
+        const run = (await ctx.db.query(`SELECT btrim(booked_to) AS b FROM agent_runs WHERE id = $1`, [c.body.run.id])).rows[0];
+        expect(run.b).toBe(ben.userId);
+    });
+});
+
+describe('subtasks are booked to the person the parent run is booked to', () => {
+    const subtask = (box: Box, parentSessionId: string, title: string) => ctx.request.post(`/channels/${channelId}/subtasks`).set(box.botAuth)
+        .send({ parentSessionId, title, brief: `do ${title}` });
+    const childOf = async (parentSessionId: string) => (await ctx.db.query(
+        `SELECT btrim(id) AS id, btrim(booked_to) AS booked_to FROM agent_sessions WHERE parent_session_id = $1 ORDER BY id DESC LIMIT 1`, [parentSessionId])).rows[0];
+    const bookedOf = async (runId: string) => (await ctx.db.query(`SELECT btrim(booked_to) AS b FROM agent_runs WHERE id = $1`, [runId])).rows[0].b;
+
+    it('child and grandchild carry the person down, and the summary that wakes the parent is theirs too', async () => {
+        await setBudget(5_000_000, ben.userId);
+        // Ben wakes Ann's box: the parent run is Ben's
+        await post(ben, annBox, 'split this up');
+        const parent = await claim(annBox);
+        expect(parent.status).toBe(200);
+        const started = await subtask(annBox, annBox.sessionId, 'part one');
+        expect(started.status, JSON.stringify(started.body)).toBe(201);
+        const child = await childOf(annBox.sessionId);
+        expect(child.booked_to).toBe(ben.userId);
+        const childRun = await claim(annBox);
+        expect(childRun.status, JSON.stringify(childRun.body)).toBe(200);
+        expect(childRun.body.session.id).toBe(child.id);
+        expect(await bookedOf(childRun.body.run.id)).toBe(ben.userId);
+        // A subtask of the subtask: still Ben
+        expect((await subtask(annBox, child.id, 'part one a')).status).toBe(201);
+        const grandchild = await childOf(child.id);
+        expect(grandchild.booked_to).toBe(ben.userId);
+        const grandRun = await claim(annBox);
+        expect(grandRun.body.session.id).toBe(grandchild.id);
+        expect(await bookedOf(grandRun.body.run.id)).toBe(ben.userId);
+        // The child's summary wakes the parent: booked to Ben, not to Ann (the box's owner)
+        expect((await complete(annBox, childRun.body, { summary: 'done' })).status).toBe(200);
+        expect((await complete(annBox, parent.body, {})).status).toBe(200);
+        const again = await claim(annBox);
+        expect(again.status, JSON.stringify(again.body)).toBe(200);
+        expect(again.body.session.id).toBe(annBox.sessionId);
+        expect(await bookedOf(again.body.run.id)).toBe(ben.userId);
+    });
+
+    it('a subtask is refused when the parent run\'s person has used up their budget', async () => {
+        await setBudget(1_000_000, ben.userId);
+        await post(ben, annBox, 'split this up');
+        const parent = await claim(annBox);
+        expect(parent.status).toBe(200);
+        // The parent run spent it all meanwhile
+        await spent(ben.userId, 1_500_000);
+        const refused = await subtask(annBox, annBox.sessionId, 'part two');
+        expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+        expect(refused.body).toMatchObject({ error: 'person_budget' });
+        expect(refused.body.message).toContain('$1.50 of $1.00');
+        expect(await childOf(annBox.sessionId)).toBeUndefined();
+    });
+});
+
+describe('a box in a live mode that counts no tokens cannot be given to a budgeted person', () => {
+    it('PATCH /boxes { ownerId } is refused naming the box, and changes nothing; in per-wake runs it is allowed', async () => {
+        const live = await makeBox('benlive', ben.userId);
+        const mode = (sessionMode: string) => ctx.request.patch(`/servers/${serverId}/agent-profiles/${live.profileId}`).set(owner.auth).send({ sessionMode });
+        expect((await mode('live')).status).toBe(200);
+        await setBudget(5_000_000, ann.userId);
+        const give = () => ctx.request.patch(`/boxes/${live.id}`).set(owner.auth).send({ ownerId: ann.userId, confirm: 'benlive' });
+        const refused = await give();
+        expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+        expect(refused.body).toMatchObject({ error: 'budget_needs_token_counts' });
+        expect(refused.body.message).toContain('"benlive"');
+        const row = (await ctx.db.query(`SELECT btrim(owner_id) AS owner_id, owner_wipe_owed_at FROM agent_boxes WHERE id = $1`, [live.id])).rows[0];
+        expect(row).toEqual({ owner_id: ben.userId, owner_wipe_owed_at: null });
+        // Back on per-wake runs: it may be given to her
+        expect((await mode('runs')).status).toBe(200);
+        expect((await give()).status).toBe(200);
     });
 });

@@ -758,7 +758,9 @@ export class LiveHub {
                 // A budget per person (lib/person-budget.ts), the box owner's, whom this terminal's use is booked to: used up, or this
                 // session cannot be counted against it. The messages stay where they are and go out at a later pass once the hold is
                 // gone (the owner raised or reset the budget, or the month turned); it is said at most once in ten minutes.
-                const hold = this.deps.deliveryHold ? await this.deps.deliveryHold({ sessionId, ownerId: s.ownerId, countsTokens: s.tokens }).catch(() => null) : null;
+                // A check that fails holds the session for this pass (it is tried again at the next): never delivered unchecked.
+                let hold: string | null = null;
+                try { hold = this.deps.deliveryHold ? await this.deps.deliveryHold({ sessionId, ownerId: s.ownerId, countsTokens: s.tokens }) : null; } catch { continue; }
                 if (hold) { void this.track(this.sayOnce(s, 'person_budget', hold)).catch(() => {}); continue; }
                 // The same checks the per-wake claim runs, now, before anything is pushed
                 const client = await this.db.connect();

@@ -1005,6 +1005,21 @@ describe('state, turns and limits', () => {
         await until(() => ch.deliveries.length === 1);
     });
 
+    test('a budget check that fails holds the message for that pass instead of delivering it', async () => {
+        const ch = await channelSocket();
+        // The budget lookup cannot run while its table is away
+        await ctx.db.query(`ALTER TABLE person_budgets RENAME TO person_budgets_away`);
+        try {
+            await postAs(owner, '@alpha go');
+            await settle(800);
+            expect(ch.deliveries).toHaveLength(0);
+        } finally {
+            await ctx.db.query(`ALTER TABLE person_budgets_away RENAME TO person_budgets`);
+        }
+        // Tried again at the next pass
+        await until(() => ch.deliveries.length === 1);
+    });
+
     test('a turn row left open by an earlier life of the server is closed when a hub starts', async () => {
         await ctx.db.query(`INSERT INTO live_terminal_turns (id, session_id, server_id, channel_id, source) SELECT $1, id, server_id, channel_id, 'typed' FROM agent_sessions WHERE id = $2`, [ulid(), sessionId]);
         const fresh = new LiveHub(ctx.db, () => {}, { emitToBot() {}, botChannelConnected: () => false });

@@ -43,5 +43,14 @@ ALTER TABLE agent_runs ADD COLUMN booked_to CHAR(26) REFERENCES users(id) ON DEL
 -- notice is posted again only for messages that arrived after it.
 ALTER TABLE agent_sessions ADD COLUMN budget_held_at TIMESTAMPTZ;
 
+-- A subtask session's person: the one its parent's run was booked to when the subtask was
+-- started (routes/subtasks.ts). Its delegated work, and the summary that wakes its parent, are
+-- booked to them. NULL for every other session: the usual rule applies.
+ALTER TABLE agent_sessions ADD COLUMN booked_to CHAR(26) REFERENCES users(id) ON DELETE SET NULL;
+-- The same person on the inbox rows a subtask writes: its brief to the child and its summary
+-- back to the parent (lib/agent-subtasks.ts), both bot-authored. A run that takes such a row and
+-- no person's message is booked to them (lib/person-budget.ts personOfBatch).
+ALTER TABLE agent_inbox ADD COLUMN booked_to CHAR(26) REFERENCES users(id) ON DELETE SET NULL;
+
 -- A person's spend in a server
 CREATE INDEX idx_ai_usage_agent_person ON ai_usage_events(server_id, user_id, created_at) WHERE capability = 'agent';
