@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, realpath, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -26,6 +26,8 @@ import type { StreamSink } from './stream.js';
 export interface Launch {
     lurk?: boolean;
     workspace?: Workspace;
+    /** Private per-run temp directory (0o700) passed as TMP/TEMP/TMPDIR. */
+    tempDir?: string;
     executable: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv; stdin: string;
     adapter: Adapter; cleanup(): Promise<void>;
     /** Live output (stream.ts): set by the scheduler; adapters that can stream call it as the run goes. */
@@ -442,9 +444,11 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     // Handoff offers: is the sender's pinned commit here, and how to apply it (handoff.ts)
     const handoffs = await handoffNotes(claim, workspace.cwd);
     const dir = await mkdtemp(join(local.stateDir, 'run-'));
+    const tmpDir = join(dir, 'tmp');
     const paths = ['mcp.json', 'mcp.toml', 'schema.json', 'policy.toml', 'omp.yml', 'devin.json'].map(p => join(dir, p));
     const cleanup = async () => {
-        // Only remove these known files and the empty directory we created; no recursive deletion.
+        // Remove the private temp dir and known config files inside our run-* dir, then rmdir.
+        await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
         await Promise.all(paths.map(p => unlink(p).catch(() => {})));
         await rmdir(dir).catch(() => {});
     };
@@ -458,9 +462,17 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     const box = yeet ? boxAdapter(local.adapter) : null;
     const allowAll = !!box?.yeet.acpAllowAll && acp;
     try {
+        await mkdir(tmpDir, { recursive: true, mode: 0o700 });
         // This session's own preview ports: the only ones browser_preview will load
         const ports = config.preview ? await sessionPorts(config.preview, claim.session.id, new Set([...active, claim.session.id])) : undefined;
-        const env: NodeJS.ProcessEnv = { ...childEnv(local), AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId,
+        // On a machine the bot token is not in the CLI's own environment, where a shell command
+        // the model runs could read it: it reaches the Agora MCP server through that server's
+        // own env (below), and Codex through its `env_vars` list. In a box the agent can read
+        // its box's bot token by design (docs/agent-boxes.md, credentials), so it stays there.
+        const env: NodeJS.ProcessEnv = { ...childEnv(local), AGORA_INSTANCE: config.instance, AGORA_DEFAULT_CHANNEL: claim.session.channelId,
+            ...(yeet ? { AGORA_BOT_TOKEN: token } : {}),
+            // A private temp folder for this run (0700), removed with the run
+            TMP: tmpDir, TEMP: tmpDir, TMPDIR: tmpDir,
             ...(ports ? { AGORA_PREVIEW_PORTS: `${ports.first}-${ports.last}` } : {}),
             ...(provider && model ? { OPENCODE_CONFIG_CONTENT: opencodeConfig(model, provider, allowAll) } : {}) };
         // A PATH entry inside the worktree or repository would let a file the agent wrote win a
@@ -473,9 +485,10 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
         if (acp) {
             // The agent starts the Agora MCP server from session/new, so no MCP config is written
             const acpRules = [...new Set([...perms.claude, ...local.approvedTools.map(t => `mcp__agora__${t}`), ...rules.filter(r => CODEX_WORDS.has(r))])];
+            const mcpEnv = { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId };
             const acpPlan: AcpPlan = {
                 prompt: prompt ?? wakePrompt(claim, ports, workspace.branch, handoffs), nativeSessionId: claim.session.nativeSessionId, model, effort, rules: acpRules,
-                mcpServers: [{ name: 'agora', ...server, env: (['AGORA_INSTANCE', 'AGORA_BOT_TOKEN', 'AGORA_DEFAULT_CHANNEL'] as const).map(name => ({ name, value: env[name]! })) }],
+                mcpServers: [{ name: 'agora', ...server, env: (['AGORA_INSTANCE', 'AGORA_BOT_TOKEN', 'AGORA_DEFAULT_CHANNEL'] as const).map(name => ({ name, value: mcpEnv[name] })) }],
                 authMethod: local.auth === 'api_key' ? ACP_API_KEY_METHODS[local.apiKeyEnv!] ?? null : null,
                 ...(allowAll ? { allowAll: true } : {}),
                 // In a box, the requests the box still refuses (Devin's web tools, box-adapters.ts)
@@ -509,14 +522,22 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 args = ['--config', paths[5], ...args];
                 acpPlan.sessionMode = DEVIN_SESSION_MODE;
             }
-            return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, adapter: local.adapter, stdin: '', cleanup,
+            return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, tempDir: tmpDir, adapter: local.adapter, stdin: '', cleanup,
                 lurk: isLurkRun(claim), unknownPresets: perms.unknownPresets, acp: acpPlan };
         }
         if (local.adapter === 'gemini') throw new HostConfigError(GEMINI_NOT_HOSTED);
-        await writeFile(paths[0], JSON.stringify({ mcpServers: { agora: server } }), { mode: 0o600 });
+        await writeFile(paths[0], JSON.stringify({
+            mcpServers: {
+                agora: {
+                    ...server,
+                    env: { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId },
+                },
+            },
+        }), { mode: 0o600 });
         await writeFile(paths[2], JSON.stringify(resultSchema), { mode: 0o600 });
         let args: string[];
         if (local.adapter === 'codex') {
+            env.AGORA_BOT_TOKEN = token;
             // A top-level CLI override replaces the MCP map: inherited servers/tokens are not passed through.
             // approval_mode "approve" pre-approves a listed tool; Codex 0.163 accepts auto|prompt|writes|approve.
             const tools = [...new Set([...local.approvedTools, ...perms.codex.mcpTools])].map(t => `${t}={approval_mode="approve"}`).join(',');
@@ -539,7 +560,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                     refresh: async () => (await siwcToken(config, profileName, true)).accessToken,
                     rules: appServerRules(rules, perms, local.approvedTools), roots: [workspace.workdir, local.workdir],
                 };
-                return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, adapter: 'codex', stdin: '', cleanup, lurk: isLurkRun(claim),
+                return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, tempDir: tmpDir, adapter: 'codex', stdin: '', cleanup, lurk: isLurkRun(claim),
                     sandbox: perms.codex.sandbox, unknownPresets: perms.unknownPresets, appServer };
             }
             // Box mode (box.ts, docs/agent-boxes.md §8.1): the box is the sandbox, so Codex runs
@@ -572,7 +593,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 ...(local.caps.maxBudgetUsd !== undefined ? ['--max-budget-usd', String(local.caps.maxBudgetUsd)] : []),
                 ...(claim.session.nativeSessionId ? ['--resume', claim.session.nativeSessionId] : [])];
         }
-        return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, adapter: local.adapter, stdin: prompt ?? wakePrompt(claim, ports, workspace.branch, handoffs), cleanup, lurk: isLurkRun(claim),
+        return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, tempDir: tmpDir, adapter: local.adapter, stdin: prompt ?? wakePrompt(claim, ports, workspace.branch, handoffs), cleanup, lurk: isLurkRun(claim),
             ...(local.adapter === 'codex' && !yeet ? { sandbox: perms.codex.sandbox } : {}), unknownPresets: perms.unknownPresets };
     } catch (err) { await cleanup(); throw err; }
 }

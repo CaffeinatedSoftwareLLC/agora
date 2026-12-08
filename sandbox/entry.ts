@@ -29,6 +29,10 @@ for (let i = 0; i < MAX_CHUNKS; i++) Deno.env.delete(`AGORA_CODE_${i}`);
 import { agora } from 'agora:std';
 (globalThis as Record<string, unknown>).agora = agora;
 
+// Remove gateway URL and run token from env now that agora:std captured them
+Deno.env.delete('AGORA_CAP_URL');
+Deno.env.delete('AGORA_RUN_TOKEN');
+
 const path = '/scratch/main.ts';
 await Deno.writeFile(path, code);
 await import(`file://${path}`);

@@ -47,6 +47,7 @@ beforeAll(async () => {
     const bot = await ctx.request.post(`/servers/${serverId}/bots`).set(owner.auth).send({ username: 'e2ebot' });
     botId = bot.body.id;
     await waitFor(async () => (await ctx.db.query('SELECT 1 FROM users WHERE id = $1', [botId])).rows.length > 0);
+    await ctx.db.query("UPDATE users SET runtime_access = 'auto' WHERE id = $1", [botId]);
     await ctx.request.post(`/channels/${channelId}/bots/${botId}`).set(owner.auth);
     await waitFor(async () => (await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1', [botId])).rows.length > 0);
     const parent = await ctx.request.post(`/channels/${channelId}/messages`).set(owner.auth).send({ content: 'e2e thread' });
@@ -105,7 +106,7 @@ test('agent code composes chat + postFile + postMessage through the real gateway
     const run = (await ctx.db.query('SELECT * FROM exec_runs WHERE id = $1', [runId])).rows[0];
     expect(result, run.stderr_tail).toEqual({ kind: 'ran', status: 'succeeded' });
     expect(run.stdout_tail).toMatch(/^done [0-9A-Z]{26}/);
-    expect(run.capability_calls).toBe(2);   // chat + postMessage
+    expect(run.capability_calls).toBe(3);   // chat + postFile + postMessage (an upload counts against the run's call cap)
     expect(run.artifact_count).toBe(1);
 
     // Both posts landed in the run's thread as the submitting bot
@@ -191,9 +192,10 @@ test('a run cannot use another run\'s token: the gateway refuses it and pauses t
         [createHash('sha256').update(stolen).digest('hex'), victimRun, serverId, ['chat']]
     );
 
-    // The attacker's run presents the stolen token to the gateway
+    // The attacker's run presents the stolen token to the gateway. It names the gateway's address itself:
+    // the sandbox no longer leaves AGORA_CAP_URL in the environment once agora:std has read it
     const code = `
-        const res = await fetch(Deno.env.get("AGORA_CAP_URL") + "/v1/messages", {
+        const res = await fetch("${deps.config.capUrl}/v1/messages", {
             method: "POST",
             headers: { authorization: "Bearer ${stolen}", "content-type": "application/json" },
             body: JSON.stringify({ content: "posted with a stolen token" }),

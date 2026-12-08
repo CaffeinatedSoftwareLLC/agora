@@ -168,16 +168,13 @@ describe('ACP permission rules', () => {
         await repoFreePath(env, [repo.dir]);
         expect(env[key]).toBe(bin.dir);
     });
-    it('turns the rules into a Gemini policy file', () => {
+    it('turns only MCP rules into a Gemini policy file so file/shell tools stay gated by ACP permissions', () => {
         const toml = geminiPolicy(['mcp__agora__chat_send', 'mcp__docs', 'Bash(git status:*)', 'Bash(npm test)', 'Edit', 'Write', 'Read', 'WebSearch']);
         expect(toml).toBe([
             '[[rule]]\nmcpName = "agora"\ntoolName = "chat_send"\ndecision = "allow"\npriority = 900',
             '[[rule]]\nmcpName = "docs"\ntoolName = "*"\ndecision = "allow"\npriority = 900',
-            '[[rule]]\ntoolName = "run_shell_command"\ncommandPrefix = "git status"\ndecision = "allow"\npriority = 900',
-            '[[rule]]\ntoolName = ["replace","write_file"]\ndecision = "allow"\npriority = 900',
-            '[[rule]]\ntoolName = "google_web_search"\ndecision = "allow"\npriority = 900',
         ].join('\n\n') + '\n');
-        expect(geminiPolicy(['Read'])).toBe('');
+        expect(geminiPolicy(['Read', 'Edit', 'Bash(git status:*)', 'WebSearch'])).toBe('');
     });
     it('only ever answers with a one-time option', () => {
         const options = [{ optionId: 'a', kind: 'allow_always' }, { optionId: 'r', kind: 'reject_always' }];
@@ -424,8 +421,8 @@ describe('ACP profiles', () => {
         expect(launch.args.slice(0, 2)).toEqual(['--acp', '--policy']); expect(launch.stdin).toBe('');
         const policy = await readFile(launch.args[2], 'utf8');
         expect(policy).toContain('mcpName = "agora"\ntoolName = "chat_send"\ndecision = "allow"');
-        expect(policy).toContain('toolName = "run_shell_command"\ncommandPrefix = "gh"');
-        expect(policy).toContain('toolName = "web_fetch"');
+        expect(policy).not.toContain('run_shell_command');
+        expect(policy).not.toContain('web_fetch');
         expect(policy).not.toContain('bot_');
         expect(launch.env.GEMINI_API_KEY).toBe('gm-secret');
         // Gemini's settings and any cached login live in the profile's stateDir, not ~/.gemini

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PROVIDER_ARGS, startAppServer, type AppServerPlan } from '../src/siwc/appserver.js';
-import { cardAsker, splitCommand, type Ask, type Decision } from '../src/siwc/approvals.js';
+import { answerServerRequest, cardAsker, splitCommand, type ApprovalContext, type Ask, type Decision } from '../src/siwc/approvals.js';
 import { appServerRules, type Launch } from '../src/adapters.js';
 import { resolvePermissions } from '../src/presets.js';
 import type { HostApi } from '../src/types.js';
@@ -280,5 +280,50 @@ describe('approval rules for Codex', () => {
         expect(rules).toEqual(expect.arrayContaining(['Bash(gh:*)', 'mcp__agora__chat_send', 'write', 'network']));
         expect(rules).not.toContain('Bash(node:*)');
         expect(appServerRules([], resolvePermissions('read-only', ['readonly'], []), [])).not.toContain('write');
+    });
+});
+
+describe('permissionsApproval worktree boundary', () => {
+    it('refuses filesystem permissions when request cwd is outside the worktree', async () => {
+        const ctx: ApprovalContext = {
+            cwd: tmp.dir,
+            roots: [tmp.dir],
+            env: process.env,
+            rules: new Set(['write']),
+            threadId: 'th-1',
+            turnId: 'tu-1',
+            items: new Map(),
+            nonce: 'nonce-1',
+        };
+        const outside = join(tmp.dir, '..');
+        const ans = await answerServerRequest(1, 'item/permissions/requestApproval', {
+            threadId: 'th-1',
+            turnId: 'tu-1',
+            itemId: 'it-1',
+            cwd: outside,
+            permissions: { fileSystem: { read: ['.'], write: ['outside.txt'] } },
+        }, ctx, new AbortController().signal);
+        expect(ans.response).toEqual({ result: { permissions: {}, scope: 'turn' } });
+    });
+
+    it('resolves relative filesystem paths against request cwd inside the worktree', async () => {
+        const ctx: ApprovalContext = {
+            cwd: tmp.dir,
+            roots: [tmp.dir],
+            env: process.env,
+            rules: new Set(['write']),
+            threadId: 'th-1',
+            turnId: 'tu-1',
+            items: new Map(),
+            nonce: 'nonce-1',
+        };
+        const ans = await answerServerRequest(2, 'item/permissions/requestApproval', {
+            threadId: 'th-1',
+            turnId: 'tu-1',
+            itemId: 'it-2',
+            cwd: join(tmp.dir, 'sub'),
+            permissions: { fileSystem: { read: ['../../secret.txt'] } },
+        }, ctx, new AbortController().signal);
+        expect(ans.response).toEqual({ result: { permissions: {}, scope: 'turn' } });
     });
 });

@@ -138,7 +138,7 @@ export async function storeFile(
         // A file with an image's magic bytes but a broken body is a bad upload, not a server error
         try {
             const sharp = (await import('sharp')).default;
-            const image = sharp(buffer);
+            const image = sharp(buffer, { limitInputPixels: 40_000_000 });
             const metadata = await image.metadata();
             width = metadata.width;
             height = metadata.height;

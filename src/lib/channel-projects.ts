@@ -1,4 +1,5 @@
 import { readFileText, type FileReadDeps } from './file-read';
+import { sanitizeMessageText } from './sanitize-text';
 
 /**
  * Channel project context and verify before yield (docs/project-context.md).
@@ -214,7 +215,8 @@ export function verificationNotice(profileName: string, v: VerificationReport): 
     if (v.status === 'passed') return `${profileName}: verify \`${v.command}\` passed${v.attempts ? ` after ${fixes}` : ''}.`;
     const why = v.reason && v.reason !== 'timeout' ? ` (${REASONS[v.reason] ?? v.reason})` : '';
     const exit = v.reason === 'timeout' ? 'timed out' : `exit ${v.exitCode ?? '?'}`;
-    // Fence that can't be closed by the output itself
-    const output = v.output ? `\n\`\`\`\`\n${v.output.replace(/`{4,}/g, '```')}\n\`\`\`\`` : '';
+    // Sanitize escapes/private keys and keep fence uncloseable by the output itself
+    const cleaned = v.output ? sanitizeMessageText(v.output) : '';
+    const output = cleaned ? `\n\`\`\`\`\n${cleaned.replace(/`{4,}/g, '```')}\n\`\`\`\`` : '';
     return `${profileName}: verify \`${v.command}\` failed (${exit}) after ${fixes}${why}. Last output:${output || ' none'}`;
 }

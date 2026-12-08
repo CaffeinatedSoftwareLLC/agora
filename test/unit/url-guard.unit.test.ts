@@ -7,6 +7,8 @@ describe('isPrivateAddress', () => {
     it.each([
         '127.0.0.1', '10.1.2.3', '172.16.0.5', '172.31.255.255', '192.168.1.10',
         '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fd00::1', 'fe80::1', '::ffff:127.0.0.1',
+        '64:ff9b::169.254.169.254', '::ffff:0:127.0.0.1', '2001::1', '2002:7f00:1::1',
+        '198.18.0.1', '224.0.0.1', 'ff02::1',
     ])('%s is private', (addr) => {
         expect(isPrivateAddress(addr)).toBe(true);
     });
@@ -44,9 +46,11 @@ describe('checkBaseUrl', () => {
         expect(res.ok).toBe(true);
     });
 
-    it('rejects non-http schemes, credentials, and garbage', async () => {
+    it('rejects non-http schemes, credentials, queries, fragments, and garbage', async () => {
         expect((await checkBaseUrl('file:///etc/passwd', { allowPrivate: true })).ok).toBe(false);
         expect((await checkBaseUrl('https://user:pw@example.com', { allowPrivate: true })).ok).toBe(false);
+        expect((await checkBaseUrl('https://example.com/v1?foo=bar', { allowPrivate: true })).ok).toBe(false);
+        expect((await checkBaseUrl('https://example.com/v1#frag', { allowPrivate: true })).ok).toBe(false);
         expect((await checkBaseUrl('not a url', { allowPrivate: true })).ok).toBe(false);
     });
 

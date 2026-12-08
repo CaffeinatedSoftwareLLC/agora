@@ -1,0 +1,30 @@
+/**
+ * Validating Docker socket proxy entrypoint: `node dist/src/docker-proxy-main.js`.
+ * Does NOT import `src/config.ts` so it never holds `AGORA_ENCRYPTION_KEY` or DB/Redis creds.
+ */
+import 'dotenv/config';
+import { createDockerProxyServer } from './runtime/docker-proxy';
+
+const socketPath = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
+const host = process.env.DOCKER_PROXY_HOST ?? '0.0.0.0';
+const port = Number(process.env.DOCKER_PROXY_PORT ?? 2375);
+const allowedImage = process.env.AGORA_SANDBOX_IMAGE ?? 'agora/sandbox-deno:local';
+// One name per install, as the runner derives them (src/runner-main.ts): two installs on one
+// engine never share a network or act on each other's runs (#126, #209). Read from the
+// environment here, not through src/lib/boxes/contract.ts, to keep this process free of the
+// app's config and secrets.
+const instance = (process.env.AGORA_INSTANCE ?? '').trim() || 'agora';
+const allowedNetwork = process.env.AGORA_SANDBOX_NETWORK ?? `${instance}_sandbox`;
+const allowRunc = process.env.AGORA_SANDBOX_INSECURE_DEV === '1';
+
+const server = createDockerProxyServer({ socketPath, allowedImage, allowedNetwork, allowRunc, instance });
+
+server.listen(port, host, () => {
+    console.log(
+        `Agora Docker proxy listening on ${host}:${port} (socket=${socketPath}, image=${allowedImage}, network=${allowedNetwork}, instance=${instance}, allowRunc=${allowRunc})`,
+    );
+});
+
+const shutdown = () => server.close(() => process.exit(0));
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

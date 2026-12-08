@@ -116,14 +116,25 @@ async function claimRun(db: Pool, runId: string, perServer: number): Promise<any
         if (running.rows[0].n >= perServer) { await client.query('ROLLBACK'); return 'full'; }
 
         // A bot paused after its run was queued or approved (manually or by a tripwire) doesn't get
-        // to run it, nor does one that is no longer active or whose owner isn't (a missing owner fails closed)
+        // to run it, nor does one that is no longer active, whose owner isn't, or whose runtime
+        // or channel access was revoked (a missing owner fails closed)
         const refused = await client.query(
             `UPDATE exec_runs r SET status = 'denied', finished_at = NOW(),
                  error = CASE WHEN u.bot_paused_at IS NOT NULL THEN 'The submitting bot is paused'
+                              WHEN u.runtime_access = 'none' THEN 'Runtime access for this bot was revoked'
+                              WHEN r.channel_id IS NOT NULL AND NOT EXISTS (
+                                  SELECT 1 FROM bot_channel_access bca WHERE bca.bot_id = r.submitted_by AND bca.channel_id = r.channel_id
+                              ) THEN 'The submitting bot no longer has access to this channel'
                               ELSE 'The submitting bot or its owner is not active' END
              FROM users u LEFT JOIN users o ON o.id = u.bot_owner_id
              WHERE r.id = $1 AND r.status = 'queued' AND u.id = r.submitted_by
-               AND (u.bot_paused_at IS NOT NULL OR u.account_status <> 'active' OR o.account_status IS DISTINCT FROM 'active')
+               AND (u.bot_paused_at IS NOT NULL
+                    OR u.account_status <> 'active'
+                    OR o.account_status IS DISTINCT FROM 'active'
+                    OR u.runtime_access = 'none'
+                    OR (r.channel_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM bot_channel_access bca WHERE bca.bot_id = r.submitted_by AND bca.channel_id = r.channel_id
+                    )))
              RETURNING r.id, u.bot_paused_at IS NOT NULL AS paused`,
             [runId]
         );

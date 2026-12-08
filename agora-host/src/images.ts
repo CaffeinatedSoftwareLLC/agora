@@ -1,7 +1,6 @@
 import { open, realpath, stat as pathStat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
-import { tmpdir } from 'node:os';
 import { extractImagePaths } from './image-references.js';
 import type { Claim, HostApi } from './types.js';
 
@@ -12,13 +11,13 @@ export function inside(root: string, target: string): boolean {
 }
 
 /** Resolve links before opening, check the opened file, and cap reads at the DB limit.
- * Never follow a reference into a sibling worktree or an arbitrary user directory. */
-export async function readRunImage(reference: string, cwd: string, maxBytes: number, temp = tmpdir()) {
+ * Never follow a reference into a sibling worktree, system tmpdir, or an arbitrary user directory. */
+export async function readRunImage(reference: string, cwd: string, maxBytes: number, temp?: string) {
     if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error('invalid_image_limit');
     if (!extractImagePaths(`\`${reference}\``).includes(reference)) throw new Error('invalid_image_path');
     // Network/device paths and Windows alternate data streams aren't local images.
     if (/^(?:\\\\|\/\/|\\\?\\)/.test(reference) || reference.replace(/^[A-Za-z]:/, '').includes(':')) throw new Error('invalid_image_path');
-    const roots = await Promise.all([realpath(cwd), realpath(temp)]);
+    const roots = await Promise.all([realpath(cwd), ...(temp ? [realpath(temp)] : [])]);
     const resolved = await realpath(path.resolve(cwd, reference));
     if (!roots.some(root => inside(root, resolved))) throw new Error('image_outside_run');
     const expected = await pathStat(resolved);
@@ -46,7 +45,7 @@ export async function readRunImage(reference: string, cwd: string, maxBytes: num
 
 /** Only server-selected posts by this bot during this run are considered. */
 export async function attachRunImages(api: HostApi, claim: Claim, cwd: string, signal?: AbortSignal,
-    log: (code: string) => void = () => {}) {
+    log: (code: string) => void = () => {}, temp?: string) {
     if (!api.imageMessages || !api.uploadImage) return;
     const { messages, maxBytes } = await api.imageMessages(claim, signal);
     const seen = new Set<string>();
@@ -54,7 +53,7 @@ export async function attachRunImages(api: HostApi, claim: Claim, cwd: string, s
         for (const reference of extractImagePaths(message.content)) {
             if (signal?.aborted) return;
             let image;
-            try { image = await readRunImage(reference, cwd, maxBytes); }
+            try { image = await readRunImage(reference, cwd, maxBytes, temp); }
             catch { log('image_reference_skipped'); continue; }
             if (seen.has(image.resolved)) continue;
             try {

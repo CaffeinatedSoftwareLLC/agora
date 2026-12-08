@@ -29,9 +29,11 @@ const IDENT = /^[A-Za-z][A-Za-z0-9_]{0,99}$/;
 const MCP_TOOL = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,64}$/;
 const AGORA_TOOL = /^agora_([a-z][a-z_]{0,63})$/;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-// Anything that can chain, redirect or substitute: only a bare `Bash` rule allows these
-const SHELL_SYNTAX = /[;&|<>`$(){}\r\n]/;
+// Anything that can chain, redirect or substitute (including Windows cmd.exe %VAR%, ^, !): only a bare `Bash` rule allows these
+const SHELL_SYNTAX = /[;&|<>`$(){}%^!\r\n]/;
 const SHELLS = /^(?:ba|z|da)?sh$|^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
+const UNSAFE_GIT_READONLY_ARG = /^(?:--output(?:=.*)?|--no-index|--ext-diff|--textconv|--exec-path(?:=.*)?|--upload-pack(?:=.*)?|--git-dir(?:=.*)?|--work-tree(?:=.*)?|--config-env(?:=.*)?|-c)$/;
+const GIT_META_SEGMENT = /^(?:\.git(?:[ .~]|$)|git~[0-9]+$)/i;
 
 /** The command line of an execute call, unwrapping `["bash", "-lc", "<script>"]`. */
 export function commandOf(rawInput: unknown): string | null {
@@ -108,7 +110,12 @@ export function allowedCall(call: ToolCallInfo, rules: ReadonlySet<string>): boo
         for (const r of rules) {
             const m = /^([A-Za-z][A-Za-z0-9_]*)\((.+?)(:\*)?\)$/.exec(r);
             if (!m || m[1] !== bare) continue;
-            if (m[3] ? normalized === m[2] || normalized.startsWith(`${m[2]} `) : normalized === m[2]) return true;
+            if (m[3] ? normalized === m[2] || normalized.startsWith(`${m[2]} `) : normalized === m[2]) {
+                if (/^git (?:status|diff|log|show)$/.test(m[2]) && words.slice(2).some(w => UNSAFE_GIT_READONLY_ARG.test(w))) {
+                    return false;
+                }
+                return true;
+            }
         }
         return false;
     }
@@ -132,10 +139,9 @@ export const reportable = (rule: string | null): rule is string => !!rule && TOO
 
 /**
  * Gemini CLI asks for MCP calls without the tool's name (only a title built from the
- * arguments), so the host can't map those requests to rules. Instead it hands Gemini the
- * same rules as a policy file (`--policy`), as `--allowedTools` does for Claude Code:
- * Agora MCP tools, shell prefixes, edits, fetch and search. Anything else still comes back
- * as a permission request.
+ * arguments), so the host can't map those requests to rules. Hand Gemini ONLY `mcp__*`
+ * rules in `--policy`; file, search, and shell tools still route through `session/request_permission`
+ * so `locationsInside()` and `executableTrust()` enforce worktree containment.
  */
 export function geminiPolicy(rules: Iterable<string>): string {
     const blocks = new Set<string>();
@@ -145,11 +151,6 @@ export function geminiPolicy(rules: Iterable<string>): string {
         let m: RegExpExecArray | null;
         if ((m = /^mcp__([A-Za-z0-9_-]{1,64})__([A-Za-z0-9_-]{1,64})$/.exec(r))) allow({ mcpName: m[1], toolName: m[2] });
         else if ((m = /^mcp__([A-Za-z0-9_-]{1,64})$/.exec(r))) allow({ mcpName: m[1], toolName: '*' });
-        else if (r === 'Bash' || r === 'PowerShell') allow({ toolName: 'run_shell_command' });
-        else if ((m = /^(?:Bash|PowerShell)\(([^()*]+):\*\)$/.exec(r))) allow({ toolName: 'run_shell_command', commandPrefix: m[1] });
-        else if (EDIT_TOOLS.has(r) || r === 'write') allow({ toolName: ['replace', 'write_file'] });
-        else if (r === 'WebFetch' || r === 'network') allow({ toolName: 'web_fetch' });
-        else if (r === 'WebSearch' || r === 'web_search') allow({ toolName: 'google_web_search' });
     }
     return blocks.size ? `${[...blocks].join('\n\n')}\n` : '';
 }
@@ -180,6 +181,12 @@ function within(root: string, target: string): boolean {
     return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`));
 }
 
+export function isGitMetaPath(root: string, target: string): boolean {
+    const rel = path.relative(norm(root), norm(target));
+    if (!rel) return false;
+    return rel.split(/[\\/]+/).some(seg => GIT_META_SEGMENT.test(seg));
+}
+
 /** Resolve links of the deepest existing ancestor, so a new file under a link is judged by where the link leads. */
 async function realTarget(target: string): Promise<string> {
     let head = target; const tail: string[] = [];
@@ -197,21 +204,32 @@ function pathsOf(call: ToolCallInfo): unknown[] {
     const out: unknown[] = [...(call.locations ?? [])];
     const input = (call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}) as Record<string, unknown>;
     // opencode's edit permission request names the file `filepath`
-    for (const k of ['file_path', 'path', 'notebook_path', 'filePath', 'filepath']) if (input[k] !== undefined) out.push(input[k]);
+    for (const k of [
+        'file_path', 'path', 'notebook_path', 'filePath', 'filepath',
+        'dir_path', 'directory', 'root', 'cwd',
+        'destination', 'dest', 'new_path', 'to', 'move_path',
+    ]) if (input[k] !== undefined) out.push(input[k]);
     return out;
 }
 
 /**
  * Whether a file tool call stays inside the run's worktree. Read/Write rules say nothing about
  * where, so without this they would allow a CLI login file. A file call without a known
- * path, or with any path outside `cwd` (after resolving links), is not allowed. An execute call
- * must name a trusted executable (executableTrust). Other calls pass.
+ * path, or with any path outside `cwd` or targeting `.git` (after resolving links), is not allowed.
+ * An execute call must name a trusted executable (executableTrust). Other calls pass.
  */
 export async function locationsInside(call: ToolCallInfo, cwd: string, ctx: Omit<ExecContext, 'cwd'> = {}): Promise<Trust> {
     if (call.kind === 'execute') return executableTrust(call, { ...ctx, cwd });
     const rule = ruleForCall(call);
     const bare = rule ? rule.replace(/\(.*$/, '') : '';
     const paths = pathsOf(call);
+    const input = (call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}) as Record<string, unknown>;
+    if (call.kind === 'search' && typeof input.pattern === 'string') {
+        const pat = input.pattern;
+        if (pat.startsWith('/') || /^[A-Za-z]:/.test(pat) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(pat)) {
+            return 'outside';
+        }
+    }
     const isFile = FILE_KINDS.has(call.kind ?? '') || FILE_TOOLS.has(bare);
     if (!isFile && !(call.kind === 'search' && paths.length)) return 'ok';
     if (!paths.length) return 'unknown';
@@ -219,7 +237,9 @@ export async function locationsInside(call: ToolCallInfo, cwd: string, ctx: Omit
     for (const p of paths) {
         if (typeof p !== 'string' || !p || p.includes('\0')) return 'unknown';
         const abs = path.resolve(root, p);
-        if (!within(root, abs) || !within(root, await realTarget(abs))) return 'outside';
+        const real = await realTarget(abs);
+        if (!within(root, abs) || !within(root, real)) return 'outside';
+        if (isGitMetaPath(root, abs) || isGitMetaPath(root, real)) return 'outside';
     }
     return 'ok';
 }
@@ -260,14 +280,20 @@ function candidates(name: string, env: NodeJS.ProcessEnv): string[] {
  * there refuses the call. A bare `Bash` grant already allows any command, so it passes.
  */
 export async function executableTrust(call: ToolCallInfo, ctx: ExecContext): Promise<Trust> {
+    const input = (call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}) as Record<string, unknown>;
+    const worktreeRoot = await realTarget(path.resolve(ctx.cwd));
+    const dirs = [path.resolve(ctx.cwd)];
+    if (input.cwd !== undefined) {
+        if (typeof input.cwd !== 'string' || !input.cwd || input.cwd.includes('\0')) return 'outside';
+        const subCwd = path.resolve(ctx.cwd, input.cwd);
+        if (!within(worktreeRoot, subCwd) || !within(worktreeRoot, await realTarget(subCwd))) return 'outside';
+        dirs.push(subCwd);
+    }
     if (ctx.rules?.has(toolName(call, 'Bash'))) return 'ok';
     const command = commandFor(call);
     // No narrow rule can allow these, so allowedCall() decides them alone
     if (!command || SHELL_SYNTAX.test(command)) return 'ok';
     const env = ctx.env ?? process.env;
-    const input = (call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {}) as Record<string, unknown>;
-    const dirs = [path.resolve(ctx.cwd)];
-    if (typeof input.cwd === 'string' && input.cwd && !input.cwd.includes('\0')) dirs.push(path.resolve(ctx.cwd, input.cwd));
     const roots = await Promise.all([...dirs, ...(ctx.roots ?? []).map(r => path.resolve(r))].map(realTarget));
     const inRepo = async (p: string) => {
         const real = await realTarget(p);

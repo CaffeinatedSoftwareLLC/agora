@@ -14,6 +14,7 @@ import { canViewChannel } from '../lib/channel-access';
 import { encodeRfc5987 } from '../lib/http-utils';
 import { config } from '../config';
 import { fileAttachmentUpdateInTransaction } from '../lib/file-attachment-updates';
+import { asService } from '../lib/agent-sessions';
 
 /** Bound uploader text for a plain-text audit notice (no Markdown interpretation). */
 function auditFilename(filename: string): string {
@@ -323,15 +324,16 @@ export async function fileRoutes(app: FastifyInstance) {
             }
         }
 
-        // Soft-delete
-        await db.query('UPDATE files SET deleted_at = NOW() WHERE id = $1', [fileId]);
-
-        // Delete the blob (best-effort)
-        try {
-            await storage.remove(file.storage_key.trim());
-        } catch {
-            // Log but don't fail — cleanup worker can handle orphaned objects
+        // Soft-delete as service after authorization check (non-owner ManageMessages moderators
+        // are filtered out by files_update RLS); defer blob deletion until COMMIT succeeds.
+        const delRes = await asService(db, () =>
+            db.query('UPDATE files SET deleted_at = NOW() WHERE id = $1 AND deleted_at IS NULL', [fileId])
+        );
+        if (!delRes.rowCount) {
+            return reply.status(404).send({ error: 'File not found' });
         }
+
+        (request.pendingBlobRemovals ??= []).push(file.storage_key.trim());
 
         return reply.status(200).send({ deleted: true });
     });

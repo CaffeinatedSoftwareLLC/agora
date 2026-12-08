@@ -82,8 +82,8 @@ describe('preflight', () => {
 });
 
 describe('running code', () => {
-    test('succeeds, captures stdout, redacts the run token, revokes it after', async () => {
-        const id = await insertRun('console.log("hello sandbox"); console.log("token:", Deno.env.get("AGORA_RUN_TOKEN"));');
+    test('succeeds, captures stdout, scrubs the run token from env, revokes it after', async () => {
+        const id = await insertRun('console.log("hello sandbox"); console.log("token:", String(Deno.env.get("AGORA_RUN_TOKEN")));');
         const result = await processRun(deps, id);
         expect(result).toEqual({ kind: 'ran', status: 'succeeded' });
 
@@ -91,7 +91,7 @@ describe('running code', () => {
         expect(run.status).toBe('succeeded');
         expect(run.exit_code).toBe(0);
         expect(run.stdout_tail).toContain('hello sandbox');
-        expect(run.stdout_tail).toContain('token: [REDACTED]');
+        expect(run.stdout_tail).toContain('token: undefined');
         expect(run.stdout_tail).not.toMatch(/art_[A-Za-z0-9_-]{20,}/);
         expect(run.container_id).toBeTruthy();
         expect(run.started_at).toBeTruthy();
@@ -132,8 +132,9 @@ describe('running code', () => {
     test('pausing the submitting bot kills its running container (3.8)', async () => {
         const botId = generateUlid();
         await ctx.db.query(
-            // An active owner: since 43588e3 a bot without one is denied before it runs
-            `INSERT INTO users (id, username, bot, server_id, bot_owner_id) VALUES ($1, $2, true, $3, $4)`,
+            // An active owner: since 43588e3 a bot without one is denied before it runs. Runtime access
+            // 'auto': the runner now denies a bot whose access is 'none' (the column's default) at claim
+            `INSERT INTO users (id, username, bot, server_id, bot_owner_id, runtime_access) VALUES ($1, $2, true, $3, $4, 'auto')`,
             [botId, `pausebot${botId.slice(-6).toLowerCase()}`, serverId, ownerId]
         );
         const id = await insertRun('while (true) {}', { limits: { wallClockMs: 30_000 } });

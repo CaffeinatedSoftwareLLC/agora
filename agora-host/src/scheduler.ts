@@ -4,7 +4,7 @@ import { prepare, type Launch } from './adapters.js';
 import { errorCode, fatalAuth, fenced, HttpError } from './client.js';
 import { runTimeLimit, type Claim, type HostApi, type Result, type Verification } from './types.js';
 import { worktreeSnapshot, changedSince, type Runner, type RunningChild } from './process.js';
-import { reconcileWorkspaces, recoverWorkspaceGitLocks, workspaceHead } from './workspaces.js';
+import { reconcileWorkspaces, recoverWorkspaceGitLocks, validateWorkspace, workspaceHead } from './workspaces.js';
 import { GitLockError } from './git-owner.js';
 import { attachRunImages } from './images.js';
 import { HostConfigError, NON_RETRYABLE, TermsRefusal } from './terms.js';
@@ -126,7 +126,10 @@ export class Scheduler {
             if (streamer) { launch.stream = streamer.emit; a.stream = streamer.emit; }
             a.child = this.runner.start(launch);
             result = await a.child.result; finished = true;
-            if (snapshot) result.changedPaths = [...new Set([...changedSince(before, await worktreeSnapshot(launch.cwd)), ...(result.changedPaths ?? [])])].slice(0, 1000);
+            if (snapshot) {
+                if (launch.workspace) await validateWorkspace(launch.workspace);
+                result.changedPaths = [...new Set([...changedSince(before, await worktreeSnapshot(launch.cwd)), ...(result.changedPaths ?? [])])].slice(0, 1000);
+            }
             // Verify before yield: only after a successful run that changed files
             if (claim.verify && result.success && !launch.lurk && result.changedPaths?.length && !a.stop && !this.stopping)
                 result = await this.verify(a, launch, result, before, () => timeout - this.now());
@@ -134,7 +137,7 @@ export class Scheduler {
             // reference must not lose a successful CLI result or trigger another agent turn.
             if (!a.stop && !this.stopping && !a.noReport) {
                 try { await attachRunImages(this.api, claim, launch.cwd,
-                    AbortSignal.any([this.abort.signal, AbortSignal.timeout(Math.max(1, Math.ceil(deadline - this.now())))]), this.log); }
+                    AbortSignal.any([this.abort.signal, AbortSignal.timeout(Math.max(1, Math.ceil(deadline - this.now())))]), this.log, launch.tempDir); }
                 catch (err) {
                     if (fatalAuth(err)) { a.noReport = true; await this.stop(); }
                     else if (fenced(err)) a.noReport = true;
@@ -244,7 +247,10 @@ export class Scheduler {
                     a.child = this.runner.start(next);
                     r = await a.child.result;
                 } finally { try { await next.cleanup(); } catch { this.log('run_cleanup_failed'); } }
-                if (next.adapter === 'claude' || next.acp) r.changedPaths = [...new Set([...changedSince(before, await worktreeSnapshot(first.cwd)), ...(r.changedPaths ?? [])])].slice(0, 1000);
+                if (next.adapter === 'claude' || next.acp) {
+                    if (first.workspace) await validateWorkspace(first.workspace);
+                    r.changedPaths = [...new Set([...changedSince(before, await worktreeSnapshot(first.cwd)), ...(r.changedPaths ?? [])])].slice(0, 1000);
+                }
                 for (const p of r.changedPaths ?? []) changed.add(p);
                 for (const t of r.deniedTools ?? []) denied.add(t);
                 if (r.tokensUsed !== null) tokens = (tokens ?? 0) + r.tokensUsed;
