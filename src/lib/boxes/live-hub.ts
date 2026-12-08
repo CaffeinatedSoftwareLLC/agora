@@ -207,7 +207,7 @@ export interface LiveDeps {
 }
 
 /** What a live CLI reported for a turn's token use, beyond the total (null: not reported). The terms of src/lib/model-prices.ts. */
-export interface LiveUsageDetail { model: string | null; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null; cacheWriteTokens: number | null }
+export interface LiveUsageDetail { model: string | null; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null; cacheWriteTokens: number | null; /** What the report is of (opencode: the message's id); a repeat of one is booked once. Null from an older host. */ reportId?: string | null }
 
 /** One plain line: no control characters (C0, DEL, C1), no line or paragraph separators, none of the brackets the header is written in */
 const oneLine = (v: unknown, max = 200) => String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029<>\[\]]+/g, ' ').trim().slice(0, max);
@@ -508,14 +508,15 @@ export class LiveHub {
             }
         }));
         // Token use the CLI reported for a turn (only from a harness that measures it, boxes/adapters.ts `live.tokens`)
-        socket.on('live:usage', metered((m: { sessionId?: unknown; tokens?: unknown; model?: unknown; inputTokens?: unknown; outputTokens?: unknown; cachedInputTokens?: unknown; cacheWriteTokens?: unknown }) => {
+        socket.on('live:usage', metered((m: { sessionId?: unknown; tokens?: unknown; model?: unknown; inputTokens?: unknown; outputTokens?: unknown; cachedInputTokens?: unknown; cacheWriteTokens?: unknown; reportId?: unknown }) => {
             const s = mine(m?.sessionId);
             if (!s || !s.tokens) return;
             const count = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 && v <= 1_000_000_000 ? v : null);
             const tokens = count(m.tokens);
             if (!tokens) return;
             dbWork(() => this.usage(s, tokens, {
-                model: typeof m.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/.test(m.model) ? m.model : null,
+                model: typeof m.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/.test(m.model) ? m.model : null,
+                reportId: typeof m.reportId === 'string' && /^[!-~]{1,100}$/.test(m.reportId) ? m.reportId : null,
                 inputTokens: count(m.inputTokens), outputTokens: count(m.outputTokens), cachedInputTokens: count(m.cachedInputTokens), cacheWriteTokens: count(m.cacheWriteTokens) }));
         }));
         socket.on('live:exited', metered((m: { sessionId?: unknown }) => {
@@ -810,9 +811,14 @@ export class LiveHub {
      * (The split and the model are the CLI's own report, kept for pricing: usageHook, when one is set.)
      */
     private async usage(s: Sess, tokens: number, detail: LiveUsageDetail): Promise<void> {
+        // A report that names what it is of is booked once: the claim and the addition are one statement
         const row = (await this.db.query(
-            `UPDATE agent_sessions x SET tokens_used = x.tokens_used + $2, last_active_at = NOW() FROM agent_profiles p
-             WHERE x.id = $1 AND p.id = x.profile_id AND x.live_mode RETURNING x.tokens_used, COALESCE(x.token_budget, p.token_budget) AS budget`, [s.sessionId, tokens])).rows[0];
+            `WITH claim AS (
+                 INSERT INTO agent_live_reports (session_id, report_id) SELECT $4::char(26), $3::varchar WHERE $3::varchar IS NOT NULL
+                 ON CONFLICT DO NOTHING RETURNING 1)
+             UPDATE agent_sessions x SET tokens_used = x.tokens_used + $2, last_active_at = NOW() FROM agent_profiles p
+             WHERE x.id = $1 AND p.id = x.profile_id AND x.live_mode AND ($3::varchar IS NULL OR EXISTS (SELECT 1 FROM claim))
+             RETURNING x.tokens_used, COALESCE(x.token_budget, p.token_budget) AS budget`, [s.sessionId, tokens, detail.reportId ?? null, s.sessionId])).rows[0];
         if (!row) return;
         await this.deps.usageHook?.({ sessionId: s.sessionId, serverId: s.serverId, ownerId: s.ownerId, adapter: s.adapter, tokens, ...detail }).catch(() => {});
         this.tokenHold(s, Number(row.tokens_used), limitOf(row.budget));

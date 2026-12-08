@@ -3,6 +3,7 @@ import type { Config } from './config.js';
 import { prepare, type Launch } from './adapters.js';
 import { errorCode, fatalAuth, fenced, HttpError } from './client.js';
 import { runTimeLimit, type Claim, type HostApi, type Result, type Verification } from './types.js';
+import { mergeUsage, type ModelUsage } from './usage.js';
 import { worktreeSnapshot, changedSince, type Runner, type RunningChild } from './process.js';
 import { reconcileWorkspaces, recoverWorkspaceGitLocks, validateWorkspace, workspaceHead } from './workspaces.js';
 import { GitLockError } from './git-owner.js';
@@ -26,6 +27,8 @@ interface Active {
     verifyAbort?: AbortController;
     /** Tokens of earlier turns in this run (verify fix turns), added to the current child's. */
     tokenBase: number;
+    /** The split of those earlier turns' tokens, when they reported one (usage.ts) */
+    usageBase?: ModelUsage[];
     /** Live output sink, when on (stream.ts); the verify fix turns use it too. */
     stream?: StreamSink;
 }
@@ -100,7 +103,10 @@ export class Scheduler {
             if (a.stop || beat || this.now() < nextHeartbeat) return;
             const started = this.now(); nextHeartbeat = started + claim.run.heartbeatSeconds * 1000;
             const used = a.child?.tokensUsed?.();
-            beat = this.api.heartbeat(claim, beatAbort.signal, a.tokenBase ? a.tokenBase + (used ?? 0) : used, a.child?.progress?.()).then(async response => {
+            // The split by model and kind rides along only when there is one (an older server ignores it)
+            const split = mergeUsage(a.usageBase, a.child?.usage?.());
+            const total = a.tokenBase ? a.tokenBase + (used ?? 0) : used;
+            beat = (split?.length ? this.api.heartbeat(claim, beatAbort.signal, total, a.child?.progress?.(), split) : this.api.heartbeat(claim, beatAbort.signal, total, a.child?.progress?.())).then(async response => {
                 if (response.cancel) await stopChild('cancelled');
                 else if (!a.stop) deadline = started + claim.run.leaseSeconds * 1000 - this.safetyMs;
             }).catch(async err => {
@@ -184,7 +190,7 @@ export class Scheduler {
                         if (launch?.workspace) { try { head = await workspaceHead(launch.workspace); } catch { this.log('workspace_head_failed'); } }
                         await this.api.complete(claim, { claimToken: claim.run.claimToken, nativeSessionId: result.nativeSessionId,
                             ...(savedCheckpoint ? { checkpoint: savedCheckpoint } : {}),
-                            tokensUsed: result.tokensUsed, summary: result.summary, changedPaths: result.changedPaths, ...head,
+                            tokensUsed: result.tokensUsed, ...(result.usage?.length ? { usage: result.usage } : {}), summary: result.summary, changedPaths: result.changedPaths, ...head,
                             ...(result.deniedTools?.length ? { deniedTools: result.deniedTools } : {}),
                             ...(result.verification ? { verification: result.verification } : {}) }, reportAbort);
                     } else {
@@ -192,7 +198,7 @@ export class Scheduler {
                         const rateLimited = !a.stop && finished && !!result.rateLimit;
                         await this.api.fail(claim, { claimToken: claim.run.claimToken, error: a.stop ?? (rateLimited ? 'rate_limited' : result.error ?? 'cli_failed'),
                             ...(savedCheckpoint ? { checkpoint: savedCheckpoint } : {}),
-                            message: rateLimited ? 'The CLI hit its rate limit' : result.errorMessage ?? 'Agent run did not complete', tokensUsed: result.tokensUsed, changedPaths: result.changedPaths,
+                            message: rateLimited ? 'The CLI hit its rate limit' : result.errorMessage ?? 'Agent run did not complete', tokensUsed: result.tokensUsed, ...(result.usage?.length ? { usage: result.usage } : {}), changedPaths: result.changedPaths,
                             retryable: a.stop !== 'cancelled' && !NON_RETRYABLE.has(result.error ?? '') && !ACP_FATAL.has(result.error ?? ''),
                             ...(result.deniedTools?.length ? { deniedTools: result.deniedTools } : {}),
                             ...(rateLimited ? { rateLimit: result.rateLimit } : {}) }, reportAbort);
@@ -216,9 +222,11 @@ export class Scheduler {
         const local = this.config.profiles[claim.profile.name];
         const argv = local ? verifyArgv(local, spec.command) : null;
         let current = result, tokens = result.tokensUsed, attempts = 0;
+        // The split is kept only while every turn so far reported one; a turn with a bare total makes the whole run a bare total
+        let usage = result.usage, split = !!result.usage?.length || result.tokensUsed === null;
         const changed = new Set(result.changedPaths ?? []), denied = new Set(result.deniedTools ?? []);
         const done = (v: Omit<Verification, 'command' | 'attempts'>): Result => ({
-            ...current, success: true, tokensUsed: tokens, changedPaths: [...changed].slice(0, 1000),
+            ...current, success: true, tokensUsed: tokens, usage: split && usage?.length ? usage : undefined, changedPaths: [...changed].slice(0, 1000),
             ...(denied.size ? { deniedTools: [...denied] } : {}), verification: { command: spec.command, attempts, ...v },
         });
         if (!local || !argv) { this.log('verify_not_allowed'); return done({ status: 'skipped', reason: 'not_allowed' }); }
@@ -243,6 +251,7 @@ export class Scheduler {
                 try {
                     if (a.stop || this.stopping) return done({ status: 'skipped', reason: 'stopped' });
                     a.tokenBase = tokens ?? 0;
+                    a.usageBase = split ? usage : undefined;
                     if (a.stream) next.stream = a.stream;
                     a.child = this.runner.start(next);
                     r = await a.child.result;
@@ -254,6 +263,7 @@ export class Scheduler {
                 for (const p of r.changedPaths ?? []) changed.add(p);
                 for (const t of r.deniedTools ?? []) denied.add(t);
                 if (r.tokensUsed !== null) tokens = (tokens ?? 0) + r.tokensUsed;
+                if (r.usage?.length) usage = mergeUsage(usage, r.usage); else if (r.tokensUsed !== null) split = false;
                 if (!r.success || a.stop) return done({ ...failed, reason: 'fix_turn_failed' });
                 current = { ...r, summary: r.summary ?? current.summary };
             }

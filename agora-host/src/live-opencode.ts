@@ -190,12 +190,12 @@ export class OpencodeLink {
                     this.reported.set(info.id, u.tokens);
                     if (this.reported.size > 500) this.reported.delete(this.reported.keys().next().value!);
                     // An update of a message already reported: only the growth of its total is new, and its split is not known
-                    if (before > 0) return [{ kind: 'usage', tokens: u.tokens - before }];
+                    if (before > 0) return [{ kind: 'usage', tokens: u.tokens - before, reportId: `${info.id}:${u.tokens}`.slice(0, 100) }];
                     const model = typeof info.providerID === 'string' && typeof info.modelID === 'string' ? `${info.providerID}/${info.modelID}`
                         : typeof info.model?.providerID === 'string' && typeof info.model?.modelID === 'string' ? `${info.model.providerID}/${info.model.modelID}` : undefined;
                     // Only a finished message is reported with its split (its counts are final)
                     if (!info.time?.completed) { this.reported.delete(info.id); return []; }
-                    return [{ kind: 'usage', ...u, ...(model && /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/.test(model) ? { model } : {}) }];
+                    return [{ kind: 'usage', ...u, reportId: String(info.id).slice(0, 100), ...(model && /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,99}$/.test(model) ? { model } : {}) }];
                 }
                 return [];
             }

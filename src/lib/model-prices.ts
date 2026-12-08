@@ -61,9 +61,12 @@ export function costMicros(price: PartialPrice, usage: TokenUsage): number {
     const output = price.outputPriceMicrosPerMtok ?? 0;
     const cached = price.cachedInputPriceMicrosPerMtok ?? input;
     const write = price.cacheWritePriceMicrosPerMtok ?? input;
-    const total = tokens(usage.inputTokens) * input + tokens(usage.outputTokens) * output
-        + tokens(usage.cachedInputTokens) * cached + tokens(usage.cacheWriteTokens) * write;
-    return Math.round(total / 1_000_000);
+    // BigInt: counts up to 9e15 times a price would lose precision, or overflow, as a float
+    const big = (n: number): bigint => BigInt(Math.floor(Number.isFinite(n) && n > 0 ? n : 0));
+    const total = big(tokens(usage.inputTokens)) * big(input) + big(tokens(usage.outputTokens)) * big(output)
+        + big(tokens(usage.cachedInputTokens)) * big(cached) + big(tokens(usage.cacheWriteTokens)) * big(write);
+    const micros = (total + 500_000n) / 1_000_000n;
+    return micros > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : Number(micros);
 }
 
 /** A provider name as the table holds it, from the names the adapters and the harnesses use. */

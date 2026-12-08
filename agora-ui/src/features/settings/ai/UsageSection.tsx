@@ -4,7 +4,10 @@ import { CAPABILITY_INFO, formatMicros } from './format';
 const label = (c: AICapabilityUsage['capability'], agentBudget: 'shared' | 'separate') =>
   c === 'model_agents'
     ? `Model agents${agentBudget === 'shared' ? ' (count toward Chat limits)' : ' (own budget)'}`
-    : CAPABILITY_INFO[c]?.label ?? c;
+    : c === 'agent'
+      // Hosted agents (boxes and agent hosts): one row per run and model; tokens read from or written to a provider's cache are priced but not in these two columns
+      ? 'Hosted agents (runs on boxes and hosts)'
+      : CAPABILITY_INFO[c]?.label ?? c;
 
 export function UsageSection({ usage, days, agentBudget = 'shared' }: { usage: AICapabilityUsage[]; days: number; agentBudget?: 'shared' | 'separate' }) {
   return (

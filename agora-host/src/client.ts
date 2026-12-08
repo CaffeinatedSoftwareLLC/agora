@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { z } from 'zod';
 import { claimSchema, type BoxLoginReport, type BoxLoginRequest, type Claim, type Completion, type Failure, type Heartbeat, type HostApi, type PlanRequest, type PlanStatus, type Progress, type ProfileReport } from './types.js';
 import type { ReviewCommand } from './review.js';
+import type { ModelUsage } from './usage.js';
 import type { PreviewCommand, PreviewOutcome } from './preview.js';
 import { REPO, type GithubCommand, type GithubResult } from './github.js';
 import { BOX_ADAPTER_NAMES } from './box-adapters.js';
@@ -203,10 +204,10 @@ export class Client implements HostApi {
         await response.body?.cancel();
         if (!response.ok) throw new HttpError(response.status);
     }
-    async heartbeat(claim: Claim, signal?: AbortSignal, tokensUsed?: number | null, progress?: Progress | null): Promise<Heartbeat> {
-        // progress: what an ACP run is doing; older servers ignore it
+    async heartbeat(claim: Claim, signal?: AbortSignal, tokensUsed?: number | null, progress?: Progress | null, usage?: ModelUsage[]): Promise<Heartbeat> {
+        // progress: what an ACP run is doing; usage: the tokens split by model and kind. Older servers ignore both
         return heartbeatSchema.parse(await this.request('POST', `runs/${claim.run.id}/heartbeat`,
-            { claimToken: claim.run.claimToken, tokensUsed, ...(progress ? { progress } : {}) }, signal));
+            { claimToken: claim.run.claimToken, tokensUsed, ...(progress ? { progress } : {}), ...(usage?.length ? { usage } : {}) }, signal));
     }
     /** A short request, never retried: a lost batch of live output is just dropped (stream.ts). */
     async stream(claim: Claim, events: StreamEvent[], signal?: AbortSignal): Promise<boolean> {

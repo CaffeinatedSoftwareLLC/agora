@@ -5,6 +5,7 @@ import type { GithubCommand, GithubResult } from './github.js';
 import type { BoxAdapterName } from './box-adapters.js';
 import type { CommandResult, SessionCommand } from './session-commands.js';
 import type { StreamEvent } from './stream.js';
+import type { ModelUsage } from './usage.js';
 
 const id = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
 const seconds = z.number().finite().positive().max(86400);
@@ -102,6 +103,8 @@ export interface Result {
     success: boolean;
     nativeSessionId: string | null;
     tokensUsed: number | null;
+    /** The same tokens split by model and kind, when the CLI reports a split (usage.ts); absent: only the total is known */
+    usage?: ModelUsage[];
     summary: string | null;
     error?: string;
     /** A bounded, host-generated explanation, never raw CLI or RPC output. */
@@ -127,8 +130,8 @@ export interface Verification {
 export interface RateLimit { resetAt: string | null }
 /** What an ACP run is doing now, sent with heartbeats (acp/session.ts). Untrusted agent text. */
 export interface Progress { step: string | null; toolCalls: number; planDone: number | null; planTotal: number | null }
-export interface Completion { checkpoint?: Checkpoint; claimToken: string; nativeSessionId: string | null; tokensUsed: number | null; summary: string | null; changedPaths?: string[]; branch?: string; baseSha?: string; headSha?: string; deniedTools?: string[]; verification?: Verification }
-export interface Failure { checkpoint?: Checkpoint; claimToken: string; error: string; message: string; tokensUsed: number | null; retryable: boolean; changedPaths?: string[]; deniedTools?: string[]; rateLimit?: RateLimit; verification?: Verification }
+export interface Completion { checkpoint?: Checkpoint; claimToken: string; nativeSessionId: string | null; tokensUsed: number | null; usage?: ModelUsage[]; summary: string | null; changedPaths?: string[]; branch?: string; baseSha?: string; headSha?: string; deniedTools?: string[]; verification?: Verification }
+export interface Failure { checkpoint?: Checkpoint; claimToken: string; error: string; message: string; tokensUsed: number | null; usage?: ModelUsage[]; retryable: boolean; changedPaths?: string[]; deniedTools?: string[]; rateLimit?: RateLimit; verification?: Verification }
 export type Heartbeat = { cancel: false; leaseUntil: string } | { cancel: true; reason: string };
 export interface HostApi {
     claimWorkspaceCommand?(signal?: AbortSignal): Promise<ReviewCommand | null>;
@@ -148,7 +151,7 @@ export interface HostApi {
     claim(signal?: AbortSignal): Promise<{ claim: Claim; sentAt: number } | null>;
     /** Live output: a batch of text and step events; resolves false when the owner turned it off (stream.ts). */
     stream?(claim: Claim, events: StreamEvent[], signal?: AbortSignal): Promise<boolean>;
-    heartbeat(claim: Claim, signal?: AbortSignal, tokensUsed?: number | null, progress?: Progress | null): Promise<Heartbeat>;
+    heartbeat(claim: Claim, signal?: AbortSignal, tokensUsed?: number | null, progress?: Progress | null, usage?: ModelUsage[]): Promise<Heartbeat>;
     complete(claim: Claim, body: Completion, signal?: AbortSignal): Promise<void>;
     fail(claim: Claim, body: Failure, signal?: AbortSignal): Promise<void>;
     reportProfiles?(profiles: ProfileReport[]): Promise<void>;

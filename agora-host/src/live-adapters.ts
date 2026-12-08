@@ -73,7 +73,7 @@ export type LiveSignal =
      * table uses (src/lib/model-prices.ts `TokenUsage`): input neither read from nor written to the
      * prompt cache, everything the model produced, cache reads, cache writes.
      */
-    | { kind: 'usage'; tokens: number; model?: string; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number };
+    | { kind: 'usage'; tokens: number; model?: string; inputTokens?: number; outputTokens?: number; cachedInputTokens?: number; cacheWriteTokens?: number; /** Stable id of what is reported, so the server books a repeat once */ reportId?: string };
 
 /** A chat message handed to the host for a `delivery: 'host'` adapter. */
 export interface LiveMessage {
