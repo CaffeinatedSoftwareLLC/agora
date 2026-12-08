@@ -35,6 +35,8 @@ dk create --name "$API" --network "$NET" --network-alias api nginx:alpine >/dev/
 cat > "$TMPD/api.conf" <<'EOF'
 server {
     listen 3000;
+    # No limit of its own, so a 413 in the size checks below can only come from the web nginx
+    client_max_body_size 0;
     default_type application/json;
     location / { return 200 '{"stub":"api"}'; }
 }
@@ -113,6 +115,23 @@ body "/mcp goes to the mcp service" /mcp '{"stub":"mcp"}'
 body "/mcp/health goes to the mcp service" /mcp/health '{"stub":"mcp"}'
 body "/servers still goes to the API" /servers '{"stub":"api"}'
 check "/mcpx is not the MCP endpoint" /mcpx "$HTML" text/html no
+
+# Request body sizes: nginx refuses a large body on an ordinary route before it reaches its
+# disk or the API (413), and lets one through on the routes that take files.
+BIG="$TMPD/big.bin"
+head -c 3145728 /dev/zero > "$BIG"
+status() { curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$BIG" "http://127.0.0.1:$PORT$1"; }
+size() {
+    local got; got="$(status "$2")"
+    if [[ "$3" == refused && "$got" == 413 ]] || [[ "$3" == passed && "$got" != 413 ]]; then PASS=$((PASS + 1)); echo "PASS $1"
+    else FAIL=$((FAIL + 1)); echo "FAIL $1: status=$got"; fi
+}
+size "a 3 MiB body to /auth/login is refused by nginx" /auth/login refused
+size "a 3 MiB body to /servers is refused by nginx" /servers refused
+size "a 3 MiB body to /files/upload reaches the API" /files/upload passed
+size "a 3 MiB body to an agent host's images route reaches the API" /agent-hosts/@me/runs/01JABCDEFGHJKMNPQRSTVWXYZ0/images passed
+size "a 3 MiB body to a browser preview result reaches the API" /agent-hosts/@me/browser-previews/01JABCDEFGHJKMNPQRSTVWXYZ0/result passed
+size "a 3 MiB body to voice transcribe reaches the API" /channels/01JABCDEFGHJKMNPQRSTVWXYZ0/voice/transcribe passed
 
 echo "$PASS passed, $FAIL failed"
 (( FAIL == 0 ))

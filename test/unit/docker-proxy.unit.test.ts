@@ -110,6 +110,14 @@ describe('docker-proxy validation', () => {
             allowedNetwork: ALLOWED_NETWORK,
         }).allowed).toBe(true);
 
+        // Exactly one name on a create: none, or two that Docker and this check could read differently
+        for (const query of ['', '?name=agora-run-01arz3ndektsv4rrffq69g5fav&name=other', '?other=1']) {
+            expect(isAllowedDockerRequest('POST', `/v1.45/containers/create${query}`, {
+                allowedImage: ALLOWED_IMAGE,
+                allowedNetwork: ALLOWED_NETWORK,
+            }), query).toEqual({ allowed: false, reason: 'Container create needs exactly one name' });
+        }
+
         expect(isAllowedDockerRequest('POST', '/v1.45/containers/agora-run-01arz3ndektsv4rrffq69g5fav/exec', {
             allowedImage: ALLOWED_IMAGE,
             allowedNetwork: ALLOWED_NETWORK,

@@ -107,6 +107,9 @@ services:
     build:
       context: ./agora-mcp
       dockerfile: Dockerfile
+    # Reached from outside through /mcp: no Linux capabilities, and none to gain
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     environment:
       AGORA_API_URL: http://api:3000
       # Longest chat_wait, in seconds (at most 3600)
@@ -174,6 +177,8 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["node", "dist/src/boxd-main.js"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     # A rebuild stops the old container (30 s timeout); boxd finishes it before exiting, and
     # install/backup.sh's quiesce relies on that
     stop_grace_period: 90s
@@ -212,6 +217,9 @@ services:
       context: .
       dockerfile: Dockerfile
     command: ["node", "dist/src/box-edge-main.js"]
+    # It reads traffic from boxes: no Linux capabilities, and none to gain
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
       REDIS_URL: redis://redis:6379

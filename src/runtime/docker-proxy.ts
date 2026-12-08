@@ -257,7 +257,10 @@ export function isAllowedDockerRequest(
 
     if (method === 'POST') {
         if (path === '/containers/create') {
-            return { allowed: true, isCreate: true, queryName: parsed.searchParams.get('name') };
+            // Exactly one name: with two, this check and Docker could each read a different one
+            const names = parsed.searchParams.getAll('name');
+            if (names.length !== 1) return { allowed: false, reason: 'Container create needs exactly one name' };
+            return { allowed: true, isCreate: true, queryName: names[0] };
         }
         if (new RegExp(`^/containers/${run}/(start|wait|kill)$`).test(path)) return { allowed: true };
         return { allowed: false, reason: `POST ${path} is not allowed` };
@@ -350,9 +353,12 @@ export function createDockerProxyServer(opts: DockerProxyOptions): http.Server {
             delete headers['transfer-encoding'];
         }
 
+        // Forward the URL as this proxy parsed it, not as it arrived, so Docker cannot read a
+        // path or query differently from the check above (the check passed, so it parses)
+        const checked = new URL(rawUrl, 'http://localhost');
         const upstream = http.request({
             socketPath,
-            path: rawUrl,
+            path: checked.pathname + checked.search,
             method,
             headers,
         }, (upRes) => {
