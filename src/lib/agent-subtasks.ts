@@ -52,7 +52,7 @@ export function reportHeader(title: string, sessionId: string, branch: string | 
  */
 export async function reportSubtask(c: any, sessionId: string, summary: string | null, notices: Notice[]): Promise<boolean> {
     const row = (await c.query(
-        `SELECT s.channel_id, s.bot_id, s.parent_session_id, s.report_thread_id, s.thread_id, s.title, s.branch, s.head_sha,
+        `SELECT s.channel_id, s.bot_id, s.parent_session_id, s.report_thread_id, s.thread_id, s.title, s.branch, s.head_sha, s.booked_to,
                 parent.state AS parent_state
          FROM agent_sessions s LEFT JOIN agent_sessions parent ON parent.id = s.parent_session_id
          WHERE s.id = $1`,
@@ -77,9 +77,10 @@ export async function reportSubtask(c: any, sessionId: string, summary: string |
     // An ended parent never runs again; a shelved one gets the summary when it is resumed
     if (row.parent_state && row.parent_state !== 'ended') {
         await c.query(
-            `INSERT INTO agent_inbox (id, session_id, message_id, thread_id, reason) VALUES ($1, $2, $3, $4, 'delegate')
+            // The parent's run that takes it is booked to the subtask's person (lib/person-budget.ts personOfBatch)
+            `INSERT INTO agent_inbox (id, session_id, message_id, thread_id, reason, booked_to) VALUES ($1, $2, $3, $4, 'delegate', $5)
              ON CONFLICT (session_id, message_id) DO NOTHING`,
-            [generateUlid(), row.parent_session_id, posted[0].event.id, threadId]
+            [generateUlid(), row.parent_session_id, posted[0].event.id, threadId, row.booked_to ?? null]
         );
         notices.push(await sessionUpdate(c, row.parent_session_id.trim(), false));
     }

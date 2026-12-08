@@ -7,6 +7,7 @@ import { config } from '../config';
 import { DOMAIN_ENTRY } from '../lib/boxes/contract';
 import { BOX_APPROVER_SQL, BOX_OWNER_SQL, isBoxApprover } from '../lib/boxes/owner';
 import { canViewChannel } from '../lib/channel-access';
+import { unmeteredBoxRefusal } from '../lib/person-budget';
 import { BOX_IMAGE_VERSION } from '../boxes/boxd/version';
 import { boxBuildFields, readBoxBuilds } from '../lib/boxes/builds';
 import { getRedis } from '../auth/token-blacklist';
@@ -235,6 +236,11 @@ export async function boxRoutes(app: FastifyInstance) {
     }, async (request, reply) => owned(request, reply, true, async (db, box) => {
         if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
         const { ownerId, confirm, ...patch } = request.body as any;
+        // A budgeted person may own only boxes whose live mode counts tokens (lib/person-budget.ts); checked before anything changes
+        if (ownerId && ownerId.trim() !== box.box_approver_id?.trim()) {
+            const refused = await unmeteredBoxRefusal(db, box.id.trim(), ownerId);
+            if (refused) return { status: 409, body: refused };
+        }
         if (Object.keys(patch).length) await patchBox(db, { id: box.id.trim(), server_id: box.server_id.trim(), bot_id: box.bot_id.trim() }, patch, request.userId!);
         if (ownerId) {
             const changed = await changeBoxOwner(db, {
@@ -288,6 +294,9 @@ export async function boxRoutes(app: FastifyInstance) {
     // POST /boxes/:boxId/restore → { box } (within the 7 days)
     app.post('/boxes/:boxId/restore', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
+            // Its owner may have been given a budget while it was deleted (routes/budgets.ts does not see deleted boxes)
+            const refused = await unmeteredBoxRefusal(db, box.id.trim(), box.box_approver_id?.trim() ?? null);
+            if (refused) return { status: 409, body: refused };
             await restoreBox(db, box.id.trim());
             await audit(db, box, request.userId!, 'box_restore');
             const row = (await db.query(`${BOX_SELECT} WHERE b.id = $1`, [box.id])).rows[0];

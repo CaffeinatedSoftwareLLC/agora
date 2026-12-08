@@ -991,6 +991,35 @@ describe('state, turns and limits', () => {
         expect(await rows(`SELECT 1 FROM live_terminal_turns WHERE ended_at IS NULL`)).toHaveLength(0);
     });
 
+    test('a budget per person: the box owner\'s budget holds every message to a live mode that counts no tokens; removing it lets them go', async () => {
+        // The routes refuse a budget for a person with such a box, and the switch for a budgeted person (person-budget tests);
+        // a box given to a budgeted person afterwards is the case the hub still has to hold
+        await ctx.db.query(`INSERT INTO person_budgets (server_id, user_id, limit_micros) VALUES ($1, $2, 25000000)`, [serverId, owner.userId]);
+        const ch = await channelSocket();
+        await postAs(owner, '@alpha go');
+        await until(async () => (await notices('%mode that does not count tokens%')).length === 1);
+        await settle(400);
+        expect(ch.deliveries).toHaveLength(0);
+        expect(await wakes()).toBe(0);
+        await ctx.db.query(`DELETE FROM person_budgets WHERE server_id = $1`, [serverId]);
+        await until(() => ch.deliveries.length === 1);
+    });
+
+    test('a budget check that fails holds the message for that pass instead of delivering it', async () => {
+        const ch = await channelSocket();
+        // The budget lookup cannot run while its table is away
+        await ctx.db.query(`ALTER TABLE person_budgets RENAME TO person_budgets_away`);
+        try {
+            await postAs(owner, '@alpha go');
+            await settle(800);
+            expect(ch.deliveries).toHaveLength(0);
+        } finally {
+            await ctx.db.query(`ALTER TABLE person_budgets_away RENAME TO person_budgets`);
+        }
+        // Tried again at the next pass
+        await until(() => ch.deliveries.length === 1);
+    });
+
     test('a turn row left open by an earlier life of the server is closed when a hub starts', async () => {
         await ctx.db.query(`INSERT INTO live_terminal_turns (id, session_id, server_id, channel_id, source) SELECT $1, id, server_id, channel_id, 'typed' FROM agent_sessions WHERE id = $2`, [ulid(), sessionId]);
         const fresh = new LiveHub(ctx.db, () => {}, { emitToBot() {}, botChannelConnected: () => false });
@@ -2040,6 +2069,32 @@ describe('delivery through the host (opencode)', () => {
         report(); report();
         await until(async () => Number((await used()).tokens_used) === startTokens + 120);
         await until(async () => (await ledger()) === startRows + 4);
+    });
+
+    test('a budget per person: live use is booked to the box owner, a used-up budget holds messages with a notice, and raising it lets them go', async () => {
+        await ctx.db.query(
+            `INSERT INTO model_prices (id, provider, model, input_price_micros_per_mtok, output_price_micros_per_mtok) VALUES ($1, 'openrouter', 'qwen/qwen3-coder', 1000000, 1000000)
+             ON CONFLICT (provider, model) DO UPDATE SET input_price_micros_per_mtok = 1000000, output_price_micros_per_mtok = 1000000, cached_input_price_micros_per_mtok = NULL, cache_write_price_micros_per_mtok = NULL`, [ulid()]);
+        // A budget for the owner of a box in a live mode with no token counts is refused (alpha, Claude Code) ...
+        const refused = await api.put(`/servers/${serverId}/budgets/${owner.userId}`).set(owner.auth).send({ limitMicros: 1_000_000 });
+        expect(refused.body).toMatchObject({ error: 'budget_needs_token_counts', boxes: ['alpha'] });
+        // ... and allowed once alpha is back on per-wake runs: opencode's live mode counts tokens
+        await ctx.db.query(`UPDATE agent_sessions SET state = 'ended', ended_at = NOW() WHERE id = $1`, [sessionId]);
+        expect((await api.patch(`/servers/${serverId}/agent-profiles/${box.profileId}`).set(owner.auth).send({ sessionMode: 'runs' })).status).toBe(200);
+        const set = await api.put(`/servers/${serverId}/budgets/${owner.userId}`).set(owner.auth).send({ limitMicros: 1_000_000 });
+        expect(set.status, JSON.stringify(set.body)).toBe(200);
+        says('live:state', { state: 'idle', note: null });
+        says('live:usage', { tokens: 2_000_000, model: 'qwen/qwen3-coder', inputTokens: 1_000_000, outputTokens: 1_000_000, cachedInputTokens: 0, cacheWriteTokens: 0 });
+        await until(async () => (await rows(`SELECT 1 FROM ai_usage_events WHERE agent_session_id = $1 AND cost_micros IS NOT NULL`, [ocSession])).length === 1);
+        expect((await rows(`SELECT btrim(user_id) AS user_id, cost_micros FROM ai_usage_events WHERE agent_session_id = $1`, [ocSession]))[0])
+            .toEqual({ user_id: owner.userId, cost_micros: '2000000' });
+        const held = await postAs(owner, '@qwen one more');
+        await until(async () => (await notices('%budget on this server is used up ($2.00 of $1.00%')).length === 1);
+        await settle(600);
+        expect(delivered.some(d => d.messageId === held)).toBe(false);
+        // Raised by the owner: lifted at a later pass, with no restart
+        expect((await api.put(`/servers/${serverId}/budgets/${owner.userId}`).set(owner.auth).send({ limitMicros: 5_000_000 })).status).toBe(200);
+        await until(() => delivered.some(d => d.messageId === held), 6000);
     });
 
     test('one message at a time: the next is handed over only when the CLI has taken the one before it', async () => {

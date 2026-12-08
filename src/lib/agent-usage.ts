@@ -133,10 +133,12 @@ export async function runUsageContext(c: Queryable, sessionId: string): Promise<
  * - Tokens in the total that no split accounts for go in the run's 'total' row, unpriced. A host
  *   older than the split reports only a total, so its whole run lands there.
  */
-export async function bookRunUsage(c: Queryable, run: { id: string; session_id: string }, totalTokens: number | null, usage: ModelUsageReport[] | null, context?: RunUsageContext | null): Promise<void> {
+export async function bookRunUsage(c: Queryable, run: { id: string; session_id: string; booked_to?: string | null }, totalTokens: number | null, usage: ModelUsageReport[] | null, context?: RunUsageContext | null): Promise<void> {
     if (totalTokens === null && !usage) return;
     const ctx = context ?? await runUsageContext(c, run.session_id);
     if (!ctx) return;
+    // The person the run was booked to when it was claimed (lib/person-budget.ts); every row of the run carries them
+    ctx.bookedTo = run.booked_to?.trim() || ctx.bookedTo;
     const runId = run.id.trim();
     const have = (await c.query(
         `SELECT model, usage_kind, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, unsplit_tokens
@@ -224,10 +226,10 @@ export async function bookRunUsage(c: Queryable, run: { id: string; session_id: 
 }
 
 /** The hub's hook (gateway.ts): looks up what the session runs on, then files the report. */
-export async function bookLiveReport(db: Queryable, sessionId: string, tokens: number, detail: LiveUsageDetail): Promise<void> {
+export async function bookLiveReport(db: Queryable, sessionId: string, tokens: number, detail: LiveUsageDetail, bookedTo: string | null = null): Promise<void> {
     const ctx = await runUsageContext(db, sessionId);
     if (!ctx) return;
-    await bookLiveUsage(db, { sessionId: ctx.sessionId, serverId: ctx.serverId, channelId: ctx.channelId, adapter: ctx.adapter, profileModel: ctx.model, bookedTo: ctx.bookedTo }, tokens, detail);
+    await bookLiveUsage(db, { sessionId: ctx.sessionId, serverId: ctx.serverId, channelId: ctx.channelId, adapter: ctx.adapter, profileModel: ctx.model, bookedTo }, tokens, detail);
 }
 
 export interface LiveUsageDetail { model: string | null; inputTokens: number | null; outputTokens: number | null; cachedInputTokens: number | null; cacheWriteTokens: number | null }

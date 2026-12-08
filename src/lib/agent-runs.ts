@@ -15,6 +15,7 @@ import { reportSubtask } from './agent-subtasks';
 import { budgetShelveNotice, creditShelveNotice, limitOf, type ExhaustedBudget } from './agent-budget-notice';
 import { notifySession, type SessionAlert } from './notifications';
 import { bookRunUsage, readUsage } from './agent-usage';
+import { budgetNotice, budgetRefusal, personOfBatch } from './person-budget';
 
 /**
  * Runs: an agent host claims a batch of inbox rows, runs the agent, and reports back
@@ -209,7 +210,8 @@ export async function claimNext(pool: Pool, host: Host, notices: Notice[]): Prom
                     AND a.created_at > NOW() - make_interval(hours => $3)))
            AND (EXISTS (SELECT 1 FROM agent_batches b WHERE b.session_id = s.id AND b.status = 'retry')
                 OR EXISTS (SELECT 1 FROM agent_inbox i WHERE i.session_id = s.id AND i.batch_id IS NULL AND i.acked_at IS NULL))
-         ORDER BY s.last_active_at
+         -- Sessions held for a person's budget (claimSession) last, so they never crowd out the others
+         ORDER BY s.budget_held_at NULLS FIRST, s.last_active_at
          LIMIT 10`,
         [host.id, host.serverId, RUN_APPROVAL_TTL_HOURS]
     );
@@ -367,6 +369,28 @@ async function claimSession(c: PoolClient, host: Host, sessionId: string, notice
         return null;
     }
 
+    // A budget per person (lib/person-budget.ts): the run is booked to the person who set this work going, decided
+    // from the rows the run will take (after the recheck, so a dropped row neither picks the person nor holds the
+    // session). When that person's budget is used up, or the agent's model has no price for them, nothing is
+    // started: the kept messages stay in the inbox and go out at a later claim once there is room (the owner raised
+    // or reset the budget, or the month turned); rows the recheck dropped are acknowledged as usual. The notice is
+    // posted for messages that arrived since the last one, not on every poll, and a held session is tried after
+    // the others (claimNext's order).
+    const keptIds = kept.map(k => k.row.id);
+    const bookedTo = await personOfBatch(c, sessionId, keptIds);
+    const refused = await budgetRefusal(c, host.serverId, bookedTo, { adapter: session.adapter, model: session.model ?? null });
+    if (refused && bookedTo) {
+        const fresh = session.budget_held_at === null || (await c.query(
+            `SELECT 1 FROM agent_inbox WHERE id = ANY($1::char(26)[]) AND created_at > $2 LIMIT 1`, [keptIds, session.budget_held_at])).rows.length > 0;
+        if (fresh) {
+            const who = displayName((await c.query(`SELECT username FROM users WHERE id = $1`, [bookedTo])).rows[0]?.username ?? 'that person');
+            notices.push(...await postSessionNotice(c, channelId, session.thread_id?.trim() ?? null, budgetNotice(session.profile_name, who, refused)));
+            await c.query(`UPDATE agent_sessions SET budget_held_at = NOW() WHERE id = $1`, [sessionId]);
+        }
+        return null;
+    }
+    if (session.budget_held_at !== null) await c.query(`UPDATE agent_sessions SET budget_held_at = NULL WHERE id = $1`, [sessionId]);
+
     // Profiles with run approval: the owner approves each wake on a card first
     let ownerApproved = false; let takeApproval = false;
     if (session.run_approval) {
@@ -399,10 +423,10 @@ async function claimSession(c: PoolClient, host: Host, sessionId: string, notice
     const runId = generateUlid();
     const claimToken = 'rt_' + randomBytes(32).toString('hex');
     const lease = await c.query(
-        `INSERT INTO agent_runs (id, batch_id, session_id, host_id, claim_token_hash, attempt, profile_generation, lease_until, timeout_sec)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + make_interval(secs => $8), $9)
+        `INSERT INTO agent_runs (id, batch_id, session_id, host_id, claim_token_hash, attempt, profile_generation, lease_until, timeout_sec, booked_to)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW() + make_interval(secs => $8), $9, $10)
          RETURNING lease_until`,
-        [runId, batchId, sessionId, host.id, hashClaimToken(claimToken), attempt, session.generation, LEASE_SECONDS, timeLimit]
+        [runId, batchId, sessionId, host.id, hashClaimToken(claimToken), attempt, session.generation, LEASE_SECONDS, timeLimit, bookedTo]
     );
 
     const grantedTools = await takeGrants(c, sessionId, batchId, runId);
