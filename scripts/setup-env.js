@@ -401,6 +401,7 @@ async function setupProd() {
     }
 
     fs.writeFileSync(OUT, output.join('\n'), { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(OUT, 0o600); } catch { /* platform without chmod support */ }
     console.log(`\n  Created .env.prod`);
 
     // --- Summary ---

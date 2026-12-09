@@ -54,6 +54,14 @@ describe.skipIf(process.platform === 'win32')('setup-env --prod (#209)', () => {
         copyFileSync(join(ROOT, '.env.prod.example'), join(dir, '.env.prod.example'));
     });
 
+    it('tightens an existing wider .env.prod to 0o600 with --force', () => {
+        fakeDocker([]);
+        writeFileSync(join(dir, '.env.prod'), 'OLD=1\n');
+        chmodSync(join(dir, '.env.prod'), 0o644);
+        expect(run([...PORTS, '--force']).status).toBe(0);
+        expect(statSync(join(dir, '.env.prod')).mode & 0o777).toBe(0o600);
+    });
+
     it('writes .env.prod and does not start Docker unless asked', () => {
         fakeDocker([]);
         const r = run(PORTS);

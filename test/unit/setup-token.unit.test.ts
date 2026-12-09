@@ -29,6 +29,14 @@ describe('setup token file', () => {
         expect(statSync(join(dir, 'setup-token')).mode & 0o777).toBe(0o600);
     });
 
+    it.skipIf(process.platform === 'win32')('an existing non-empty token file is tightened to 0o600 and its value kept', async () => {
+        const p = join(dir, 'setup-token');
+        writeFileSync(p, 'existing-token-value');
+        chmodSync(p, 0o644);
+        expect(await getSetupToken()).toBe('existing-token-value');
+        expect(statSync(p).mode & 0o777).toBe(0o600);
+    });
+
     it.skipIf(process.platform === 'win32')('is tightened to 0o600 when it already exists with wider permissions', async () => {
         // Regenerated only when the file is empty, so an empty wide-open file exercises the rewrite path.
         const p = join(dir, 'setup-token');
