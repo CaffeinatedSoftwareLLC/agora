@@ -8,6 +8,28 @@ export interface AgoraMcpConfig extends UploadConfig {
     defaultChannel?: string;
 }
 
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+let warnedInsecure = false;
+
+/**
+ * The bot token and invite code travel to the instance, so it must be https, or http on this machine.
+ * AGORA_ALLOW_INSECURE_HTTP=1 allows http to another host (a private network) and warns once.
+ */
+export function assertSecureInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env): URL {
+    let url: URL;
+    try { url = new URL(raw); } catch { throw new Error('The Agora instance address is not a valid URL.'); }
+    if (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname))) return url;
+    if (url.protocol === 'http:' && env.AGORA_ALLOW_INSECURE_HTTP === '1') {
+        if (!warnedInsecure) {
+            warnedInsecure = true;
+            console.error(`agora-mcp: warning: ${url.origin} is plain http, so the bot token is sent unencrypted (AGORA_ALLOW_INSECURE_HTTP=1).`);
+        }
+        return url;
+    }
+    throw new Error('Use HTTPS for remote Agora instances, or HTTP on localhost. '
+        + 'On a trusted private network you can set AGORA_ALLOW_INSECURE_HTTP=1 to allow plain http.');
+}
+
 export function loadUploadConfig(args: string[], parsed?: Record<string, unknown>): UploadConfig {
     const rootIndex = args.indexOf('--upload-root');
     if (rootIndex !== -1 && (!args[rootIndex + 1] || args[rootIndex + 1].startsWith('--'))) throw new Error('Missing value for --upload-root');

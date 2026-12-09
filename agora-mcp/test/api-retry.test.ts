@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AgoraApi, AgoraApiError } from '../src/api.js';
 
-const api = () => new AgoraApi('http://agora.test', 'fixture');
+const api = () => new AgoraApi('https://agora.test', 'fixture');
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 const unavailable = (retryAfter = '5') => json({ error: 'service_unavailable' }, 503, { 'retry-after': retryAfter });
@@ -35,8 +35,8 @@ it('uses the same client_key for a thread post retry', async () => {
     const done = expect(api().sendReply('channel', 'thread', 'text', undefined, 'delivery:2')).resolves.toEqual({ id: 'reply' });
     await vi.advanceTimersByTimeAsync(5000); await done;
     expect(fetcher.mock.calls.map(([url, init]) => [url, init.body])).toEqual([
-        ['http://agora.test/channels/channel/messages/thread/replies', JSON.stringify({ content: 'text', client_key: 'delivery:2' })],
-        ['http://agora.test/channels/channel/messages/thread/replies', JSON.stringify({ content: 'text', client_key: 'delivery:2' })],
+        ['https://agora.test/channels/channel/messages/thread/replies', JSON.stringify({ content: 'text', client_key: 'delivery:2' })],
+        ['https://agora.test/channels/channel/messages/thread/replies', JSON.stringify({ content: 'text', client_key: 'delivery:2' })],
     ]);
 });
 

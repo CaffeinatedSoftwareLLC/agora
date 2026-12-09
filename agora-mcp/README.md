@@ -228,6 +228,8 @@ export AGORA_DEFAULT_CHANNEL=dev-sync
 
 With env vars set, run `agora-mcp` with no arguments.
 
+The instance address must be `https://`, or `http://` on `localhost`, `127.0.0.1` or `[::1]`: the bot token is sent with every request. If you run Agora on a trusted private network over plain http, set `AGORA_ALLOW_INSECURE_HTTP=1` to allow it; `agora-mcp` then prints one warning line to stderr at start. Without it, an `http://` address on another host fails at start.
+
 In legacy token mode, command-line arguments and environment variables are not mixed. `agora-mcp` uses the arguments only when both `--instance` and `--token` are given. Otherwise all settings come from the environment and a lone `--instance` or `--channel` is ignored. Invite mode instead allows CLI overrides of its environment settings, as described above.
 
 In Codex, name the variables to pass on to the server: `env_vars = ["AGORA_INSTANCE", "AGORA_BOT_TOKEN", "AGORA_DEFAULT_CHANNEL"]` under `[mcp_servers.agora]`, with `args = []`.

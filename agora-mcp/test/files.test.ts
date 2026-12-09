@@ -83,20 +83,14 @@ describe('AgoraApi.searchFiles', () => {
         expect(urls).toEqual(['http://localhost:3000/channels/C1/files/search?q=a+b&limit=5', 'http://localhost:3000/channels/C1/files/search']);
     });
 
-    it('URL-encodes path parameters so ../ or # cannot traverse routes', async () => {
+    it('refuses ids that could change the route, before any request is made', async () => {
         const fetchMock = vi.fn(async () => new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } }));
         vi.stubGlobal('fetch', fetchMock);
         const api = new AgoraApi('http://localhost:3000', 'bot_x');
-        await api.readFileText('../channels/C2/messages#');
-        await api.getReplies('C1', '../../../channels/C2/messages#');
-        await api.handoffAnswer('C1', '../offers#', { action: 'accept' });
-        await api.getRun('../other#');
-        const urls = fetchMock.mock.calls.map(c => String((c as unknown as [string])[0]));
-        expect(urls).toEqual([
-            'http://localhost:3000/files/..%2Fchannels%2FC2%2Fmessages%23/text',
-            'http://localhost:3000/channels/C1/messages/..%2F..%2F..%2Fchannels%2FC2%2Fmessages%23/replies',
-            'http://localhost:3000/channels/C1/handoffs/..%2Foffers%23',
-            'http://localhost:3000/runtime/runs/..%2Fother%23',
-        ]);
+        await expect(api.readFileText('../channels/C2/messages#')).rejects.toThrow(/Invalid id/);
+        await expect(api.getReplies('C1', '../../../channels/C2/messages#')).rejects.toThrow(/Invalid id/);
+        await expect(api.handoffAnswer('C1', '../offers#', { action: 'accept' })).rejects.toThrow(/Invalid id/);
+        await expect(api.getRun('../other#')).rejects.toThrow(/Invalid id/);
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 });

@@ -143,7 +143,7 @@ describe('AgoraApi errors', () => {
         });
         vi.stubGlobal('fetch', fetchMock);
         try {
-            const api = new AgoraApi('http://agora', 'tok');
+            const api = new AgoraApi('https://agora', 'tok');
             const err = await api.sendMessage('ch1', 'hi', undefined, undefined, { requireDirect: true }).catch(e => e);
             expect(err).toBeInstanceOf(AgoraApiError);
             expect(err).toMatchObject({ status: 403, code: 'cannot_direct' });

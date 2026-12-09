@@ -16,7 +16,7 @@ const headersOf = (fetcher: ReturnType<typeof vi.fn>) =>
 it('sends no client name before the MCP client has initialized, and its clientInfo.name after', async () => {
     const fetcher = vi.fn(async () => json({ id: 'b', username: 'scout' }));
     vi.stubGlobal('fetch', fetcher);
-    const api = new AgoraApi('http://agora.test', 'bot_x.y');
+    const api = new AgoraApi('https://agora.test', 'bot_x.y');
     let name: string | undefined;
     api.setClient(() => mcpClientName(name));
 
@@ -32,7 +32,7 @@ it('sends no client name before the MCP client has initialized, and its clientIn
 it('names the client on code runs and screenshots too, which bypass request()', async () => {
     const fetcher = vi.fn(async () => json({ id: 'run', status: 'queued' }, 201));
     vi.stubGlobal('fetch', fetcher);
-    const api = new AgoraApi('http://agora.test', 'bot_x.y');
+    const api = new AgoraApi('https://agora.test', 'bot_x.y');
     api.setClient(() => 'codex-mcp-client');
     await api.submitRun({ code: '1', channelId: 'c' });
     fetcher.mockResolvedValueOnce(new Response(new Uint8Array([1]), { status: 200 }));
