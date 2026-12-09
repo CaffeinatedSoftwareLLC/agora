@@ -1264,6 +1264,8 @@ Delete the signed-in account. Messages are kept as "Deleted user" or removed, by
 
 Bot management endpoints. Most require `ManageBots` permission on the server. Token management routes additionally require the caller to be the bot's owner or a server administrator.
 
+Routes that attach, detach or configure a bot on a channel (`POST` and `DELETE /channels/:id/bots/:botId`, `PUT .../direct`, `PATCH /channels/:id/bot-config`) also need `ViewChannel` and `ManageBots` in that channel after its overrides (the owner and Administrators hold both everywhere); otherwise `403`. `GET /servers/:serverId/bots/:id` lists only the channels the caller can view.
+
 ### POST /servers/:id/bots
 
 Create a bot in a server. Returns the bot and an initial token (shown once).
