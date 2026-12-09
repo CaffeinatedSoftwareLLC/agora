@@ -32,21 +32,25 @@ export function joinUrl(base: string, path: string): string {
 }
 
 /**
- * Human-readable provider error: "<Provider> API <status>: <message>". Pulls
- * `error.message` out of JSON error bodies (Anthropic, OpenAI, Gemini all use it)
- * and truncates anything else.
+ * Human-readable provider error: "<Provider> API <status>: <message>". Only a JSON body
+ * with a recognisable error field (`error.message`, `message`, `error`: Anthropic, OpenAI
+ * and Gemini all use one) is quoted, capped. Anything else (an HTML page, a plain-text
+ * banner, JSON with no such field) is not echoed: the base URL is admin-set and can point
+ * at an internal service, and its reply would come back to whoever sees this text (channel
+ * members, the admin's provider test). Keys are removed from the text by `guardAdapter`,
+ * which wraps every registered adapter.
  */
 export async function apiError(provider: string, res: Response): Promise<string> {
     const text = await res.text().catch(() => '');
-    let message = text;
+    let message = '';
     try {
         const body = JSON.parse(text);
         const candidate = body?.error?.message ?? body?.message ?? (typeof body?.error === 'string' ? body.error : undefined);
-        if (typeof candidate === 'string' && candidate) message = candidate;
+        if (typeof candidate === 'string') message = candidate;
     } catch { /* not JSON */ }
     message = message.replace(/\s+/g, ' ').trim();
     if (message.length > 300) message = `${message.slice(0, 300)}…`;
-    return `${provider} API ${res.status}${message ? `: ${message}` : ''}`;
+    return `${provider} API ${res.status}${message ? `: ${message}` : ' (response body not shown)'}`;
 }
 
 /**

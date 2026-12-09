@@ -75,7 +75,7 @@ describe('gemini adapter', () => {
         const { error, done, cb } = callbacks();
         await geminiAdapter.streamChat!({ apiKey: 'k' }, { model: 'gemini-3.8-flash', messages: [] }, cb);
         expect(error).toHaveBeenCalledOnce();
-        expect((error.mock.calls[0] as unknown as [Error])[0].message).toBe('Gemini API 403: bad key');
+        expect((error.mock.calls[0] as unknown as [Error])[0].message).toBe('Gemini API 403 (response body not shown)');
         expect(done).not.toHaveBeenCalled();
     });
 
