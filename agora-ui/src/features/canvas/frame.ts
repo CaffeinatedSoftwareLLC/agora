@@ -24,20 +24,65 @@ export function artifactCsp(network: boolean): string {
   ].join('; ');
 }
 
-/** A `<meta …>` tag, reading quoted attribute values whole so a `>` inside one doesn't end it. */
-const META_TAG = /<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>?/gi;
+const META_START = /<meta\b/gi;
+const WS = /[\t\n\f\r ]/;
+
+/**
+ * Where the `<meta` tag starting at `start` ends, read the way an HTML parser reads it: a quote
+ * only opens a value straight after `=`, so a stray quote in an attribute name or an unquoted
+ * value does not hide what follows. Runs to the end of the text when the tag is never closed.
+ */
+function metaTagEnd(s: string, start: number): number {
+  let i = start + 5;
+  while (i < s.length) {
+    while (i < s.length && (WS.test(s[i]) || s[i] === '/')) i++;
+    if (i >= s.length) return i;
+    if (s[i] === '>') return i + 1;
+    i++; // the first character of an attribute name is always part of it, even `=`
+    while (i < s.length && !WS.test(s[i]) && s[i] !== '/' && s[i] !== '>' && s[i] !== '=') i++;
+    while (i < s.length && WS.test(s[i])) i++;
+    if (s[i] !== '=') continue;
+    i++;
+    while (i < s.length && WS.test(s[i])) i++;
+    const q = s[i];
+    if (q === '"' || q === "'") {
+      const close = s.indexOf(q, i + 1);
+      if (close < 0) return s.length;
+      i = close + 1;
+    } else {
+      while (i < s.length && !WS.test(s[i]) && s[i] !== '>') i++;
+    }
+  }
+  return s.length;
+}
 
 /**
  * Drop every `<meta http-equiv>` from the artifact's markup: a `refresh` would navigate the
  * frame without any script (and send a request even with Network off). Any http-equiv tag
  * goes, whatever its value says (values may hide behind character references); its own CSP
- * could only have narrowed ours. Repeated until nothing changes, so removing one tag cannot
- * stitch a new one together. A script can still navigate its frame (docs/canvas-and-preview.md).
+ * could only have narrowed ours. A tag is judged two ways, read as a parser reads it (quotes
+ * only after `=`) and as plain text up to the next `>`, and goes if either reading holds
+ * `http-equiv`, so malformed quoting cannot hide one. Text without `http-equiv` is returned
+ * untouched. Repeated until nothing changes, so removing one tag cannot stitch a new one
+ * together. A script can still navigate its frame (docs/canvas-and-preview.md).
  */
 export function stripMetaHttpEquiv(content: string): string {
   for (let prev = ''; prev !== content;) {
     prev = content;
-    content = content.replace(META_TAG, tag => (/http-equiv/i.test(tag) ? '' : tag));
+    if (!/http-equiv/i.test(content)) break;
+    let out = '';
+    let at = 0;
+    META_START.lastIndex = 0;
+    for (let m = META_START.exec(content); m; m = META_START.exec(content)) {
+      if (m.index < at) continue;
+      const parsed = metaTagEnd(content, m.index);
+      const gt = content.indexOf('>', m.index);
+      const plain = gt < 0 ? content.length : gt + 1;
+      if (!/http-equiv/i.test(content.slice(m.index, parsed)) && !/http-equiv/i.test(content.slice(m.index, plain))) continue;
+      out += content.slice(at, m.index);
+      at = Math.max(parsed, plain);
+    }
+    content = out + content.slice(at);
   }
   return content;
 }

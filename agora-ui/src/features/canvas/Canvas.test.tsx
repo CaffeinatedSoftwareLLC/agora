@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { artifactCsp, buildSrcDoc, downloadName, sandboxFor } from './frame';
+import { artifactCsp, buildSrcDoc, downloadName, sandboxFor, stripMetaHttpEquiv } from './frame';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), version: vi.fn(), render: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({ ...(await original<typeof import('../../lib/api')>()),
@@ -60,6 +60,34 @@ describe('the sandboxed document', () => {
     }
     expect(buildSrcDoc('html', '<meta name="viewport" content="x"><metadata>')).toContain('<meta name="viewport" content="x"><metadata>');
     expect(buildSrcDoc('svg', '<svg><meta http-equiv="refresh" content="0;url=https://evil.example/"/></svg>')).toContain('<svg></svg>');
+  });
+  it('strips http-equiv from malformed markup too', () => {
+    const evil = 'https://evil.example/';
+    const payloads: Record<string, string> = {
+      'unbalanced double quote': '<meta a=x" http-equiv=refresh content=0;url=' + evil + '>',
+      'unbalanced single quote': "<meta a=x' http-equiv=refresh content=0;url=" + evil + '>',
+      'uppercase': '<META HTTP-EQUIV=refresh CONTENT=0;url=' + evil + '>',
+      'attribute before': '<meta name=a http-equiv=refresh content=0;url=' + evil + '>',
+      'attribute after': '<meta http-equiv=refresh content=0;url=' + evil + ' name=a>',
+      'no closing bracket': '<meta http-equiv=refresh content=0;url=' + evil,
+      'newline inside the tag': '<meta\nhttp-equiv=refresh\ncontent=0;url=' + evil + '>',
+      'quoted bracket then stray quote': '<meta a=">" x" http-equiv=refresh content=0;url=' + evil + '>',
+    };
+    for (const [name, t] of Object.entries(payloads)) {
+      for (const kind of ['html', 'svg'] as const) {
+        const input = kind === 'svg' ? '<svg>' + t + '</svg>' : '<p>hi</p>' + t;
+        const doc = buildSrcDoc(kind, input);
+        expect(doc.match(/http-equiv/gi), name + ' ' + kind).toHaveLength(1); // only our own CSP meta
+        expect(doc, name).not.toContain('refresh');
+      }
+    }
+    expect(stripMetaHttpEquiv('<meta a=x" http-equiv=refresh>hello')).toBe('hello');
+  });
+  it('leaves markup without http-equiv byte for byte, and keeps charset and viewport', () => {
+    const plain = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="a>b"><meta a=x" b></head><body>it\'s "fine"</body></html>';
+    expect(stripMetaHttpEquiv(plain)).toBe(plain);
+    const mixed = '<meta charset="utf-8"><meta http-equiv="refresh" content="1"><meta name="viewport" content="x"><p>a</p>';
+    expect(stripMetaHttpEquiv(mixed)).toBe('<meta charset="utf-8"><meta name="viewport" content="x"><p>a</p>');
   });
   it('lets only HTML run scripts, never with same-origin', () => {
     expect(sandboxFor('html')).toBe('allow-scripts');
