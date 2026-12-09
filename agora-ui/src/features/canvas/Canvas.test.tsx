@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { artifactCsp, buildSrcDoc, downloadName, sandboxFor } from './frame';
+import { artifactCsp, buildSrcDoc, downloadName, sandboxFor, stripMetaHttpEquiv } from './frame';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), get: vi.fn(), version: vi.fn(), render: vi.fn() }));
 vi.mock('../../lib/api', async (original) => ({ ...(await original<typeof import('../../lib/api')>()),
@@ -60,6 +60,34 @@ describe('the sandboxed document', () => {
     }
     expect(buildSrcDoc('html', '<meta name="viewport" content="x"><metadata>')).toContain('<meta name="viewport" content="x"><metadata>');
     expect(buildSrcDoc('svg', '<svg><meta http-equiv="refresh" content="0;url=https://evil.example/"/></svg>')).toContain('<svg></svg>');
+  });
+  it('strips http-equiv from malformed markup too', () => {
+    const evil = 'https://evil.example/';
+    const payloads: Record<string, string> = {
+      'unbalanced double quote': '<meta a=x" http-equiv=refresh content=0;url=' + evil + '>',
+      'unbalanced single quote': "<meta a=x' http-equiv=refresh content=0;url=" + evil + '>',
+      'uppercase': '<META HTTP-EQUIV=refresh CONTENT=0;url=' + evil + '>',
+      'attribute before': '<meta name=a http-equiv=refresh content=0;url=' + evil + '>',
+      'attribute after': '<meta http-equiv=refresh content=0;url=' + evil + ' name=a>',
+      'no closing bracket': '<meta http-equiv=refresh content=0;url=' + evil,
+      'newline inside the tag': '<meta\nhttp-equiv=refresh\ncontent=0;url=' + evil + '>',
+      'quoted bracket then stray quote': '<meta a=">" x" http-equiv=refresh content=0;url=' + evil + '>',
+    };
+    for (const [name, t] of Object.entries(payloads)) {
+      for (const kind of ['html', 'svg'] as const) {
+        const input = kind === 'svg' ? '<svg>' + t + '</svg>' : '<p>hi</p>' + t;
+        const doc = buildSrcDoc(kind, input);
+        expect(doc.match(/http-equiv/gi), name + ' ' + kind).toHaveLength(1); // only our own CSP meta
+        expect(doc, name).not.toContain('refresh');
+      }
+    }
+    expect(stripMetaHttpEquiv('<meta a=x" http-equiv=refresh>hello')).toBe('hello');
+  });
+  it('leaves markup without http-equiv byte for byte, and keeps charset and viewport', () => {
+    const plain = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="a>b"><meta a=x" b></head><body>it\'s "fine"</body></html>';
+    expect(stripMetaHttpEquiv(plain)).toBe(plain);
+    const mixed = '<meta charset="utf-8"><meta http-equiv="refresh" content="1"><meta name="viewport" content="x"><p>a</p>';
+    expect(stripMetaHttpEquiv(mixed)).toBe('<meta charset="utf-8"><meta name="viewport" content="x"><p>a</p>');
   });
   it('lets only HTML run scripts, never with same-origin', () => {
     expect(sandboxFor('html')).toBe('allow-scripts');
@@ -122,6 +150,29 @@ describe('canvas pane', () => {
         createdAt: '', artifact: { id: A, version: 3, title: 'Landing', kind: 'html', latestVersion: 3 } } as never]]]) });
     });
     await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Three</h1>'));
+  });
+
+  it('turns network back off when another version is shown', async () => {
+    useUIStore.getState().openCanvas({ channelId: 'c1', artifactId: A, version: null });
+    const { container } = render(<CanvasPanel />);
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Two</h1>'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByText('Network off'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain('connect-src https:');
+    // A newer version arrives while the page is open
+    latest = 3; content[3] = { kind: 'html', content: '<h1>Three</h1>' };
+    act(() => {
+      useMessageStore.setState({ byChannel: new Map([['c1', [{ id: 'm3', content: null, authorId: 'b', authorUsername: 'builder', channelId: 'c1',
+        createdAt: '', artifact: { id: A, version: 3, title: 'Landing', kind: 'html', latestVersion: 3 } } as never]]]) });
+    });
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Three</h1>'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain("connect-src 'none'");
+    expect(screen.getByText('Network off')).toBeTruthy();
+    // And picking a version by hand starts off too
+    fireEvent.click(screen.getByText('Network off'));
+    fireEvent.change(screen.getByLabelText('Version'), { target: { value: '1' } });
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>One</h1>'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain("connect-src 'none'");
   });
 
   it('resets the frame when the artifact navigates itself away', async () => {
