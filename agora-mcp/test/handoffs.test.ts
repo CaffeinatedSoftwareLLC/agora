@@ -70,9 +70,9 @@ it('surfaces server refusals unchanged', async () => {
 it('calls the handoff routes with the bot token', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ offer: offer() }), { headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);
-    const api = new AgoraApi('https://agora', 'bot_token');
+    const api = new AgoraApi('http://agora', 'bot_token');
     await api.handoffOffer('ch', { threadId: T, to: 'codex', summary: 's' });
     await api.handoffAnswer('ch', O, { action: 'accept' });
-    expect(fetcher.mock.calls[0]).toMatchObject(['https://agora/channels/ch/handoffs', { method: 'POST', body: JSON.stringify({ threadId: T, to: 'codex', summary: 's' }) }]);
-    expect(fetcher.mock.calls[1]).toMatchObject([`https://agora/channels/ch/handoffs/${O}`, { method: 'POST', body: JSON.stringify({ action: 'accept' }) }]);
+    expect(fetcher.mock.calls[0]).toMatchObject(['http://agora/channels/ch/handoffs', { method: 'POST', body: JSON.stringify({ threadId: T, to: 'codex', summary: 's' }) }]);
+    expect(fetcher.mock.calls[1]).toMatchObject([`http://agora/channels/ch/handoffs/${O}`, { method: 'POST', body: JSON.stringify({ action: 'accept' }) }]);
 });

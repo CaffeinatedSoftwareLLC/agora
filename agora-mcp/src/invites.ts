@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { assertSecureInstanceUrl, loadConfig, loadUploadConfig, type AgoraMcpConfig } from './config.js';
+import { loadConfig, loadUploadConfig, type AgoraMcpConfig } from './config.js';
 
 export function parseInvite(value: string): string {
     if (/^[a-f0-9]{64}$/.test(value)) return value;
@@ -33,7 +33,9 @@ export async function loadStartupConfig(args: string[], options: {
     if (url.username || url.password || url.search || url.hash || url.pathname !== '/') {
         throw new Error('Agora instance must be an origin URL without credentials, path, query or fragment.');
     }
-    assertSecureInstanceUrl(rawInstance);
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))) {
+        throw new Error('Use HTTPS for remote Agora instances, or HTTP on localhost.');
+    }
     const instance = url.origin;
     const defaultChannel = arg('--channel') ?? process.env.AGORA_DEFAULT_CHANNEL;
     const uploadConfig = loadUploadConfig(args);

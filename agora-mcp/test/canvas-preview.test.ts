@@ -100,13 +100,13 @@ describe('browser_preview', () => {
             ? new Response(new Uint8Array([137, 80, 78, 71]), { headers: { 'Content-Type': 'image/png' } })
             : new Response(JSON.stringify({ id: 'P1', status: 'queued' }), { headers: { 'Content-Type': 'application/json' } }));
         vi.stubGlobal('fetch', fetcher);
-        const api = new AgoraApi('https://agora.test/', 'bot_x.y');
+        const api = new AgoraApi('http://agora.test/', 'bot_x.y');
         await api.requestPreview('C1', { url: 'http://localhost:42000/' });
-        expect(fetcher).toHaveBeenLastCalledWith('https://agora.test/channels/C1/browser-previews', expect.objectContaining({ method: 'POST',
+        expect(fetcher).toHaveBeenLastCalledWith('http://agora.test/channels/C1/browser-previews', expect.objectContaining({ method: 'POST',
             headers: expect.objectContaining({ Authorization: 'Bot bot_x.y' }), body: JSON.stringify({ url: 'http://localhost:42000/' }) }));
         expect([...await api.getPreviewScreenshot('C1', 'P1')]).toEqual([137, 80, 78, 71]);
         await api.postArtifact('C1', { artifact: { title: 't', kind: 'svg', content: '<svg/>' } }, { threadId: 'T1', clientKey: 'k' });
-        expect(fetcher).toHaveBeenLastCalledWith('https://agora.test/channels/C1/messages/T1/replies', expect.objectContaining({
+        expect(fetcher).toHaveBeenLastCalledWith('http://agora.test/channels/C1/messages/T1/replies', expect.objectContaining({
             body: JSON.stringify({ artifact: { title: 't', kind: 'svg', content: '<svg/>' }, client_key: 'k' }) }));
     });
 });

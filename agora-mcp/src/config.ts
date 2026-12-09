@@ -11,23 +11,25 @@ export interface AgoraMcpConfig extends UploadConfig {
 const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 let warnedInsecure = false;
 
+/** https, or http on this machine: the only addresses where the bot token is safe in transit. */
+export function isSecureInstanceUrl(url: URL): boolean {
+    return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname));
+}
+
 /**
- * The bot token and invite code travel to the instance, so it must be https, or http on this machine.
- * AGORA_ALLOW_INSECURE_HTTP=1 allows http to another host (a private network) and warns once.
+ * The API client's instance address. Only http(s) is accepted. Plain http to another host is allowed
+ * (Agora's own Docker networks use it) but warns once, since the bot token is then sent unencrypted;
+ * AGORA_ALLOW_INSECURE_HTTP=1 silences the warning.
  */
-export function assertSecureInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env): URL {
+export function checkInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env): URL {
     let url: URL;
     try { url = new URL(raw); } catch { throw new Error('The Agora instance address is not a valid URL.'); }
-    if (url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname))) return url;
-    if (url.protocol === 'http:' && env.AGORA_ALLOW_INSECURE_HTTP === '1') {
-        if (!warnedInsecure) {
-            warnedInsecure = true;
-            console.error(`agora-mcp: warning: ${url.origin} is plain http, so the bot token is sent unencrypted (AGORA_ALLOW_INSECURE_HTTP=1).`);
-        }
-        return url;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The Agora instance address must start with https:// or http://.');
+    if (!isSecureInstanceUrl(url) && env.AGORA_ALLOW_INSECURE_HTTP !== '1' && !warnedInsecure) {
+        warnedInsecure = true;
+        console.error(`agora-mcp: warning: ${url.origin} is plain http, so the bot token is sent unencrypted to ${url.hostname}. Set AGORA_ALLOW_INSECURE_HTTP=1 to silence this warning.`);
     }
-    throw new Error('Use HTTPS for remote Agora instances, or HTTP on localhost. '
-        + 'On a trusted private network you can set AGORA_ALLOW_INSECURE_HTTP=1 to allow plain http.');
+    return url;
 }
 
 export function loadUploadConfig(args: string[], parsed?: Record<string, unknown>): UploadConfig {

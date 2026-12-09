@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { assertSecureInstanceUrl } from './config.js';
+import { checkInstanceUrl } from './config.js';
 
 export interface UploadedFile { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; url: string }
 
@@ -435,7 +435,7 @@ export class AgoraApi {
     private client: () => string | null = () => null;
 
     constructor(baseUrl: string, token: string) {
-        assertSecureInstanceUrl(baseUrl);
+        checkInstanceUrl(baseUrl);
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.token = token;
     }

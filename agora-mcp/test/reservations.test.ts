@@ -39,9 +39,9 @@ it('validates bounded TTLs and keeps conflict holder information actionable', as
 it('sends authenticated API calls and retains structured conflict details', async () => {
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ reservations: [] }), { headers: { 'Content-Type': 'application/json' } }));
     vi.stubGlobal('fetch', fetcher);
-    const api = new AgoraApi('https://agora', 'bot_token');
+    const api = new AgoraApi('http://agora', 'bot_token');
     await api.fileReservation('ch', { action: 'reserve', paths: ['src/'], ttlSeconds: 900 });
     await api.fileReservations('ch');
-    expect(fetcher.mock.calls[0]).toMatchObject(['https://agora/channels/ch/file-reservations', { method: 'POST', body: JSON.stringify({ action: 'reserve', paths: ['src/'], ttlSeconds: 900 }) }]);
-    expect(fetcher.mock.calls[1]).toMatchObject(['https://agora/channels/ch/file-reservations', { method: 'GET' }]);
+    expect(fetcher.mock.calls[0]).toMatchObject(['http://agora/channels/ch/file-reservations', { method: 'POST', body: JSON.stringify({ action: 'reserve', paths: ['src/'], ttlSeconds: 900 }) }]);
+    expect(fetcher.mock.calls[1]).toMatchObject(['http://agora/channels/ch/file-reservations', { method: 'GET' }]);
 });

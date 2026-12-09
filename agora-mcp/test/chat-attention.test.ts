@@ -214,13 +214,13 @@ it('the API client uses the dedicated feed/cursor endpoints and serializes pagin
         .mockResolvedValueOnce(new Response('[]', { status: 200 }))
         .mockResolvedValueOnce(new Response('{"channelId":"C","lastReadId":"M"}', { status: 200 }));
     vi.stubGlobal('fetch', fetch);
-    const api = new AgoraApi('https://agora.test', 'test-token');
+    const api = new AgoraApi('http://agora.test', 'test-token');
     await api.getAttention('C', { after: 'M', limit: 5 });
     await api.getAttentionCursors();
     await api.updateAttentionCursor('C', 'M');
     expect(fetch.mock.calls.map(([url, init]) => [String(url), init?.method, init?.body])).toEqual([
-        ['https://agora.test/channels/C/attention?after=M&limit=5', 'GET', undefined],
-        ['https://agora.test/bots/@me/attention-cursors', 'GET', undefined],
-        ['https://agora.test/bots/@me/attention-cursors/C', 'PUT', '{"lastReadId":"M"}'],
+        ['http://agora.test/channels/C/attention?after=M&limit=5', 'GET', undefined],
+        ['http://agora.test/bots/@me/attention-cursors', 'GET', undefined],
+        ['http://agora.test/bots/@me/attention-cursors/C', 'PUT', '{"lastReadId":"M"}'],
     ]);
 });

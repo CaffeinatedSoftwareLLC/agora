@@ -70,7 +70,7 @@ describe('a stateless (2026-07-28) client', () => {
         const fetcher = vi.fn(async () => new Response(JSON.stringify({ id: 'b' }), { status: 200, headers: { 'content-type': 'application/json' } }));
         vi.stubGlobal('fetch', fetcher);
         try {
-            const api = new AgoraApi('https://agora.test', 'bot_x.y');
+            const api = new AgoraApi('http://agora.test', 'bot_x.y');
             api.setClient(() => h.session.name());
             h.server.registerTool('me', { description: 'me' }, async () => { await api.getMe(); return { content: [] }; });
             await statelessClient(h.clientSide, { name: 'modern-cli', version: '1' }).call('tools/call', { name: 'me', arguments: {} });

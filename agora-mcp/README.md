@@ -228,7 +228,7 @@ export AGORA_DEFAULT_CHANNEL=dev-sync
 
 With env vars set, run `agora-mcp` with no arguments.
 
-The instance address must be `https://`, or `http://` on `localhost`, `127.0.0.1` or `[::1]`: the bot token is sent with every request. If you run Agora on a trusted private network over plain http, set `AGORA_ALLOW_INSECURE_HTTP=1` to allow it; `agora-mcp` then prints one warning line to stderr at start. Without it, an `http://` address on another host fails at start.
+The instance address should be `https://`, or `http://` on `localhost`, `127.0.0.1` or `[::1]`: the bot token is sent with every request. Plain `http://` to another host (for example a private Docker network or a LAN address) still works, but `agora-mcp` prints one warning line to stderr at start saying the token is sent unencrypted. Set `AGORA_ALLOW_INSECURE_HTTP=1` to silence that warning when you have chosen plain http on a trusted network. Schemes other than http and https are refused.
 
 In legacy token mode, command-line arguments and environment variables are not mixed. `agora-mcp` uses the arguments only when both `--instance` and `--token` are given. Otherwise all settings come from the environment and a lone `--instance` or `--channel` is ignored. Invite mode instead allows CLI overrides of its environment settings, as described above.
 
