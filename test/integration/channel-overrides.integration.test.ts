@@ -6,7 +6,8 @@ import { generateUlid } from '../../src/utils/ulid';
 /**
  * Channel overrides apply to the channel-scoped decisions in threads and messages: who may
  * summon bots with an @mention, who may close or reopen a thread, and who sees canClose in
- * the thread list.
+ * the thread list. Also: a bot taken out of a channel cannot poll its permission relay there,
+ * and an uploader who lost the channel cannot delete the file.
  */
 
 type User = Awaited<ReturnType<typeof authedUser>>;
@@ -193,5 +194,59 @@ describe('thread close and reopen honour the ManageMessages channel override', (
         await patch(w.ch, w.threadId, owner.auth, false);
         await everyoneOverride(w.ch, 0n, Permissions.ManageMessages);
         expect((await patch(w.ch, w.threadId, bot.auth, true)).status).toBe(403);
+    });
+});
+
+describe('permission relay polling needs channel view', () => {
+    const relayBody = { relayId: 'abcde', toolName: 'Bash', description: 'List files', inputPreview: '{"command":"ls"}' };
+
+    test('a bot removed from the channel is refused, as the POST path refuses it', async () => {
+        const ch = server.generalChannelId;
+        const bot = await makeBot('ovrelay', [ch]);
+        const filed = await ctx.request.post(`/channels/${ch}/permission-relays`).set(bot.auth).send(relayBody);
+        expect(filed.status).toBe(201);
+        const url = `/channels/${ch}/permission-relays/${filed.body.id}`;
+        expect((await ctx.request.get(url).set(bot.auth)).body).toEqual({ id: filed.body.id, relayId: 'abcde', status: 'pending' });
+        expect((await ctx.request.delete(`/channels/${ch}/bots/${bot.id}`).set(owner.auth)).status).toBe(200);
+        const poll = await ctx.request.get(url).set(bot.auth);
+        expect(poll.status).toBe(403);
+        expect(poll.body).toEqual({ error: 'Channel access denied' });
+        expect((await ctx.request.post(`/channels/${ch}/permission-relays`).set(bot.auth).send(relayBody)).status).toBe(403);
+    });
+});
+
+describe('deleting a file needs channel view, for the uploader too', () => {
+    const upload = (auth: any, ch: string) => ctx.request.post('/files/upload').set(auth).field('channel_id', ch).attach('file', Buffer.from('hello'), 'hello.txt');
+
+    test('an uploader who lost the channel cannot delete; one who can see it still can', async () => {
+        const ch = await newChannel();
+        const member = await authedUser(ctx.request, 'ovuploader');
+        await joinViaInvite(ctx.request, owner.auth, member.auth, server.serverId);
+        const first = await upload(member.auth, ch);
+        const second = await upload(member.auth, ch);
+        expect(first.status).toBe(201);
+        expect(second.status).toBe(201);
+
+        await memberOverride(ch, member.userId, 0n, Permissions.ViewChannel);
+        const refused = await ctx.request.delete(`/files/${first.body.id}`).set(member.auth);
+        expect(refused.status).toBe(403);
+        expect(refused.body).toEqual({ error: 'Channel access denied' });
+        const stillThere = await ctx.db.query('SELECT deleted_at FROM files WHERE id = $1', [first.body.id]);
+        expect(stillThere.rows[0].deleted_at).toBeNull();
+
+        await ctx.db.query('DELETE FROM channel_member_overrides WHERE channel_id = $1', [ch]);
+        const ok = await ctx.request.delete(`/files/${first.body.id}`).set(member.auth);
+        expect(ok.status).toBe(200);
+        expect(ok.body).toEqual({ deleted: true });
+        expect((await ctx.request.delete(`/files/${second.body.id}`).set(owner.auth)).status).toBe(200); // moderators unaffected
+    });
+
+    test('a bot uploader removed from the channel cannot delete', async () => {
+        const ch = await newChannel();
+        const bot = await makeBot('ovfilebot', [ch]);
+        const file = await upload(bot.auth, ch);
+        expect(file.status, JSON.stringify(file.body)).toBe(201);
+        expect((await ctx.request.delete(`/channels/${ch}/bots/${bot.id}`).set(owner.auth)).status).toBe(200);
+        expect((await ctx.request.delete(`/files/${file.body.id}`).set(bot.auth)).status).toBe(403);
     });
 });

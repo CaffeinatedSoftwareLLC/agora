@@ -113,6 +113,9 @@ export async function permissionRelayRoutes(app: FastifyInstance) {
     }, async (request, reply) => {
         const { id: channelId, requestId } = request.params as { id: string; requestId: string };
         const db = request.dbClient!;
+        // A bot taken out of the channel no longer hears about its requests; same refusal as the POST
+        const access = await canViewChannel(db, channelId, request.userId!, !!request.isBot);
+        if (!access.allowed) return reply.status(403).send({ error: 'Channel access denied' });
         const row = await asService(db, () => db.query(
             `SELECT id, relay_id, status, bot_id FROM permission_relays WHERE id = $1 AND channel_id = $2`,
             [requestId, channelId]
