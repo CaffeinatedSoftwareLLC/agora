@@ -152,6 +152,29 @@ describe('canvas pane', () => {
     await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Three</h1>'));
   });
 
+  it('turns network back off when another version is shown', async () => {
+    useUIStore.getState().openCanvas({ channelId: 'c1', artifactId: A, version: null });
+    const { container } = render(<CanvasPanel />);
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Two</h1>'));
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    fireEvent.click(screen.getByText('Network off'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain('connect-src https:');
+    // A newer version arrives while the page is open
+    latest = 3; content[3] = { kind: 'html', content: '<h1>Three</h1>' };
+    act(() => {
+      useMessageStore.setState({ byChannel: new Map([['c1', [{ id: 'm3', content: null, authorId: 'b', authorUsername: 'builder', channelId: 'c1',
+        createdAt: '', artifact: { id: A, version: 3, title: 'Landing', kind: 'html', latestVersion: 3 } } as never]]]) });
+    });
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>Three</h1>'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain("connect-src 'none'");
+    expect(screen.getByText('Network off')).toBeTruthy();
+    // And picking a version by hand starts off too
+    fireEvent.click(screen.getByText('Network off'));
+    fireEvent.change(screen.getByLabelText('Version'), { target: { value: '1' } });
+    await waitFor(() => expect(container.querySelector('iframe')?.getAttribute('srcdoc')).toContain('<h1>One</h1>'));
+    expect(container.querySelector('iframe')!.getAttribute('srcdoc')).toContain("connect-src 'none'");
+  });
+
   it('resets the frame when the artifact navigates itself away', async () => {
     useUIStore.getState().openCanvas({ channelId: 'c1', artifactId: A, version: null });
     const { container } = render(<CanvasPanel />);

@@ -100,7 +100,8 @@ function ArtifactView({ channelId, artifactId, pinned }: { channelId: string; ar
   const [doc, setDoc] = useState<ArtifactVersion | null>(null);
   const [error, setError] = useState('');
   const [source, setSource] = useState(false);
-  const [network, setNetwork] = useState(false);
+  // Network is allowed for one version only: the number it was allowed for, so a new version starts with it off
+  const [networkFor, setNetworkFor] = useState<number | null>(null);
   const newestSeen = useNewestSeen(channelId, artifactId);
   const known = detail?.latestVersion ?? 0;
 
@@ -114,6 +115,7 @@ function ArtifactView({ channelId, artifactId, pinned }: { channelId: string; ar
 
   // Following the latest version unless one was picked
   const version = pinned ?? detail?.latestVersion ?? null;
+  const network = version !== null && networkFor === version;
   useEffect(() => {
     if (version === null) return;
     let cancelled = false;
@@ -157,9 +159,9 @@ function ArtifactView({ channelId, artifactId, pinned }: { channelId: string; ar
         <button type="button" className={button} style={toggle(source)} aria-pressed={source} onClick={() => setSource(s => !s)}>Source</button>
         {shown && shown.kind !== 'mermaid' && (
           <button type="button" className={button} style={toggle(network)} aria-pressed={network} onClick={() => {
-            if (network) { setNetwork(false); return; }
+            if (network) { setNetworkFor(null); return; }
             // Per viewer, never remembered: each time it is turned on, the person is told what it allows
-            if (window.confirm('Turn network on for this artifact?\n\nIt will be able to load scripts and send data to the internet (any https address). Only do this for artifacts you trust.')) setNetwork(true);
+            if (window.confirm('Turn network on for this artifact?\n\nIt will be able to load scripts and send data to the internet (any https address). Only do this for artifacts you trust.')) setNetworkFor(shown.version);
           }}
             title={shown.kind === 'html'
               ? 'Let the artifact load images, fonts and scripts over https. Off by default. Known limitation: even with network off, a script in an HTML artifact can navigate its own frame, which sends one request (your IP address) before the frame is reset.'
