@@ -67,7 +67,7 @@ A cookie session ends after **24 hours without activity** and **30 days after si
 
 ### Passkeys (WebAuthn)
 
-Passkeys are optional and work alongside passwords. Registration and sign-in use [SimpleWebAuthn](https://simplewebauthn.dev/) (`@simplewebauthn/server` and `@simplewebauthn/browser`); Agora does no WebAuthn parsing or crypto of its own. User verification (PIN or biometric) is required. Users manage their passkeys under Settings > Account & security (`/account`).
+Passkeys are optional and work alongside passwords. Registration and sign-in use [SimpleWebAuthn](https://simplewebauthn.dev/) (`@simplewebauthn/server` and `@simplewebauthn/browser`); Agora does no WebAuthn parsing or crypto of its own. User verification (PIN or biometric) is required. New passkeys must be discoverable (`residentKey: required`). A passkey on an older hardware security key that cannot store a discoverable credential no longer signs in: sign in with the password once and add the key again, if it supports discoverable credentials. Users manage their passkeys under Settings > Account & security (`/account`).
 
 **Hostnames.** A passkey is bound to the RP ID it was registered under, which is the hostname. Agora takes the RP ID from the request's `Origin`, which must be in the allowed list:
 
@@ -78,7 +78,7 @@ A passkey registered at `https://localhost` only works at `https://localhost`; o
 
 **Challenges** are kept in Redis for 5 minutes under an opaque `flowId`, and are single use (taken with `GETDEL`). An expired, reused, or wrong-purpose `flowId` gets `400 {"error":"challenge_invalid"}`. A registration flow belongs to the user who started it.
 
-**Checks.** The library verifies the challenge, origin, RP ID, signature, user presence and verification, and the signature counter (a counter that goes backwards, as from a cloned authenticator, is refused). Agora also checks that the passkey was registered for the RP ID of the current flow, that its owner matches the user handle and (when a username was given) the requested account, and that the account is active and not a bot. The stored counter, backup state and last-used time are updated on each sign-in.
+**Checks.** The library verifies the challenge, origin, RP ID, signature, user presence and verification, and the signature counter (a counter that goes backwards, as from a cloned authenticator, is refused). Agora also checks that the passkey was registered for the RP ID of the current flow, that its owner matches the user handle, and that the account is active and not a bot. The stored counter, backup state and last-used time are updated on each sign-in.
 
 | Endpoint | Auth | Rate limit | Notes |
 |---|---|---|---|
@@ -86,7 +86,7 @@ A passkey registered at `https://localhost` only works at `https://localhost`; o
 | `POST /auth/passkeys/register/options` | human | 10/min | `{ flowId, options }`. Up to 20 passkeys per user. |
 | `POST /auth/passkeys/register/verify` | human | 10/min | Body `{ flowId, name?, response }`, returns `201 { passkey }`; `409 passkey_exists` |
 | `DELETE /auth/passkeys/:id` | human | | `204`; someone else's passkey is `404` |
-| `POST /auth/passkeys/login/options` | none | 20/min | Body `{ login? }`. Without `login`, any discoverable passkey for this hostname may answer. An unknown or ambiguous `login` gets the same username-less prompt. |
+| `POST /auth/passkeys/login/options` | none | 20/min | Body `{ login? }`. Always a username-less prompt: `allowCredentials` is empty and any discoverable passkey for this hostname may answer. `login` is accepted but ignored, so the response is the same whether or not the account exists or has passkeys. |
 | `POST /auth/passkeys/login/verify` | none | 10/min, plus the instance-wide login limit | Body `{ flowId, response }`. Same response, cookies and session as `POST /auth/login`. |
 
 ### Bot auth

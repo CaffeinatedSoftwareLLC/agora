@@ -8,6 +8,8 @@ If you sign in with a passkey and no longer know the password, choose **I don't 
 
 Changing the password signs you out on your other devices. The device you changed it on stays signed in.
 
+A passkey on an older hardware security key that cannot store a discoverable credential no longer signs in. Sign in with your password once and add the key again (if it supports discoverable credentials).
+
 ## Why a passkey can lock you out
 
 A passkey only works on the address it was added on. This is how passkeys work in every browser, not an Agora setting. A passkey you added at `https://localhost` does not exist for `https://agora-home.your-tailnet.ts.net`, and the other way round.

@@ -113,7 +113,7 @@ export async function passkeyRoutes(app: FastifyInstance) {
                 id: r.credential_id,
                 transports: r.transports as AuthenticatorTransportFuture[],
             })),
-            authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+            authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
         });
         const flowId = await saveCeremony({
             purpose: 'register', challenge: options.challenge, origin: rp.origin, rpID: rp.rpID, userId: request.userId.trim(),
@@ -199,8 +199,11 @@ export async function passkeyRoutes(app: FastifyInstance) {
         return reply.status(204).send();
     });
 
-    // POST /auth/passkeys/login/options: start signing in. With no `login`, any
-    // discoverable passkey for this hostname may answer (username-less sign-in).
+    // POST /auth/passkeys/login/options: start signing in. Every request gets the same
+    // discoverable-credential prompt (empty allowCredentials): the authenticator offers
+    // the passkeys it holds for this hostname. A `login` in the body is accepted (the UI
+    // sends one) but ignored and never looked up, so the response, and the time to
+    // produce it, cannot reveal whether an account exists or has passkeys.
     app.post('/auth/passkeys/login/options', {
         config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
         schema: {
@@ -213,32 +216,12 @@ export async function passkeyRoutes(app: FastifyInstance) {
     }, async (request, reply) => {
         const rp = relyingParty(request);
         if (!rp) return reply.status(400).send({ error: 'origin_not_allowed' });
-        const login = (request.body as { login?: string } | undefined)?.login?.trim();
-        let allowCredentials: { id: string; transports?: AuthenticatorTransportFuture[] }[] = [];
-        let userId: string | undefined;
-        if (login) {
-            const rows = await request.dbClient!.query(
-                `SELECT u.id, p.credential_id, p.transports
-                 FROM users u JOIN user_passkeys p ON p.user_id = u.id
-                 WHERE u.bot = false AND p.rp_id = $2
-                   AND (lower(u.username) = lower($1) OR lower(u.email) = lower($1))`,
-                [login, rp.rpID]
-            );
-            // Exactly one account: offer its passkeys. Otherwise (none, or an ambiguous
-            // identifier) fall back to a discoverable-credential prompt, which looks the
-            // same, so the response doesn't tell anyone whether the account exists.
-            const owners = new Set(rows.rows.map((r: any) => r.id.trim()));
-            if (owners.size === 1) {
-                userId = [...owners][0] as string;
-                allowCredentials = rows.rows.map((r: any) => ({ id: r.credential_id, transports: r.transports }));
-            }
-        }
         const options = await generateAuthenticationOptions({
             rpID: rp.rpID,
-            allowCredentials,
+            allowCredentials: [],
             userVerification: 'required',
         });
-        const flowId = await saveCeremony({ purpose: 'login', challenge: options.challenge, origin: rp.origin, rpID: rp.rpID, userId });
+        const flowId = await saveCeremony({ purpose: 'login', challenge: options.challenge, origin: rp.origin, rpID: rp.rpID });
         return { flowId, options };
     });
 
