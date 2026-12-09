@@ -227,7 +227,8 @@ export async function fileRoutes(app: FastifyInstance) {
     });
 
     // GET /files/:fileId → binary file content
-    // People: ViewChannel in the file's channel. Bots: access to the channel (bot_channel_access),
+    // People: ViewChannel in the file's channel, for files attached to a live message that have not expired
+    // (the uploader may also fetch their own file before it is attached). Bots: access to the channel (bot_channel_access),
     // only for files attached to a live message, and never while paused.
     app.get('/files/:fileId', async (request, reply) => {
         const { fileId } = request.params as any;
@@ -251,9 +252,19 @@ export async function fileRoutes(app: FastifyInstance) {
             if (!access.allowed) return reply.status(403).send({ error: access.error });
             if (await isBotPaused(app.db, userId)) return reply.status(403).send({ error: 'bot_paused' });
         } else {
-            const fileRes = await db.query(`SELECT ${columns} FROM files f WHERE f.id = $1`, [fileId]);
+            // Same liveness as the bot branch: not expired, and attached to a message that still exists.
+            // One exception: the uploader may fetch their own file before it is attached to a message
+            // (an upload comes first, the message after); unattached files are swept after an hour.
+            const fileRes = await db.query(
+                `SELECT ${columns} FROM files f
+                 LEFT JOIN messages m ON m.id = f.message_id
+                 WHERE f.id = $1 AND f.deleted_at IS NULL AND (f.expires_at IS NULL OR f.expires_at > NOW())
+                   AND ((f.message_id IS NOT NULL AND m.id IS NOT NULL AND m.deleted_at IS NULL)
+                        OR (f.message_id IS NULL AND f.uploader_id = $2))`,
+                [fileId, userId]
+            );
             file = fileRes.rows[0];
-            if (!file || file.deleted_at) {
+            if (!file) {
                 return reply.status(404).send({ error: 'File not found' });
             }
 
