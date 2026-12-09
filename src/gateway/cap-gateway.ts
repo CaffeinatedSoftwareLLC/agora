@@ -1,4 +1,3 @@
-import { Transform } from 'node:stream';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type Redis from 'ioredis';
@@ -626,12 +625,53 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
     // ─── Files (raw body; any content type) ───
     await app.register(async (files) => {
         files.removeAllContentTypeParsers();
-        files.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_FILE_BODY }, (_req, body, done) => done(null, body));
+        // The upload cap for each request, worked out in preParsing and enforced while the body streams
+        const uploadCap = new WeakMap<FastifyRequest, number>();
+        // Requests whose body the parser started reading; any other reply leaves unread bytes behind
+        const bodyStarted = new WeakSet<FastifyRequest>();
+        files.addHook('onSend', async (request, reply, payload) => {
+            if (!bodyStarted.has(request) || reply.statusCode === 413) reply.header('connection', 'close');
+            return payload;
+        });
+        const tooBig = () => Object.assign(new Error('File exceeds maximum allowed size'), { statusCode: 413 });
+        // Collects the body ourselves so the cap holds while it streams: nothing is piped, and the
+        // listeners are attached before any data can flow
+        files.addContentTypeParser('*', (request, payload, done) => {
+            bodyStarted.add(request);
+            const cap = uploadCap.get(request) ?? MAX_FILE_BODY;
+            const chunks: Buffer[] = [];
+            let seen = 0;
+            let finished = false;
+            const finish = (err: Error | null, body?: Buffer) => {
+                if (finished) return;
+                finished = true;
+                payload.removeListener('data', onData);
+                payload.removeListener('end', onEnd);
+                payload.removeListener('error', onError);
+                if (err) payload.on('error', () => {}); // a late socket error must not be unhandled
+                done(err, body);
+            };
+            const onData = (chunk: Buffer | string) => {
+                const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+                seen += buf.length;
+                if (seen > cap) { chunks.length = 0; return finish(tooBig()); }
+                chunks.push(buf);
+            };
+            const onEnd = () => finish(null, Buffer.concat(chunks, seen));
+            const onError = (e: Error) => finish(e);
+            payload.on('data', onData);
+            payload.on('end', onEnd);
+            payload.on('error', onError);
+        });
 
-        // A body the limiter cut off while it streamed (no Content-Length, or a lying one) gets the same
-        // answer as an oversized declared length; every other error keeps Fastify's own reply
-        files.setErrorHandler((err: any, _request, reply) => {
-            if (err.statusCode === 413) return fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
+        // A body cut off while it streamed (no Content-Length, or a lying one) gets the same answer as
+        // an oversized declared length. An authenticated oversize refusal costs the run a call, so it
+        // cannot hammer this route for free; at the call cap that is the usual 429 instead.
+        files.setErrorHandler(async (err: any, request, reply) => {
+            if (err?.statusCode === 413) {
+                if (request.run && !(await consumeOrTrip(request.run, reply))) return reply;
+                return fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
+            }
             return reply.send(err);
         });
 
@@ -644,22 +684,14 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
                 await authenticate(request, reply);
                 if (reply.sent) return reply as any;
                 const cap = Math.min(MAX_FILE_BODY, await uploadByteLimit(db));
-                const tooBig = () => Object.assign(new Error('File exceeds maximum allowed size'), { statusCode: 413 });
+                uploadCap.set(request, cap);
                 const declared = Number(request.headers['content-length']);
                 if (Number.isFinite(declared) && declared > cap) {
+                    if (!(await consumeOrTrip(request.run!, reply))) return reply as any;
                     fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
                     return reply as any;
                 }
-                let seen = 0;
-                const limiter = new Transform({
-                    transform(chunk, _enc, cb) {
-                        seen += chunk.length;
-                        if (seen > cap) return cb(tooBig());
-                        cb(null, chunk);
-                    },
-                });
-                payload.on('error', e => limiter.destroy(e));
-                return payload.pipe(limiter);
+                return payload;
             },
         }, async (request, reply) => {
             const run = request.run!;
