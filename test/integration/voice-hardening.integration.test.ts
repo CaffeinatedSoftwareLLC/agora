@@ -154,6 +154,34 @@ describe('upload checks', () => {
     });
 });
 
+describe('authentication comes before the body is read', () => {
+    it('refuses unauthenticated and non-member uploads before the settings lookup or any buffering', async () => {
+        const fetchMock = mockOk();
+        const url = `/channels/${channelId}/voice/transcribe`;
+        const querySpy = vi.spyOn((await import('pg')).Client.prototype as any, 'query');
+        const big = Buffer.concat([WEBM(), Buffer.alloc(30 * 1024 * 1024)]); // over the 25 MiB ceiling
+        const status = (p: supertest.Test) => p.then(r => ({ status: r.status, body: r.body }), () => ({ status: 0, body: null }));
+
+        const none = await status(request.post(url).set('Content-Type', 'audio/webm').send(WEBM()));
+        expect(none.status).toBe(401);
+        const bad = await status(request.post(url).set('Authorization', 'Bearer nope').set('Content-Type', 'audio/webm').send(WEBM()));
+        expect(bad.status).toBe(401);
+        // Oversized and unauthenticated: 401 (or a closed connection), never 413 from the buffering path
+        const huge = await status(request.post(url).set('Content-Type', 'audio/webm').send(big));
+        expect([401, 0]).toContain(huge.status);
+        expect(querySpy.mock.calls.some(c => String((c[0] as any)?.text ?? c[0]).includes('ai_voice_settings'))).toBe(false);
+
+        // A logged-in user who is not in the server buffers nothing either
+        const outsider = await authedUser(request, 'voiceoutsider');
+        const out = await status(request.post(url).set(outsider.auth).set('Content-Type', 'audio/webm').send(big));
+        expect([403, 404, 0]).toContain(out.status);
+        expect(out.status).not.toBe(413);
+        expect(querySpy.mock.calls.some(c => String((c[0] as any)?.text ?? c[0]).includes('ai_voice_settings'))).toBe(false);
+        querySpy.mockRestore();
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+});
+
 describe('provider redirects', () => {
     it('does not follow a redirect from the provider, for either call', async () => {
         const fetchMock = vi.fn(async () => new Response(null, { status: 302, headers: { Location: 'http://169.254.169.254/latest' } }));
