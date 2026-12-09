@@ -12,8 +12,8 @@ const nginx = readFileSync(join(root, 'agora-ui', 'nginx.conf'), 'utf-8');
 const caddy = readFileSync(join(root, 'Caddyfile'), 'utf-8');
 
 const REQUIRED = [
-    /add_header\s+Content-Security-Policy\s+"frame-ancestors 'self'"\s+always;/,
-    /add_header\s+X-Frame-Options\s+"SAMEORIGIN"\s+always;/,
+    /add_header\s+Content-Security-Policy\s+"frame-ancestors 'none'"\s+always;/,
+    /add_header\s+X-Frame-Options\s+"DENY"\s+always;/,
     /add_header\s+X-Content-Type-Options\s+"nosniff"\s+always;/,
     /add_header\s+Referrer-Policy\s+"strict-origin-when-cross-origin"\s+always;/,
 ];
@@ -64,7 +64,7 @@ describe('security headers at the proxy layer', () => {
     it('sets no other CSP directive (a wider policy needs browser testing)', () => {
         const csp = [...nginx.matchAll(/add_header\s+Content-Security-Policy\s+"([^"]*)"/g)].map(m => m[1]);
         expect(csp.length).toBeGreaterThan(0);
-        for (const v of csp) expect(v).toBe("frame-ancestors 'self'");
+        for (const v of csp) expect(v).toBe("frame-ancestors 'none'");
     });
 
     it('nginx does not send HSTS (it also answers plain http)', () => {
@@ -73,7 +73,10 @@ describe('security headers at the proxy layer', () => {
 
     it('Caddy sends HSTS on its https site, without includeSubDomains or preload', () => {
         const c = stripComments(caddy);
-        expect(c).toMatch(/header\s+Strict-Transport-Security\s+"max-age=31536000"/);
+        expect(c).toMatch(/header\s+@public\s+Strict-Transport-Security\s+"max-age=31536000"/);
+        // HSTS covers a host on every port: on localhost it would force https on other local servers
+        expect(c).toMatch(/@public\s+not\s+host\s+localhost\s+127\.0\.0\.1\s+::1/);
+        expect(c).not.toMatch(/header\s+Strict-Transport-Security/);
         expect(c).not.toMatch(/includeSubDomains|preload/i);
     });
 });
