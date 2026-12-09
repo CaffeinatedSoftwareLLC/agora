@@ -47,7 +47,7 @@ export class ListeningReporter {
 }
 
 /** One live terminal session per channel, as Agora reported it after the socket connected. */
-export interface TerminalSessionRef { channelId: string; sessionId: string }
+interface TerminalSessionRef { channelId: string; sessionId: string }
 
 /**
  * Terminal session state (#112, docs/agent-sessions.md "Terminal sessions"). Agora makes a

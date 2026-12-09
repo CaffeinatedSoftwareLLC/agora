@@ -34,7 +34,7 @@ export interface HookState {
     updatedAt: string;
 }
 
-export const HOOK_STATE_REFRESH_MS = 60_000;
+const HOOK_STATE_REFRESH_MS = 60_000;
 
 /** The CLIs whose hooks agora-mcp serves (`agora-mcp hook stop --for codex`). */
 export type HookCli = 'claude' | 'codex';
@@ -75,7 +75,7 @@ export function projectKey(dir: string): string {
 /** Server names as Claude Code allows them in tool names; anything else is not written. */
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
-export function hookServerName(env: NodeJS.ProcessEnv): string | undefined {
+function hookServerName(env: NodeJS.ProcessEnv): string | undefined {
     const name = env.AGORA_HOOK_SERVER?.trim() || 'agora';
     return SERVER_NAME.test(name) ? name : undefined;
 }
@@ -96,7 +96,7 @@ export function writeHookState(state: HookState, directory = hookStateDir()): Pr
 }
 
 /** The state file's name for this server process. */
-export function hookStateFile(state: Pick<HookState, 'projectDir' | 'server' | 'pid'>): string {
+function hookStateFile(state: Pick<HookState, 'projectDir' | 'server' | 'pid'>): string {
     return `${projectKey(state.projectDir)}.${state.server}.${state.pid}.json`;
 }
 

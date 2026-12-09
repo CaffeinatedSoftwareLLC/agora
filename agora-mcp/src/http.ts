@@ -31,7 +31,7 @@ import { ClientSession, observeTransport } from './client-session.js';
 import { CursorTracker } from './cursor.js';
 import { MAX_WAIT_SECONDS, registerResources, registerTools } from './tools.js';
 
-export interface HttpServerOptions {
+interface HttpServerOptions {
     /** Agora's API, as this process reaches it (in Docker `http://api:3000`). */
     apiUrl: string;
     port: number;
@@ -53,7 +53,7 @@ export interface HttpServerOptions {
     log?: (line: string) => void;
 }
 
-export const HTTP_DEFAULTS = {
+const HTTP_DEFAULTS = {
     path: '/mcp',
     maxWaitSeconds: 1500,
     idleMs: 30 * 60_000,

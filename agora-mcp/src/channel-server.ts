@@ -6,7 +6,7 @@ import {
     type AuthMode, type ChannelApi, type Notification, type SocketLike,
 } from './channel.js';
 
-export interface ChannelOptions {
+interface ChannelOptions {
     /** `--channel-mode`: run as a Claude Code Channel. */
     channelMode: boolean;
     /** `--auth subscription|api_key` (AGORA_AUTH). Subscription (default): owner-only. */
@@ -53,7 +53,7 @@ export function channelServerOptions(options: ChannelOptions): ServerOptions {
 }
 
 /** The four string fields of `notifications/claude/channel/permission_request`. */
-export const PermissionRequestSchema = z.object({
+const PermissionRequestSchema = z.object({
     method: z.literal(PERMISSION_REQUEST_NOTIFICATION),
     params: z.object({
         request_id: z.string(),

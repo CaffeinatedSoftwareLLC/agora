@@ -12,7 +12,7 @@ const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
 let warnedInsecure = false;
 
 /** https, or http on this machine: the only addresses where the bot token is safe in transit. */
-export function isSecureInstanceUrl(url: URL): boolean {
+function isSecureInstanceUrl(url: URL): boolean {
     return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname));
 }
 

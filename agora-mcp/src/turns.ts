@@ -25,7 +25,7 @@ const MODES = new Set(['plan', 'review', 'fix', 'discuss']);
 const STATES = new Set(['START', 'ACK', 'TURN', 'CHECKPOINT', 'DECIDE', 'DONE', 'BLOCK', 'CANCEL', 'WAIT']);
 const MAX_NAME = 64;
 
-export interface ProtocolLine {
+interface ProtocolLine {
     state: string;
     yieldTo?: string;
     waitingOn?: string;
@@ -58,7 +58,7 @@ export function mentions(content: string | null | undefined, name: string): bool
     return new RegExp(`(^|[^\\w@])@${escaped}(?![\\w-])`, 'i').test(content ?? '');
 }
 
-export type TurnAction = { owes: OwedTurn['why'] } | { settles: true } | null;
+type TurnAction = { owes: OwedTurn['why'] } | { settles: true } | null;
 
 /**
  * What one post does to the agent's turn in its thread, on its own: owes it (a YIELD, WAIT or
