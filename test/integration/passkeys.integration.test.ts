@@ -52,6 +52,8 @@ describe('registration', () => {
         const opts = await registerOptions(alice.auth);
         expect(opts.body.options.rp.id).toBe('localhost');
         expect(opts.body.options.authenticatorSelection.userVerification).toBe('required');
+        expect(opts.body.options.authenticatorSelection.residentKey).toBe('required');
+        expect(opts.body.options.authenticatorSelection.requireResidentKey).toBe(true);
         const response = key.register(opts.body.options);
         const ok = await ctx.request.post('/auth/passkeys/register/verify').set(alice.auth).set('Origin', ORIGIN)
             .send({ flowId: opts.body.flowId, name: 'YubiKey', response });
@@ -189,21 +191,34 @@ describe('sign-in', () => {
         expect((await loginVerify(flowId, key.authenticate(options))).body.error).toBe('challenge_invalid');
     });
 
-    test('with a username, only that account\'s passkeys are offered and accepted', async () => {
-        const { flowId, options } = await loginOptions({ login: 'PK_ALICE' });
-        expect(options.allowCredentials.map((c: any) => c.id)).toContain(key.id);
-        const bobKey = (await addPasskey(bob.auth, 'Bob key')).key;
-        expect((await loginVerify(flowId, bobKey.authenticate(options))).status).toBe(401);
-
-        // An unknown account gets a discoverable prompt, indistinguishable from a real one
+    test('a username is ignored: the prompt is the same for every login, and the passkey still signs in', async () => {
+        const noPasskeyUser = await authedUser(ctx.request, 'pk_nokey');
+        const strip = (o: any) => { const { challenge, ...rest } = o; return rest; };
+        const baseline = await loginOptions();
+        const withKey = await loginOptions({ login: 'PK_ALICE' });
+        const byEmail = await loginOptions({ login: (await ctx.db.query('SELECT email FROM users WHERE id = $1', [alice.userId])).rows[0].email });
+        const noKey = await loginOptions({ login: 'pk_nokey' });
         const unknown = await loginOptions({ login: 'nobody' });
-        expect(unknown.options.allowCredentials ?? []).toHaveLength(0);
+        expect(noPasskeyUser.userId).toBeTruthy();
+        for (const r of [withKey, byEmail, noKey, unknown]) {
+            expect(Object.keys(r).sort()).toEqual(Object.keys(baseline).sort());
+            expect(strip(r.options)).toEqual(strip(baseline.options));
+            expect(r.options.allowCredentials ?? []).toHaveLength(0);
+            expect(JSON.stringify(r.options)).not.toContain(key.id);
+        }
 
-        const again = await loginOptions({ login: 'pk_alice' });
-        const res = await loginVerify(again.flowId, key.authenticate(again.options));
+        // Login with a typed username still works: the authenticator picks the credential
+        const res = await loginVerify(withKey.flowId, key.authenticate(withKey.options));
         expect(res.status).toBe(200);
         expect(typeof res.body.accessToken).toBe('string');
         expect((await ctx.request.get('/auth/session').set('Authorization', `Bearer ${res.body.accessToken}`)).body.user.id).toBe(alice.userId);
+
+        // Another account's passkey answering a prompt typed for alice is still just a valid sign-in as bob
+        const bobKey = (await addPasskey(bob.auth, 'Bob key')).key;
+        const again = await loginOptions({ login: 'pk_alice' });
+        const asBob = await loginVerify(again.flowId, bobKey.authenticate(again.options));
+        expect(asBob.status).toBe(200);
+        expect(asBob.body.user.id).toBe(bob.userId);
     });
 
     test('an expired sign-in challenge is refused', async () => {
