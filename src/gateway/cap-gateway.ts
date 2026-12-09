@@ -648,9 +648,13 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
                 payload.removeListener('data', onData);
                 payload.removeListener('end', onEnd);
                 payload.removeListener('error', onError);
+                payload.removeListener('close', onClose);
                 if (err) payload.on('error', () => {}); // a late socket error must not be unhandled
                 done(err, body);
             };
+            // A client that drops the connection before the body ended: without this, a socket closed
+            // while authentication was still running fires none of data/end/error and done is never called
+            const onClose = () => finish(Object.assign(new Error('Request aborted'), { statusCode: 400 }));
             const onData = (chunk: Buffer | string) => {
                 const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
                 seen += buf.length;
@@ -659,6 +663,8 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
             };
             const onEnd = () => finish(null, Buffer.concat(chunks, seen));
             const onError = (e: Error) => finish(e);
+            if (payload.destroyed || payload.readableAborted) return onClose();
+            payload.on('close', onClose);
             payload.on('data', onData);
             payload.on('end', onEnd);
             payload.on('error', onError);
