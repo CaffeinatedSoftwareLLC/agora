@@ -953,7 +953,7 @@ People and bots share the encryption, quota, rate limit and tagging pipeline. Th
 
 Download a file. The API decrypts it and sends the original bytes.
 
-**Auth:** Required. Needs `ViewChannel` in the file's channel.
+**Auth:** Required. Needs `ViewChannel` in the file's channel. The file must be attached to a message that still exists and must not have expired; the one exception is the uploader, who can fetch their own file before it is attached.
 
 **Response** `200` with the file body and these headers:
 
@@ -963,8 +963,9 @@ Download a file. The API decrypts it and sends the original bytes.
 | `Content-Disposition` | `inline` for images, audio, MP4/WebM video and PDF; `attachment` for everything else |
 | `Cache-Control` | `private, max-age=3600` |
 | `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `sandbox`, on inline responses only |
 
-**Errors:** `403` no access to the channel · `404` unknown or deleted file, or its stored data is missing.
+**Errors:** `403` no access to the channel · `404` unknown, deleted or expired file, a file whose message was deleted, a file not yet attached that belongs to someone else, or its stored data is missing.
 
 ---
 

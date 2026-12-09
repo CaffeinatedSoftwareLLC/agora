@@ -621,3 +621,86 @@ describe('Office documents and text-like files (#291)', () => {
         expect(res.text.body.error).toMatch(/^The Word document could not be read: /);
     });
 });
+
+describe('File download liveness for people', () => {
+    const upload = async (who: any, name = 'note.txt', bytes: Buffer = Buffer.from('hello live file')) => {
+        const res = await ctx.request.post('/files/upload').set(who.auth).field('channel_id', channelId).attach('file', bytes, name);
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        return res.body.id as string;
+    };
+    const attach = async (who: any, fileId: string) => {
+        const res = await ctx.request.post(`/channels/${channelId}/messages`).set(who.auth).send({ content: 'file', attachments: [fileId] });
+        expect(res.status, JSON.stringify(res.body)).toBe(201);
+        return res.body.id as string;
+    };
+
+    test('a file attached to a live message downloads for another member', async () => {
+        const id = await upload(owner);
+        await attach(owner, id);
+        const res = await ctx.request.get(`/files/${id}`).set(member.auth);
+        expect(res.status).toBe(200);
+        expect(res.text).toBe('hello live file');
+    });
+
+    test('an expired attached file is not available to a person', async () => {
+        const id = await upload(owner);
+        await attach(owner, id);
+        await ctx.db.query(`UPDATE files SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [id]);
+        const res = await ctx.request.get(`/files/${id}`).set(member.auth);
+        expect(res.status).toBe(404);
+        expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(404);
+    });
+
+    test('a never-attached file is not available to someone other than the uploader', async () => {
+        const id = await upload(owner);
+        expect((await ctx.request.get(`/files/${id}`).set(member.auth)).status).toBe(404);
+    });
+
+    test('the uploader can fetch their own file before it is attached, until it expires', async () => {
+        const id = await upload(owner);
+        const res = await ctx.request.get(`/files/${id}`).set(owner.auth);
+        expect(res.status).toBe(200);
+        expect(res.text).toBe('hello live file');
+        await ctx.db.query(`UPDATE files SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = $1`, [id]);
+        expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(404);
+    });
+
+    test('a file whose message was deleted is not available, even to the uploader', async () => {
+        const id = await upload(owner);
+        const messageId = await attach(owner, id);
+        expect((await ctx.request.get(`/files/${id}`).set(member.auth)).status).toBe(200);
+        const del = await ctx.request.delete(`/channels/${channelId}/messages/${messageId}`).set(owner.auth);
+        expect(del.status, JSON.stringify(del.body)).toBeLessThan(300);
+        expect((await ctx.request.get(`/files/${id}`).set(member.auth)).status).toBe(404);
+        expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(404);
+    });
+
+    test('files made by the platform (a bot upload or a posted file) are attached and still download', async () => {
+        // The upload route is the same one bots, sandboxes and previews use; each attaches the file to a message
+        const id = await upload(owner, 'pic.txt');
+        await attach(owner, id);
+        expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(200);
+    });
+});
+
+describe('Inline files are sandboxed', () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const send = async (name: string, bytes: Buffer) => {
+        const up = await ctx.request.post('/files/upload').set(owner.auth).field('channel_id', channelId).attach('file', bytes, name);
+        expect(up.status, JSON.stringify(up.body)).toBe(201);
+        return ctx.request.get(`/files/${up.body.id}`).set(owner.auth);
+    };
+
+    test('an inline image carries Content-Security-Policy: sandbox', async () => {
+        const res = await send('dot.png', png);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-disposition']).toMatch(/^inline/);
+        expect(res.headers['content-security-policy']).toBe('sandbox');
+    });
+
+    test('a download (attachment) does not need the policy', async () => {
+        const res = await send('note.txt', Buffer.from('plain'));
+        expect(res.headers['content-disposition']).toMatch(/^attachment/);
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
+    });
+});

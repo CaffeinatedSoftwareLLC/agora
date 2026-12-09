@@ -56,7 +56,7 @@ All application-level encryption is AES-256-GCM (`src/lib/encryption.ts`, `src/a
 | **AI provider API keys** | `AGORA_ENCRYPTION_KEY` | Stored as ciphertext + IV + tag. Decrypted only at the moment of a provider call. The config API never returns a key. |
 | **Push relay handles** | `AGORA_ENCRYPTION_KEY` | Stored as ciphertext + IV + tag, with a SHA-256 of the handle to recognise a re-registration. Decrypted only to send a push or to tell the relay to forget the handle. The API never returns a handle (`docs/notifications.md`). |
 
-Files are decrypted in the API process when a member with `ViewChannel` on the file's channel requests `GET /files/:fileId`, and streamed back over the request. Agora does not hand out signed or public URLs to stored objects.
+Files are decrypted in the API process when a member with `ViewChannel` on the file's channel requests `GET /files/:fileId` for a file that has not expired and is attached to a message that still exists (its uploader may also fetch it before it is attached), and streamed back over the request. Agora does not hand out signed or public URLs to stored objects.
 
 ## What is not encrypted
 
