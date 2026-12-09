@@ -157,6 +157,10 @@ async function requireManageBotsForChannel(request: FastifyRequest, reply: Fasti
     if (!(perms & Permissions.ManageBots) && !(perms & Permissions.Administrator)) {
         return reply.status(403).send({ error: 'Missing ManageBots permission' });
     }
+    // ViewChannel and ManageBots in this channel, overrides included (as GET /channels/:id/bots):
+    // the owner and Administrators hold both everywhere, others must see the channel they attach to
+    const access = await checkChannelPermissions(db, channelId, userId, Permissions.ViewChannel | Permissions.ManageBots);
+    if (!access.allowed) return reply.status(access.status!).send({ error: access.error });
 }
 
 /**
@@ -196,6 +200,10 @@ async function requireManageBotsForChannelConfig(request: FastifyRequest, reply:
     if (!(perms & Permissions.ManageBots) && !(perms & Permissions.Administrator)) {
         return reply.status(403).send({ error: 'Missing ManageBots permission' });
     }
+    // ViewChannel and ManageBots in this channel, overrides included (as GET /channels/:id/bots):
+    // the owner and Administrators hold both everywhere, others must see the channel they attach to
+    const access = await checkChannelPermissions(db, channelId, userId, Permissions.ViewChannel | Permissions.ManageBots);
+    if (!access.allowed) return reply.status(access.status!).send({ error: access.error });
 }
 
 export async function botRoutes(app: FastifyInstance) {
@@ -347,6 +355,11 @@ export async function botRoutes(app: FastifyInstance) {
              WHERE bca.bot_id = $1`,
             [botId]
         );
+        // Only channels the caller can see: a private channel's name is not for every ManageBots holder
+        const visible = [];
+        for (const c of channelsResult.rows) {
+            if ((await canViewChannel(db, c.id.trim(), userId, false)).allowed) visible.push(c);
+        }
 
         return reply.status(200).send({
             id: bot.id.trim(),
@@ -356,7 +369,7 @@ export async function botRoutes(app: FastifyInstance) {
             avatarUrl: bot.avatar_url || null,
             actsAsOwner: bot.bot_acts_as_owner !== false,
             canManageTokens,
-            channels: channelsResult.rows.map((c: any) => ({
+            channels: visible.map((c: any) => ({
                 id: c.id.trim(),
                 canDirect: c.can_direct === true,
                 name: c.name,

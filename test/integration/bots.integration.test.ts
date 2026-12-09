@@ -1,4 +1,6 @@
-import { setupTestApp, authedUser, createServer, cleanDatabase } from '../helpers';
+import { setupTestApp, authedUser, createServer, cleanDatabase, joinViaInvite } from '../helpers';
+import { Permissions } from '../../src/permissions';
+import { generateUlid } from '../../src/utils/ulid';
 import { generateBotToken, parseBotToken } from '../../src/auth/bot-tokens';
 
 /**
@@ -1031,5 +1033,74 @@ describe('Bot integration', () => {
             // Clean up
             await getRedis().del(realCacheKey);
         });
+    });
+});
+
+// ─── Bot channel assignment needs view of the channel ───
+describe('Bot channel access needs ViewChannel', () => {
+    let owner: Awaited<ReturnType<typeof authedUser>>;
+    let manager: typeof owner;
+    let serverId: string;
+    let publicId: string;
+    let privateId: string;
+    let botId: string;
+    const bot = (id: string) => `/channels/${id}/bots/${botId}`;
+
+    beforeAll(async () => {
+        owner = await authedUser(ctx.request, 'cvowner');
+        manager = await authedUser(ctx.request, 'cvmanager');
+        const s = await createServer(ctx.request, owner.auth, 'Channel view');
+        serverId = s.serverId;
+        publicId = s.generalChannelId;
+        await joinViaInvite(ctx.request, owner.auth, manager.auth, serverId);
+        // ManageBots through a role of its own; the private channel hides from @everyone
+        const roleId = generateUlid();
+        await ctx.db.query('INSERT INTO roles (id, server_id, name, permissions) VALUES ($1,$2,$3,$4)',
+            [roleId, serverId, 'Bot managers', (Permissions.ManageBots | Permissions.ViewChannel).toString()]);
+        await ctx.db.query('INSERT INTO member_roles (server_id, user_id, role_id) VALUES ($1,$2,$3)', [serverId, manager.userId, roleId]);
+        privateId = generateUlid();
+        await ctx.db.query(`INSERT INTO channels (id, channel_type, server_id, name) VALUES ($1, 3, $2, 'secret-room')`, [privateId, serverId]);
+        for (const rid of [s.everyoneRoleId, roleId]) {
+            await ctx.db.query('INSERT INTO channel_role_overrides (channel_id, role_id, allow, deny) VALUES ($1,$2,0,$3)',
+                [privateId, rid, Permissions.ViewChannel.toString()]);
+        }
+        const created = await ctx.request.post(`/servers/${serverId}/bots`).set(manager.auth).send({ username: 'cvbot' });
+        expect(created.status).toBe(201);
+        botId = created.body.id;
+    });
+
+    test('a ManageBots member who cannot view a private channel cannot attach, detach or configure there', async () => {
+        const attach = await ctx.request.post(bot(privateId)).set(manager.auth);
+        expect(attach.status).toBe(403);
+        expect((await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [botId, privateId])).rowCount).toBe(0);
+
+        // Attached by the owner, the member still cannot detach, set direct or change its config
+        expect((await ctx.request.post(bot(privateId)).set(owner.auth)).status).toBe(201);
+        expect((await ctx.request.delete(bot(privateId)).set(manager.auth)).status).toBe(403);
+        expect((await ctx.request.put(`${bot(privateId)}/direct`).set(manager.auth).send({ canDirect: true })).status).toBe(403);
+        const config = await ctx.request.patch(`/channels/${privateId}/bot-config`).set(manager.auth).send({ maxBotHops: 7 });
+        expect(config.status).toBe(403);
+        expect((await ctx.db.query('SELECT max_bot_hops FROM channels WHERE id = $1', [privateId])).rows[0].max_bot_hops).toBeNull();
+        expect((await ctx.db.query('SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [botId, privateId])).rowCount).toBe(1);
+    });
+
+    test('the bot detail lists only channels the caller can view', async () => {
+        expect((await ctx.request.post(bot(publicId)).set(manager.auth)).status).toBe(201);
+        const asManager = await ctx.request.get(`/servers/${serverId}/bots/${botId}`).set(manager.auth);
+        expect(asManager.status).toBe(200);
+        expect(asManager.body.channels.map((c: any) => c.id)).toEqual([publicId]);
+        expect(JSON.stringify(asManager.body)).not.toContain('secret-room');
+
+        const asOwner = await ctx.request.get(`/servers/${serverId}/bots/${botId}`).set(owner.auth);
+        expect(asOwner.body.channels.map((c: any) => c.id).sort()).toEqual([publicId, privateId].sort());
+    });
+
+    test('the same member manages a channel they can view, and the owner manages every channel', async () => {
+        expect((await ctx.request.patch(`/channels/${publicId}/bot-config`).set(manager.auth).send({ maxBotHops: 5 })).status).toBe(200);
+        expect((await ctx.request.delete(bot(publicId)).set(manager.auth)).status).toBe(200);
+        expect((await ctx.request.post(bot(publicId)).set(manager.auth)).status).toBe(201);
+        expect((await ctx.request.patch(`/channels/${privateId}/bot-config`).set(owner.auth).send({ maxBotHops: 6 })).status).toBe(200);
+        expect((await ctx.request.delete(bot(privateId)).set(owner.auth)).status).toBe(200);
+        expect((await ctx.request.post(bot(privateId)).set(owner.auth)).status).toBe(201);
     });
 });
