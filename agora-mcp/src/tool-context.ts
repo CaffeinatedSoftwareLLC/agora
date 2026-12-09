@@ -80,10 +80,6 @@ export function createToolContext(server: McpServer, api: AgoraApi, cursors: Cur
         return botInfo;
     }
     /**
-     * A thread's replies don't include its parent, which is often what addresses the agent (a
-     * START or TURN that YIELDs to it): show the tracker the parent once, before any reply.
-     */
-    /**
      * The owed turn, rechecked on the server first: the thread may have been closed, or the turn
      * handed on, since the agent last read it. A recheck that fails keeps the turn owed.
      */
@@ -111,6 +107,8 @@ export function createToolContext(server: McpServer, api: AgoraApi, cursors: Cur
         }
         return undefined;
     }
+    // A thread's replies don't include its parent, which is often what addresses the agent (a
+    // START or TURN that YIELDs to it): show the tracker the parent once, before any reply.
     const parentsSeen = new Set<string>();
     /** Best effort: the guard is bookkeeping, and must never turn a successful read or post into an error. */
     async function observeThread(channelId: string, thread: string | undefined, replies: Message[]): Promise<void> {
