@@ -21,11 +21,11 @@ export function isSecureInstanceUrl(url: URL): boolean {
  * (Agora's own Docker networks use it) but warns once, since the bot token is then sent unencrypted;
  * AGORA_ALLOW_INSECURE_HTTP=1 silences the warning.
  */
-export function checkInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env): URL {
+export function checkInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env, options: { warn?: boolean } = {}): URL {
     let url: URL;
     try { url = new URL(raw); } catch { throw new Error('The Agora instance address is not a valid URL.'); }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The Agora instance address must start with https:// or http://.');
-    if (!isSecureInstanceUrl(url) && env.AGORA_ALLOW_INSECURE_HTTP !== '1' && !warnedInsecure) {
+    if (options.warn !== false && !isSecureInstanceUrl(url) && env.AGORA_ALLOW_INSECURE_HTTP !== '1' && !warnedInsecure) {
         warnedInsecure = true;
         console.error(`agora-mcp: warning: ${url.origin} is plain http, so the bot token is sent unencrypted to ${url.hostname}. Set AGORA_ALLOW_INSECURE_HTTP=1 to silence this warning.`);
     }

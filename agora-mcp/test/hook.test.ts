@@ -833,3 +833,29 @@ describe('Codex owes a turn: long threads, spaced channel names, the deadline (C
         expect((await decideStop(r.input, r.deps))?.reason).toContain('your channel-level chat_wait if you listen on the channel (don\'t start a second wait)');
     });
 });
+
+describe('hardened requests', () => {
+    it('a ".." thread id fails closed without a thread request (Claude Code)', async () => {
+        const run = await setup(transcript(toolUse('chat_wait', { thread: '..' }, { text: 'm' })));
+        expect(await runHook('stop', JSON.stringify(run.input), run.deps)).toBeUndefined();
+        expect(run.calls.filter(c => c.url.includes('/messages/') || c.url.includes('..'))).toEqual([]);
+    });
+
+    it('a ".." thread id fails closed without a thread request (Codex)', async () => {
+        const run = await codexSetup(transcript(codexCall('chat_history', { channel: 'general', thread: '..' }, { text: 'x' })));
+        expect(await runHook('stop', JSON.stringify(run.input), run.deps)).toBeUndefined();
+        expect(run.calls.filter(c => c.url.includes('/messages/') || c.url.includes('..'))).toEqual([]);
+    });
+
+    it('a non-http(s) instance address fails open and prints nothing to stderr', async () => {
+        const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+            const bad = await setup(transcript(toolUse('chat_wait', { thread: THREAD }, { text: 'm' })), { state: { instance: 'ftp://agora.test' } });
+            expect(await runHook('stop', JSON.stringify(bad.input), bad.deps)).toBeUndefined();
+            expect(bad.calls).toEqual([]);
+            const plain = await setup(transcript(toolUse('chat_wait', { thread: THREAD }, { text: 'm' })));
+            expect(await runHook('stop', JSON.stringify(plain.input), plain.deps)).toContain('"decision":"block"');
+            expect(stderr).not.toHaveBeenCalled();
+        } finally { stderr.mockRestore(); }
+    });
+});

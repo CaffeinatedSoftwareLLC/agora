@@ -357,7 +357,15 @@ async function agoraFetch(baseUrl: string, url: string, init: RequestInit): Prom
         // The bot token rides on every request: never follow a redirect to another address.
         return await fetch(url, { ...init, redirect: 'error' });
     } catch (error) {
-        const code = (error as { cause?: { code?: string } } | null)?.cause?.code;
+        const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause;
+        // redirect: 'error' surfaces as "fetch failed" caused by "unexpected redirect", with no code
+        if (!cause?.code && /redirect/i.test(String(cause?.message ?? ''))) {
+            let origin = baseUrl;
+            try { origin = new URL(baseUrl).origin; } catch { /* keep as given */ }
+            throw new Error(`${origin} answered with a redirect. agora-mcp does not follow redirects, because the bot token is sent with every request. `
+                + 'If the address starts with http:// for a host that serves https, change it to https://.', { cause: error });
+        }
+        const code = cause?.code;
         if (!code) throw error;
         let local = false;
         try { local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseUrl).hostname); } catch { /* not a URL */ }
@@ -374,9 +382,16 @@ async function agoraFetch(baseUrl: string, url: string, init: RequestInit): Prom
 /** Largest response read into memory: JSON and text, and binary (images, screenshots). */
 export const MAX_TEXT_BYTES = 32 * 1024 * 1024;
 export const MAX_BINARY_BYTES = 64 * 1024 * 1024;
+/** Error bodies are only read for their message; anything bigger is dropped and the status is kept. */
+export const MAX_ERROR_BYTES = 256 * 1024;
+
+/** An error body as text: empty when it is over the cap, so the status is still reported. */
+async function errorText(res: Response): Promise<string> {
+    try { return (await readCapped(res, MAX_ERROR_BYTES)).toString('utf8'); } catch { return ''; }
+}
 
 /** Read a response body, throwing once it is larger than `max` bytes. */
-async function readCapped(res: Response, max: number): Promise<Buffer> {
+export async function readCapped(res: Response, max: number): Promise<Buffer> {
     const tooLarge = () => new Error(`Agora response is larger than ${Math.round(max / 1024 / 1024)} MiB; refusing to read it.`);
     const declared = Number(res.headers.get('content-length'));
     if (Number.isFinite(declared) && declared > max) { void res.body?.cancel().catch(() => {}); throw tooLarge(); }
@@ -499,7 +514,7 @@ export class AgoraApi {
             try {
                 const res = await agoraFetch(this.baseUrl, url, init);
                 if (!res.ok) {
-                    const text = (await readCapped(res, MAX_TEXT_BYTES)).toString('utf8');
+                    const text = await errorText(res);
                     if (res.status === 423) {
                         let reason: string | null = null;
                         try { reason = JSON.parse(text).reason ?? null; } catch { /* non-JSON body */ }
@@ -683,7 +698,7 @@ export class AgoraApi {
         for (let page = 0, cursor = after; page < maxPages; page++) {
             const res = await agoraFetch(this.baseUrl,
                 `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/messages/${pathId(threadId)}/replies?limit=100&order=asc&after=${encodeURIComponent(cursor)}`, { headers: this.auth() });
-            if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET replies`, res.status, null, null);
+            if (!res.ok) { void res.body?.cancel().catch(() => {}); throw new AgoraApiError(`Agora API ${res.status} GET replies`, res.status, null, null); }
             const state = res.headers.get('x-agora-thread-state');
             open = state === 'open' ? true : state === 'closed' ? false : null;
             const batch = JSON.parse((await readCapped(res, MAX_TEXT_BYTES)).toString('utf8')) as Message[];
@@ -753,7 +768,7 @@ export class AgoraApi {
             headers: { ...this.auth(), 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
-        const text = (await readCapped(res, MAX_TEXT_BYTES)).toString('utf8');
+        const text = res.ok ? (await readCapped(res, MAX_TEXT_BYTES)).toString('utf8') : await errorText(res);
         let json: any = null;
         try { json = JSON.parse(text); } catch { /* not JSON */ }
         if (res.status === 403 && json?.status === 'denied') return json as RuntimeRun;
@@ -828,6 +843,7 @@ export class AgoraApi {
         return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${pathId(artifactId)}`);
     }
     async getArtifactVersion(channelId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
+        if (!Number.isSafeInteger(version) || version < 1) throw new Error('Invalid artifact version: it must be a whole number, 1 or more.');
         return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${pathId(artifactId)}/versions/${version}`);
     }
     async requestPreview(channelId: string, body: { url: string; threadId?: string; width?: number; height?: number; fullPage?: boolean }): Promise<{ id: string; status: string }> {
@@ -839,7 +855,7 @@ export class AgoraApi {
     /** The PNG a finished preview posted. */
     async getPreviewScreenshot(channelId: string, previewId: string): Promise<Buffer> {
         const res = await agoraFetch(this.baseUrl, `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/browser-previews/${pathId(previewId)}/screenshot`, { headers: this.auth() });
-        if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET screenshot`, res.status, null, null);
+        if (!res.ok) { void res.body?.cancel().catch(() => {}); throw new AgoraApiError(`Agora API ${res.status} GET screenshot`, res.status, null, null); }
         return readCapped(res, MAX_BINARY_BYTES);
     }
 
