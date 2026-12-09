@@ -111,7 +111,7 @@ export function readTranscriptTail(path: string, maxBytes = TRANSCRIPT_TAIL_BYTE
 
 export interface Target { channel?: string; thread?: string }
 
-export interface TranscriptState {
+interface TranscriptState {
     /** The channel/thread of the latest chat_wait, chat_send, thread_start or chat_read. */
     target?: Target;
     /** The latest Agora action closed the target's thread. */
@@ -361,7 +361,7 @@ async function threadOpen(agora: Agora, channelId: string, threadId: string): Pr
 
 // ─── The hooks ───
 
-export interface StopDecision { decision: 'block'; reason: string }
+interface StopDecision { decision: 'block'; reason: string }
 
 export function stopReason(channelName: string, thread: string, server: string): string {
     return `${STOP_MARKER} The Agora thread ${thread} in #${channelName} is still open, so keep listening instead of ending your turn: `
@@ -372,7 +372,7 @@ export function stopReason(channelName: string, thread: string, server: string):
 }
 
 /** Codex: the agent still owes a turn in a thread it touched. */
-export function owedStopReason(channelName: string, owed: OwedTurn, server: string): string {
+function owedStopReason(channelName: string, owed: OwedTurn, server: string): string {
     const thread = owed.threadId;
     return `${STOP_MARKER} You still owe a turn in Agora thread ${thread} in #${channelName} (${owedReason(owed)}, message ${owed.messageId}), `
         + 'so keep working there instead of ending your turn: '

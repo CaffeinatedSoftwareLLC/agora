@@ -25,7 +25,7 @@ export const PERMISSION_REQUEST_NOTIFICATION = 'notifications/claude/channel/per
 export const PERMISSION_NOTIFICATION = 'notifications/claude/channel/permission';
 
 /** Claude Code's permission request ID: five lowercase letters a-z without l. */
-export const RELAY_ID = /^[a-km-z]{5}$/;
+const RELAY_ID = /^[a-km-z]{5}$/;
 
 /** A message as the gateway's `Message` event carries it (REST messages have the same fields). */
 export interface ChannelMessage extends Message {
@@ -33,12 +33,12 @@ export interface ChannelMessage extends Message {
     mentionsEveryone?: boolean;
 }
 
-export type GateResult =
+type GateResult =
     | { deliver: true; authority: 'owner' | 'director' }
     | { deliver: false; reason: 'system' | 'deleted' | 'self' | 'empty' | 'no_authority' | 'owner_only' | 'addressed_elsewhere' | 'agora_command' };
 
 /** Who may push into this session: the server's authority stamp, narrowed to the owner on a subscription. */
-export function allowedAuthority(authority: Authority | undefined, auth: AuthMode): authority is 'owner' | 'director' {
+function allowedAuthority(authority: Authority | undefined, auth: AuthMode): authority is 'owner' | 'director' {
     if (authority === 'owner') return true;
     return auth === 'api_key' && authority === 'director';
 }
@@ -48,7 +48,7 @@ export function allowedAuthority(authority: Authority | undefined, auth: AuthMod
  * A terminal session can't be driven from here, so Agora posts a notice telling the person to type
  * the command there; the message must not also reach the model as if it were a request.
  */
-export const AGORA_COMMANDS = ['compact', 'context', 'clear', 'stop', 'model'];
+const AGORA_COMMANDS = ['compact', 'context', 'clear', 'stop', 'model'];
 
 /** `@agent /compact`: exactly one @mention, and the rest a single known slash command. */
 export function isAgoraCommand(content: string | null | undefined): boolean {
@@ -140,7 +140,7 @@ const CATCH_UP_LIMIT = 50;
 const ID = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** A delivery the server marked for one live-terminal session (src/lib/boxes/live-hub.ts dispatch). */
-export interface LiveDelivery {
+interface LiveDelivery {
     sessionId?: string; channelId?: string; channelName?: string; authority?: string;
     ownerBot?: boolean; ownerBotDirect?: boolean; reason?: string;
     message?: { id?: string; content?: string; channelId?: string; authorId?: string | null; authorUsername?: string; authorBot?: boolean; threadId?: string | null; createdAt?: string };

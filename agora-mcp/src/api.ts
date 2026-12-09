@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { checkInstanceUrl } from './config.js';
 
-export interface UploadedFile { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; url: string }
+interface UploadedFile { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; url: string }
 
 export interface BotInfo {
     id: string;
@@ -25,7 +25,7 @@ export interface Director {
     authority: 'owner' | 'director';
 }
 
-export interface AgentCommand {
+interface AgentCommand {
     command: 'start' | 'end' | 'sessions' | 'resume' | 'lurk';
     lurkMode?: 'quiet' | 'balanced' | 'vocal' | null;
     profile?: string;
@@ -96,12 +96,12 @@ export interface Receipt {
     createdAt: string; updatedAt: string;
 }
 
-export interface SubtaskRequest {
+interface SubtaskRequest {
     parentSessionId: string; title: string; brief: string;
     profile?: string; reportThreadId?: string; tokenBudget?: number; client_key?: string;
 }
 
-export interface AgentCommandResult {
+interface AgentCommandResult {
     action?: 'started' | 'resumed' | 'kept' | 'ended' | 'lurk_updated';
     session?: AgentSession;
     sessions?: AgentSession[];
@@ -115,7 +115,7 @@ export interface HandoffOffer {
     reservationIds: string[]; transferredIds: string[]; paths: string[];
     status: 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled'; reason: string | null; expiresAt: string;
 }
-export interface FileReservation {
+interface FileReservation {
     id: string; serverId: string; workspaceId: string; sessionId: string; channelId: string;
     holder: string; threadId: string | null; paths: string[]; reason: string | null; expiresAt: string;
 }
@@ -199,7 +199,7 @@ export interface ThreadSummary {
     newerRequestId?: string | null;
 }
 
-export type ThreadCloseReason = 'done' | 'blocked' | 'cancelled' | 'superseded';
+type ThreadCloseReason = 'done' | 'blocked' | 'cancelled' | 'superseded';
 
 export interface ThreadWaiting { on: string; for: string | null; since: string; messageId: string }
 
@@ -315,7 +315,7 @@ export interface ThreadCursor {
 
 /** A non-2xx answer from Agora. `code` is the JSON body's `error`, when there is one. */
 /** What agent_status sends (POST /bots/@me/terminal-sessions/status). */
-export interface AgentStatusReport {
+interface AgentStatusReport {
     contextPercent?: number;
     usagePercent?: number;
     usageLabel?: string;

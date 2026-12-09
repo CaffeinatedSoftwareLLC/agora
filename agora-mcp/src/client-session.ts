@@ -35,7 +35,7 @@ export const CLIENT_INFO_META = 'io.modelcontextprotocol/clientInfo';
  */
 const NOT_A_START = new Set(['initialize', 'ping', 'server/discover']);
 
-export interface ClientSessionOptions {
+interface ClientSessionOptions {
     /** The clientInfo name from `initialize`, if the client sent one (`server.getClientVersion()?.name`). */
     initializeName: () => unknown;
     /** `--client` / `AGORA_CLIENT`; already validated with `configuredClientName`. */
