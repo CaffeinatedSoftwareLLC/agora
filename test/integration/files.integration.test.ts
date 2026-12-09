@@ -682,3 +682,25 @@ describe('File download liveness for people', () => {
         expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(200);
     });
 });
+
+describe('Inline files are sandboxed', () => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const send = async (name: string, bytes: Buffer) => {
+        const up = await ctx.request.post('/files/upload').set(owner.auth).field('channel_id', channelId).attach('file', bytes, name);
+        expect(up.status, JSON.stringify(up.body)).toBe(201);
+        return ctx.request.get(`/files/${up.body.id}`).set(owner.auth);
+    };
+
+    test('an inline image carries Content-Security-Policy: sandbox', async () => {
+        const res = await send('dot.png', png);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-disposition']).toMatch(/^inline/);
+        expect(res.headers['content-security-policy']).toBe('sandbox');
+    });
+
+    test('a download (attachment) does not need the policy', async () => {
+        const res = await send('note.txt', Buffer.from('plain'));
+        expect(res.headers['content-disposition']).toMatch(/^attachment/);
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
+    });
+});

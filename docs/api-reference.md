@@ -963,6 +963,7 @@ Download a file. The API decrypts it and sends the original bytes.
 | `Content-Disposition` | `inline` for images, audio, MP4/WebM video and PDF; `attachment` for everything else |
 | `Cache-Control` | `private, max-age=3600` |
 | `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `sandbox`, on inline responses only |
 
 **Errors:** `403` no access to the channel · `404` unknown, deleted or expired file, a file whose message was deleted, a file not yet attached that belongs to someone else, or its stored data is missing.
 

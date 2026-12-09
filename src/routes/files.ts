@@ -294,6 +294,10 @@ export async function fileRoutes(app: FastifyInstance) {
         const asciiName = filename.replace(/[^\x20-\x7E]/g, '_').replace(/[\\"/]/g, '_');
         const utf8Name = encodeRfc5987(filename);
 
+        // Shown in the browser, not downloaded: a sandbox keeps a PDF (or anything else opened in a tab)
+        // from running with Agora's origin. Images, audio and video in <img>/<audio>/<video> are unaffected.
+        if (disposition === 'inline') reply.header('Content-Security-Policy', 'sandbox');
+
         return reply
             .header('Content-Type', mime)
             .header('Content-Disposition', `${disposition}; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`)
