@@ -32,7 +32,28 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Anything that can chain, redirect or substitute (including Windows cmd.exe %VAR%, ^, !): only a bare `Bash` rule allows these
 const SHELL_SYNTAX = /[;&|<>`$(){}%^!\r\n]/;
 const SHELLS = /^(?:ba|z|da)?sh$|^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
-const UNSAFE_GIT_READONLY_ARG = /^(?:--output(?:=.*)?|--no-index|--ext-diff|--textconv|--exec-path(?:=.*)?|--upload-pack(?:=.*)?|--git-dir(?:=.*)?|--work-tree(?:=.*)?|--config-env(?:=.*)?|-c)$/;
+// Options the read-only `git status|diff|log|show` rules accept. Any other word starting with `-` is refused. A block list
+// missed what the shell hides: `--out"put"=/x` reaches git as `--output=/x`. Exact words only: git 2.52 does not abbreviate
+// diff/log/show options, but status abbreviates its own.
+const GIT_RO_DIFF_FLAGS = /^(?:--(?:stat|shortstat|numstat|dirstat|name-only|name-status|summary|raw|patch|no-patch|oneline|abbrev-commit|no-abbrev-commit|no-abbrev|full-index|graph|decorate|no-decorate|color|no-color|cached|staged|minimal|patience|histogram|find-renames|no-renames|ignore-all-space|ignore-space-change|ignore-space-at-eol|ignore-blank-lines|patch-with-stat|compact-summary|check|first-parent|no-merges|merges|all|branches|tags|remotes|follow|reverse|relative-date|topo-order|date-order|left-right|cherry|root|full-diff)|--(?:stat|abbrev|color|date|pretty|format|diff-filter|since|until|after|before|author|committer|grep|max-count|skip|unified|find-renames|dirstat|decorate|relative|diff-algorithm|word-diff|ignore-submodules|encoding)=\S*|-[pswbi]|-[Mn]?\d+%?|-M|-U\d+|-n|-[SG][^-\s]\S*)$/;
+const GIT_RO_STATUS_FLAGS = /^(?:--(?:short|branch|long|verbose|porcelain|show-stash|no-renames|renames|ahead-behind|no-ahead-behind|ignored|untracked-files|ignore-submodules)|--(?:porcelain|ignored|untracked-files|ignore-submodules|find-renames)=[A-Za-z0-9]+|-[sbvz]|-u(?:no|normal|all)?)$/;
+
+/** Whether the arguments after `git <sub>` stay inside the flags a read-only claim allows. */
+export function gitReadonlyArgsSafe(sub: string, args: string[]): boolean {
+    const allow = sub === 'status' ? GIT_RO_STATUS_FLAGS : GIT_RO_DIFF_FLAGS;
+    let paths = false;
+    for (let i = 0; i < args.length; i++) {
+        const w = args[i];
+        // The shell removes quotes and backslashes before git sees the word, so they can hide an option
+        if (/['"]/.test(w) || w.startsWith('\\') || (w.startsWith('-') && w.includes('\\'))) return false;
+        if (paths || !w.startsWith('-')) continue;
+        if (w === '--') { paths = true; continue; }
+        if (!allow.test(w)) return false;
+        // `-n` takes its number as the next word
+        if (w === '-n') { if (!/^\d+$/.test(args[i + 1] ?? '')) return false; i++; }
+    }
+    return true;
+}
 const GIT_META_SEGMENT = /^(?:\.git(?:[ .~]|$)|git~[0-9]+$)/i;
 
 /** The command line of an execute call, unwrapping `["bash", "-lc", "<script>"]`. */
@@ -111,7 +132,7 @@ export function allowedCall(call: ToolCallInfo, rules: ReadonlySet<string>): boo
             const m = /^([A-Za-z][A-Za-z0-9_]*)\((.+?)(:\*)?\)$/.exec(r);
             if (!m || m[1] !== bare) continue;
             if (m[3] ? normalized === m[2] || normalized.startsWith(`${m[2]} `) : normalized === m[2]) {
-                if (/^git (?:status|diff|log|show)$/.test(m[2]) && words.slice(2).some(w => UNSAFE_GIT_READONLY_ARG.test(w))) {
+                if (/^git (?:status|diff|log|show)$/.test(m[2]) && !gitReadonlyArgsSafe(m[2].slice(4), words.slice(2))) {
                     return false;
                 }
                 return true;
