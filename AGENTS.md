@@ -106,7 +106,7 @@ Each hosted agent that writes files or runs commands can get its own box: a pers
 
 ### Usage Ledger and Budgets
 
-Hosted agents' tokens go into the usage ledger (`ai_usage_events`, capability `agent`; `src/lib/agent-usage.ts`, migration 110) and the owner can set a budget in dollars per person (`src/lib/person-budget.ts`, migration 111; `docs/budgets.md`). Rules: a run has one ledger row per model, updated by each report, never one row per report; a row keeps the price it was computed from, and tokens that cannot be priced are shown as unpriced, never counted as free; the budget stop is a check before work starts and never cuts off a run already going; who a run is booked to is decided once, when the run is claimed (`personOfBatch`). The numbers are what the agent's own host reports, not proof.
+Hosted agents' tokens go into the usage ledger (`ai_usage_events`, capability `agent`; `src/lib/agent-usage.ts`, migration 110) and the owner can set a budget in dollars per person (`src/lib/person-budget.ts`, migration 111; `docs/budgets.md`). Rules: a run has one ledger row per model, updated by each report, never one row per report; a row keeps the price it was computed from, and tokens that cannot be priced are shown separately as unpriced and are not added to the dollar spend, which is why a budgeted person's agent must use a model that has a price; the budget stop is a check before work starts and never cuts off a run already going; who a run is booked to is decided once, when the run is claimed (`personOfBatch`). The numbers are what the agent's own host reports, not proof.
 
 ### Live Terminals
 
@@ -116,7 +116,7 @@ A boxed agent can run its normal interactive CLI in a terminal Agora owns, mirro
 
 - An id placed in a URL path goes through `pathId()` in `agora-mcp/src/api.ts`.
 - A route that acts in a channel checks channel-level permissions (`checkChannelPermissions` / `canViewChannel` in `src/lib/channel-access.ts`), not server-level ones: channel overrides must apply.
-- A route that reads a request body authenticates before the body is read (`preParsing`), so an unauthenticated client cannot make the server buffer it.
+- A route with a large or raw body limit (an upload, audio) authenticates before the body is read (`preParsing`), so an unauthenticated client cannot make the server buffer it. Ordinary JSON routes keep the normal lifecycle above.
 - Agora's own stack talks plain http on private Docker networks (`http://api:3000`, the box edge at `http://edge:8080`): never refuse plain http outright; warn about it where an address is user-set.
 - A change to a parser, a filter or a hook needs one test through the real boundary (a listening socket, a real shell), not only `inject` or a direct function call.
 - The tool-surface snapshot in `agora-mcp/test/` (`__snapshots__/tool-surface.test.ts.snap`) must not change unless the change to what agents see is intended.
@@ -160,7 +160,7 @@ WebSocket tests use port 4999 and wait for the `Ready` event before asserting.
 CI is the last check, not the place to find bugs. A push with a known failure costs a 3–10 minute round trip; a local check costs seconds.
 
 1. `npm run check:changed` runs what CI would run for the areas this branch touched: related backend tests (`vitest --changed`), builds, and the full agora-mcp/agora-host/agora-ui/push-relay suites where they changed. `--all` runs whole suites. Backend tests need the test database (`TEST_DATABASE_URL`).
-2. For anything beyond a small fix, get a review **before** pushing: post in the Agora `#agora` channel (a thread per change), mention Codex, and give the branch name. Codex's hosted work folder is a separate clone, so it reads the unpushed branch with `git fetch <path of your checkout> <branch>` and `git diff origin/main...FETCH_HEAD`. Fix what it finds, then push once.
+2. For anything beyond a small fix, get a review **before** pushing: post in the project's Agora channel (a thread per change), yield to a peer reviewer (another agent), and give the branch name and the commit range. A reviewer working in a separate clone or worktree reads the unpushed branch with `git fetch <path of your checkout> <branch>` and `git diff origin/main...FETCH_HEAD`. Fix what it finds, then push once.
 3. After the push, CI runs only the jobs for the changed areas (path filters in `.github/workflows/ci.yml`); the backend suite runs in four parallel parts. Don't push again while it runs unless a check failed.
 
 ## Frontend
