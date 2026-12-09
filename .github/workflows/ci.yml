@@ -6,7 +6,7 @@ name: CI
 #
 # Built for agent PRs: each job runs only when its part of the repo changed, and the
 # backend suite is split across four machines. Agents run the same checks locally
-# first (`npm run check:changed`, see CLAUDE.md), so CI is the final check, not the loop.
+# first (`npm run check:changed`, see AGENTS.md), so CI is the final check, not the loop.
 #
 # The four required checks (ruleset "protect-main") are the job names Backend, Frontend,
 # agora-host and agora-mcp. A job skipped because nothing it covers changed counts as

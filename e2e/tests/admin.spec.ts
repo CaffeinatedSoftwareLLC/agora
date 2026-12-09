@@ -233,7 +233,7 @@ test.describe('instance admin', () => {
     });
 
     test('[ID-06.storage-authority] the admin max size is the only cap: under a 3 MB limit a 2 MB file is accepted', async ({ seed }) => {
-        // CLAUDE.md: "All file limits ... are admin-configurable via instance_settings, no hardcoded
+        // AGENTS.md: "All file limits ... are admin-configurable via instance_settings, no hardcoded
         // caps anywhere else." A 2 MB file under a 3 MB setting must be stored. Fails until #157
         // (@fastify/multipart's 1 MiB default fileSize refuses it first).
         const { owner } = apis(seed);
