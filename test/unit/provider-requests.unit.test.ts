@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openaiAdapter } from '../../src/ai/adapters/openai';
 import { anthropicAdapter } from '../../src/ai/adapters/anthropic';
 import { geminiAdapter } from '../../src/ai/adapters/gemini';
+import { apiError } from '../../src/ai/adapters/sse';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const adapters = [openaiAdapter, anthropicAdapter, geminiAdapter];
@@ -111,5 +112,30 @@ describe.each(adapters)('$id connection-test deadline', adapter => {
         expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].signal).toBe(signal);
         expect(deadline).not.toHaveBeenCalled();
         expect(cb.onError).not.toHaveBeenCalled();
+    });
+});
+
+describe('apiError: what a provider error says', () => {
+    const KEY = 'sk-live-5ecret-key-0123456789';
+    const err = (body: string, status = 401) => apiError('OpenAI', new Response(body, { status }));
+
+    it('keeps the status and the message of a JSON error body, capped', async () => {
+        expect(await err(JSON.stringify({ error: { message: 'Invalid model' } }), 400)).toBe('OpenAI API 400: Invalid model');
+        expect(await err(JSON.stringify({ message: 'Slow down' }), 429)).toBe('OpenAI API 429: Slow down');
+        expect(await err(JSON.stringify({ error: 'quota' }), 429)).toBe('OpenAI API 429: quota');
+        const long = await err(JSON.stringify({ error: { message: 'x'.repeat(1000) } }), 500);
+        expect(long).toBe(`OpenAI API 500: ${'x'.repeat(300)}…`);
+    });
+
+    it('does not echo an HTML, plain-text or field-less JSON body, only the status', async () => {
+        const hidden = 'OpenAI API 502 (response body not shown)';
+        expect(await err('<html><body>internal admin console</body></html>', 502)).toBe(hidden);
+        expect(await err('Welcome to internal-service v1.2 at 10.0.0.5', 502)).toBe(hidden);
+        expect(await err(JSON.stringify({ secrets: 'internal data' }), 502)).toBe(hidden);
+        expect(await err('', 502)).toBe(hidden);
+    });
+
+    it('a key in a plain-text body never appears', async () => {
+        expect(await err(`Unauthorized: ${KEY}`)).not.toContain(KEY);
     });
 });
