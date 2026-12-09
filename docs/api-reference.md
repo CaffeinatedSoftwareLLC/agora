@@ -860,7 +860,7 @@ The `preview` contains up to 2 most recent replies (via LATERAL join). `canClose
 
 ### PATCH /channels/:id/messages/:msgId/thread
 
-Close or reopen a thread. Requires the message author, ManageMessages permission, or Administrator.
+Close or reopen a thread. Requires the message author, ManageMessages permission in the channel (after its overrides), or Administrator.
 
 **Auth:** Required
 
