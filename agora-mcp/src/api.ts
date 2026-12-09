@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { checkInstanceUrl } from './config.js';
 
 export interface UploadedFile { id: string; name: string; mime: string; size: number; width: number | null; height: number | null; url: string }
 
@@ -353,9 +354,18 @@ const NAME_CODES = new Set(['ERR_TLS_CERT_ALTNAME_INVALID', 'HOSTNAME_MISMATCH']
  */
 async function agoraFetch(baseUrl: string, url: string, init: RequestInit): Promise<Response> {
     try {
-        return await fetch(url, init);
+        // The bot token rides on every request: never follow a redirect to another address.
+        return await fetch(url, { ...init, redirect: 'error' });
     } catch (error) {
-        const code = (error as { cause?: { code?: string } } | null)?.cause?.code;
+        const cause = (error as { cause?: { code?: string; message?: string } } | null)?.cause;
+        // redirect: 'error' surfaces as "fetch failed" caused by "unexpected redirect", with no code
+        if (!cause?.code && /redirect/i.test(String(cause?.message ?? ''))) {
+            let origin = baseUrl;
+            try { origin = new URL(baseUrl).origin; } catch { /* keep as given */ }
+            throw new Error(`${origin} answered with a redirect. agora-mcp does not follow redirects, because the bot token is sent with every request. `
+                + 'If the address starts with http:// for a host that serves https, change it to https://.', { cause: error });
+        }
+        const code = cause?.code;
         if (!code) throw error;
         let local = false;
         try { local = ['localhost', '127.0.0.1', '[::1]'].includes(new URL(baseUrl).hostname); } catch { /* not a URL */ }
@@ -367,6 +377,51 @@ async function agoraFetch(baseUrl: string, url: string, init: RequestInit): Prom
         else fix = 'Give the instance a certificate from a public CA, or trust its CA with NODE_EXTRA_CA_CERTS=<path to CA cert>.';
         throw new Error(`Node does not trust the TLS certificate of ${baseUrl} (${code}). ${fix}`, { cause: error });
     }
+}
+
+/** Largest response read into memory: JSON and text, and binary (images, screenshots). */
+export const MAX_TEXT_BYTES = 32 * 1024 * 1024;
+export const MAX_BINARY_BYTES = 64 * 1024 * 1024;
+/** Error bodies are only read for their message; anything bigger is dropped and the status is kept. */
+export const MAX_ERROR_BYTES = 256 * 1024;
+
+/** An error body as text: empty when it is over the cap, so the status is still reported. */
+async function errorText(res: Response): Promise<string> {
+    try { return (await readCapped(res, MAX_ERROR_BYTES)).toString('utf8'); } catch { return ''; }
+}
+
+/** Read a response body, throwing once it is larger than `max` bytes. */
+export async function readCapped(res: Response, max: number): Promise<Buffer> {
+    const tooLarge = () => new Error(`Agora response is larger than ${Math.round(max / 1024 / 1024)} MiB; refusing to read it.`);
+    const declared = Number(res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > max) { void res.body?.cancel().catch(() => {}); throw tooLarge(); }
+    if (!res.body) {
+        const all = Buffer.from(await res.arrayBuffer());
+        if (all.length > max) throw tooLarge();
+        return all;
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > max) { void reader.cancel().catch(() => {}); throw tooLarge(); }
+        chunks.push(value);
+    }
+    return Buffer.concat(chunks);
+}
+
+/**
+ * An id placed in a request path. Agora ids are ULIDs; anything with a slash, a dot-segment or other
+ * odd characters could turn `/files/<id>/text` into a different route, so it is refused before any request.
+ */
+export function pathId(id: string): string {
+    if (typeof id !== 'string' || !/^[0-9A-Za-z_-]+$/.test(id)) {
+        throw new Error('Invalid id: ids may only contain letters, digits, "-" and "_".');
+    }
+    return id;
 }
 
 function retryDelay(header: string | null, attempt: number): number {
@@ -395,6 +450,7 @@ export class AgoraApi {
     private client: () => string | null = () => null;
 
     constructor(baseUrl: string, token: string) {
+        checkInstanceUrl(baseUrl);
         this.baseUrl = baseUrl.replace(/\/+$/, '');
         this.token = token;
     }
@@ -431,6 +487,7 @@ export class AgoraApi {
         body?: unknown,
         headers?: Record<string, string>,
         multipart?: { stream: Readable; boundary: string; length: number },
+        maxBytes = MAX_TEXT_BYTES,
     ): Promise<T> {
         const url = `${this.baseUrl}${path}`;
         // Serialize once: a retry must carry exactly the original idempotency identity/content.
@@ -457,7 +514,7 @@ export class AgoraApi {
             try {
                 const res = await agoraFetch(this.baseUrl, url, init);
                 if (!res.ok) {
-                    const text = await res.text();
+                    const text = await errorText(res);
                     if (res.status === 423) {
                         let reason: string | null = null;
                         try { reason = JSON.parse(text).reason ?? null; } catch { /* non-JSON body */ }
@@ -473,7 +530,7 @@ export class AgoraApi {
                         typeof json?.error === 'string' ? json.error : null, json);
                 }
                 const contentType = res.headers.get('content-type');
-                if (contentType?.includes('application/json')) return await res.json() as T;
+                if (contentType?.includes('application/json')) return JSON.parse((await readCapped(res, maxBytes)).toString('utf8')) as T;
                 return undefined as T;
             } catch (error) {
                 if (init.signal?.aborted) throw lastError ?? error;
@@ -543,10 +600,10 @@ export class AgoraApi {
         return this.request('POST', `/channels/${encodeURIComponent(channelId)}/tasks`, body);
     }
     async updateTask(channelId: string, taskId: string, body: { title?: string; description?: string; status?: TaskCard['status']; profile?: string | null }): Promise<{ card: TaskCard }> {
-        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/tasks/${encodeURIComponent(taskId)}`, body);
+        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/tasks/${pathId(taskId)}`, body);
     }
     async startTask(channelId: string, taskId: string): Promise<{ action: string; card: TaskCard }> {
-        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/tasks/${encodeURIComponent(taskId)}/start`);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/tasks/${pathId(taskId)}/start`);
     }
     async startSubtask(channelId: string, body: SubtaskRequest): Promise<{ action: string; session: AgentSession }> {
         return this.request('POST', `/channels/${encodeURIComponent(channelId)}/subtasks`, body);
@@ -558,11 +615,11 @@ export class AgoraApi {
         if (!opts.threadId && opts.since) query.set('since', opts.since);
         if (!opts.threadId && opts.limit) query.set('limit', String(opts.limit));
         const qs = query.toString();
-        const path = opts.threadId ? `/channels/${encodeURIComponent(channelId)}/threads/${encodeURIComponent(opts.threadId)}/receipts` : `/channels/${encodeURIComponent(channelId)}/receipts`;
+        const path = opts.threadId ? `/channels/${encodeURIComponent(channelId)}/threads/${pathId(opts.threadId)}/receipts` : `/channels/${encodeURIComponent(channelId)}/receipts`;
         return this.request('GET', `${path}${qs ? `?${qs}` : ''}`);
     }
     async attachReceiptEvidence(channelId: string, receiptId: string, body: { sha?: string; paths?: string[]; tested?: boolean; note?: string }): Promise<{ receipt: Receipt }> {
-        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/receipts/${encodeURIComponent(receiptId)}/attach`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/receipts/${pathId(receiptId)}/attach`, body);
     }
     /** agent_status (#230): context and usage-window use, stored on this bot's live terminal sessions. */
     async reportStatus(body: AgentStatusReport): Promise<{ sessions: string[]; warned: boolean }> {
@@ -583,7 +640,7 @@ export class AgoraApi {
     }
     async handoffAnswer(channelId: string, offerId: string, body: { action: 'accept' | 'decline' | 'cancel'; reason?: string }):
         Promise<{ offer: HandoffOffer; alreadyAccepted?: boolean; transferred?: string[]; skipped?: string[] }> {
-        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/handoffs/${encodeURIComponent(offerId)}`, body);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/handoffs/${pathId(offerId)}`, body);
     }
 
     async getCursors(): Promise<Cursor[]> {
@@ -626,7 +683,7 @@ export class AgoraApi {
         if (opts?.limit) params.set('limit', String(opts.limit));
         if (opts?.after) params.set('after', opts.after);
         const qs = params.toString();
-        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/messages/${pathId(threadId)}/replies${qs ? `?${qs}` : ''}`);
     }
 
     /**
@@ -640,11 +697,11 @@ export class AgoraApi {
         let truncated = false;
         for (let page = 0, cursor = after; page < maxPages; page++) {
             const res = await agoraFetch(this.baseUrl,
-                `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies?limit=100&order=asc&after=${encodeURIComponent(cursor)}`, { headers: this.auth() });
-            if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET replies`, res.status, null, null);
+                `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/messages/${pathId(threadId)}/replies?limit=100&order=asc&after=${encodeURIComponent(cursor)}`, { headers: this.auth() });
+            if (!res.ok) { void res.body?.cancel().catch(() => {}); throw new AgoraApiError(`Agora API ${res.status} GET replies`, res.status, null, null); }
             const state = res.headers.get('x-agora-thread-state');
             open = state === 'open' ? true : state === 'closed' ? false : null;
-            const batch = await res.json() as Message[];
+            const batch = JSON.parse((await readCapped(res, MAX_TEXT_BYTES)).toString('utf8')) as Message[];
             replies.push(...batch);
             if (batch.length < 100) break;
             cursor = batch[batch.length - 1].id;
@@ -663,7 +720,7 @@ export class AgoraApi {
         const headers: Record<string, string> = {};
         if (idempotencyKey) headers['idempotency-key'] = idempotencyKey;
         const body = clientKey ? { content, client_key: clientKey } : { content };
-        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/replies`, body, headers);
+        return this.request('POST', `/channels/${encodeURIComponent(channelId)}/messages/${pathId(threadId)}/replies`, body, headers);
     }
 
     /** Open threads in a channel, most recently active first. */
@@ -685,7 +742,7 @@ export class AgoraApi {
         closed: boolean,
         opts?: { reason?: ThreadCloseReason; successor?: string },
     ): Promise<{ id: string; threadClosedAt: string | null; closeReason?: ThreadCloseReason | null; successorId?: string | null }> {
-        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(threadId)}/thread`, {
+        return this.request('PATCH', `/channels/${encodeURIComponent(channelId)}/messages/${pathId(threadId)}/thread`, {
             closed,
             ...(opts?.reason ? { reason: opts.reason } : {}),
             ...(opts?.successor ? { successor: opts.successor } : {}),
@@ -700,7 +757,7 @@ export class AgoraApi {
         threadId: string,
         lastReadId: string,
     ): Promise<{ threadId: string; channelId: string; lastReadId: string }> {
-        return this.request('PUT', `/bots/@me/thread-cursors/${encodeURIComponent(threadId)}`, { lastReadId });
+        return this.request('PUT', `/bots/@me/thread-cursors/${pathId(threadId)}`, { lastReadId });
     }
 
     /** Submit code to the sandboxed runtime. Denied runs come back as 403 with the run body. */
@@ -711,7 +768,7 @@ export class AgoraApi {
             headers: { ...this.auth(), 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
         });
-        const text = await res.text();
+        const text = res.ok ? (await readCapped(res, MAX_TEXT_BYTES)).toString('utf8') : await errorText(res);
         let json: any = null;
         try { json = JSON.parse(text); } catch { /* not JSON */ }
         if (res.status === 403 && json?.status === 'denied') return json as RuntimeRun;
@@ -736,12 +793,12 @@ export class AgoraApi {
         if (opts.offset) params.set('offset', String(opts.offset));
         if (opts.limit) params.set('limit', String(opts.limit));
         const qs = params.toString();
-        return this.request('GET', `/files/${encodeURIComponent(fileId)}/text${qs ? `?${qs}` : ''}`);
+        return this.request('GET', `/files/${pathId(fileId)}/text${qs ? `?${qs}` : ''}`);
     }
 
     /** An image file (PNG, JPEG, GIF, WebP), scaled down by the server to fit a model. */
     async readFileImage(fileId: string): Promise<FileImage> {
-        return this.request('GET', `/files/${encodeURIComponent(fileId)}/image`);
+        return this.request('GET', `/files/${pathId(fileId)}/image`, undefined, undefined, undefined, MAX_BINARY_BYTES);
     }
 
     /** Claude Code Channel: post a Claude Code permission prompt as an owner-only approval card. */
@@ -750,7 +807,7 @@ export class AgoraApi {
     }
 
     async getPermissionRelay(channelId: string, requestId: string): Promise<{ id: string; relayId: string; status: string }> {
-        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/permission-relays/${encodeURIComponent(requestId)}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/permission-relays/${pathId(requestId)}`);
     }
 
     /** Stream multipart bytes without loading an admin-sized file into memory. Never retry a blob upload. */
@@ -768,7 +825,7 @@ export class AgoraApi {
 
     async postFile(channelId: string, fileId: string, content: string | undefined, opts: { threadId?: string; idempotencyKey: string }): Promise<Message & { replayed?: boolean }> {
         const path = opts.threadId
-            ? `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(opts.threadId)}/replies`
+            ? `/channels/${encodeURIComponent(channelId)}/messages/${pathId(opts.threadId)}/replies`
             : `/channels/${encodeURIComponent(channelId)}/messages`;
         return this.request('POST', path, { ...(content ? { content } : {}), attachments: [fileId] }, { 'Idempotency-Key': opts.idempotencyKey });
     }
@@ -778,30 +835,31 @@ export class AgoraApi {
         opts: { threadId?: string; clientKey?: string; idempotencyKey?: string } = {}): Promise<Message> {
         const headers: Record<string, string> = opts.idempotencyKey ? { 'idempotency-key': opts.idempotencyKey } : {};
         const path = opts.threadId
-            ? `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(opts.threadId)}/replies`
+            ? `/channels/${encodeURIComponent(channelId)}/messages/${pathId(opts.threadId)}/replies`
             : `/channels/${encodeURIComponent(channelId)}/messages`;
         return this.request('POST', path, { ...body, ...(opts.clientKey ? { client_key: opts.clientKey } : {}) }, headers);
     }
     async getArtifact(channelId: string, artifactId: string): Promise<ArtifactInfo> {
-        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${encodeURIComponent(artifactId)}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${pathId(artifactId)}`);
     }
     async getArtifactVersion(channelId: string, artifactId: string, version: number): Promise<ArtifactVersion> {
-        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${encodeURIComponent(artifactId)}/versions/${version}`);
+        if (!Number.isSafeInteger(version) || version < 1) throw new Error('Invalid artifact version: it must be a whole number, 1 or more.');
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/artifacts/${pathId(artifactId)}/versions/${version}`);
     }
     async requestPreview(channelId: string, body: { url: string; threadId?: string; width?: number; height?: number; fullPage?: boolean }): Promise<{ id: string; status: string }> {
         return this.request('POST', `/channels/${encodeURIComponent(channelId)}/browser-previews`, body);
     }
     async getPreview(channelId: string, previewId: string): Promise<BrowserPreview> {
-        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/browser-previews/${encodeURIComponent(previewId)}`);
+        return this.request('GET', `/channels/${encodeURIComponent(channelId)}/browser-previews/${pathId(previewId)}`);
     }
     /** The PNG a finished preview posted. */
     async getPreviewScreenshot(channelId: string, previewId: string): Promise<Buffer> {
-        const res = await agoraFetch(this.baseUrl, `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/browser-previews/${encodeURIComponent(previewId)}/screenshot`, { headers: this.auth() });
-        if (!res.ok) throw new AgoraApiError(`Agora API ${res.status} GET screenshot`, res.status, null, null);
-        return Buffer.from(await res.arrayBuffer());
+        const res = await agoraFetch(this.baseUrl, `${this.baseUrl}/channels/${encodeURIComponent(channelId)}/browser-previews/${pathId(previewId)}/screenshot`, { headers: this.auth() });
+        if (!res.ok) { void res.body?.cancel().catch(() => {}); throw new AgoraApiError(`Agora API ${res.status} GET screenshot`, res.status, null, null); }
+        return readCapped(res, MAX_BINARY_BYTES);
     }
 
     async getRun(runId: string): Promise<RuntimeRun> {
-        return this.request('GET', `/runtime/runs/${encodeURIComponent(runId)}`);
+        return this.request('GET', `/runtime/runs/${pathId(runId)}`);
     }
 }

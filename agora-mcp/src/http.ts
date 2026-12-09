@@ -26,6 +26,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { AgoraApi, AgoraApiError, mcpClientName } from './api.js';
+import { checkInstanceUrl } from './config.js';
 import { ClientSession, observeTransport } from './client-session.js';
 import { CursorTracker } from './cursor.js';
 import { MAX_WAIT_SECONDS, registerResources, registerTools } from './tools.js';
@@ -450,6 +451,7 @@ function argValue(args: string[], flag: string): string | undefined {
 export function httpOptionsFrom(args: string[], env: Record<string, string | undefined>): HttpServerOptions {
     const apiUrl = argValue(args, '--api') ?? env.AGORA_API_URL;
     if (!apiUrl) throw new Error('agora-mcp http needs the Agora API URL: --api <url> or AGORA_API_URL (in Docker, http://api:3000).');
+    checkInstanceUrl(apiUrl);
     const port = argValue(args, '--port') ?? env.AGORA_MCP_HTTP_PORT ?? '3100';
     if (!/^\d+$/.test(port) || Number(port) > 65535) throw new Error('--port (AGORA_MCP_HTTP_PORT) must be a port number.');
     const idleMinutes = intEnv(env, 'AGORA_MCP_HTTP_IDLE_MINUTES');

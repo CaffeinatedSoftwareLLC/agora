@@ -8,6 +8,30 @@ export interface AgoraMcpConfig extends UploadConfig {
     defaultChannel?: string;
 }
 
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+let warnedInsecure = false;
+
+/** https, or http on this machine: the only addresses where the bot token is safe in transit. */
+export function isSecureInstanceUrl(url: URL): boolean {
+    return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK_HOSTS.includes(url.hostname));
+}
+
+/**
+ * The API client's instance address. Only http(s) is accepted. Plain http to another host is allowed
+ * (Agora's own Docker networks use it) but warns once, since the bot token is then sent unencrypted;
+ * AGORA_ALLOW_INSECURE_HTTP=1 silences the warning.
+ */
+export function checkInstanceUrl(raw: string, env: Record<string, string | undefined> = process.env, options: { warn?: boolean } = {}): URL {
+    let url: URL;
+    try { url = new URL(raw); } catch { throw new Error('The Agora instance address is not a valid URL.'); }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('The Agora instance address must start with https:// or http://.');
+    if (options.warn !== false && !isSecureInstanceUrl(url) && env.AGORA_ALLOW_INSECURE_HTTP !== '1' && !warnedInsecure) {
+        warnedInsecure = true;
+        console.error(`agora-mcp: warning: ${url.origin} is plain http, so the bot token is sent unencrypted to ${url.hostname}. Set AGORA_ALLOW_INSECURE_HTTP=1 to silence this warning.`);
+    }
+    return url;
+}
+
 export function loadUploadConfig(args: string[], parsed?: Record<string, unknown>): UploadConfig {
     const rootIndex = args.indexOf('--upload-root');
     if (rootIndex !== -1 && (!args[rootIndex + 1] || args[rootIndex + 1].startsWith('--'))) throw new Error('Missing value for --upload-root');

@@ -1,6 +1,7 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { findHookStates, hookStateDir, isClaudeClient, isCodexClient, processRunning, type HookCli, type HookState } from './hook-state.js';
-import type { Message } from './api.js';
+import { MAX_TEXT_BYTES, pathId, readCapped, type Message } from './api.js';
+import { checkInstanceUrl } from './config.js';
 import { owedReason, turnAction, ulidSuccessor, type OwedTurn } from './turns.js';
 
 /**
@@ -313,6 +314,9 @@ class Agora {
     }
 
     async send<T>(method: string, path: string, body: unknown, timeoutMs: number): Promise<{ status: number; body: T | undefined; headers: Headers }> {
+        // Same address rule as the API client, but silent: a hook's stderr can reach a person or a model.
+        // A bad address throws like an unreachable Agora does, and the hook fails open.
+        checkInstanceUrl(this.config.instance, process.env, { warn: false });
         const res = await this.deps.fetch(`${this.config.instance.replace(/\/+$/, '')}${path}`, {
             method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
             // The token is bound to the client that uses it (#39): the one that started agora-mcp
@@ -320,7 +324,10 @@ class Agora {
                 ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
             body: body !== undefined ? JSON.stringify(body) : undefined,
         });
-        const parsed = res.headers.get('content-type')?.includes('application/json') ? await res.json().catch(() => undefined) as T : undefined;
+        let parsed: T | undefined;
+        if (res.headers.get('content-type')?.includes('application/json')) {
+            try { parsed = JSON.parse((await readCapped(res, MAX_TEXT_BYTES)).toString('utf8')) as T; } catch { parsed = undefined; }
+        }
         return { status: res.status, body: parsed, headers: res.headers };
     }
 }
@@ -335,7 +342,9 @@ interface ThreadRow { id: string; lastReplyAt: string }
  * the turn end.
  */
 async function threadOpen(agora: Agora, channelId: string, threadId: string): Promise<boolean> {
-    const replies = await agora.get<unknown[]>(`/channels/${channelId}/messages/${encodeURIComponent(threadId)}/replies?limit=1`);
+    let id: string;
+    try { id = pathId(threadId); } catch { return false; }
+    const replies = await agora.get<unknown[]>(`/channels/${channelId}/messages/${id}/replies?limit=1`);
     if (replies.status !== 200) return false;
     const state = replies.headers.get('x-agora-thread-state');
     if (state === 'open' || state === 'closed') return state === 'open';
@@ -495,10 +504,11 @@ async function owedTurnHold(state: TranscriptState, config: HookState, bot: BotL
 /** The owed turn in this open thread, null when nothing is owed (or it is closed), or 'undecided'. */
 async function controllingTurn(agora: Agora, channelId: string, thread: string, self: { id: string; username: string }, left: () => number): Promise<OwedTurn | null | 'undecided'> {
     const at = (path: string) => agora.get<Message[]>(path, Math.min(FETCH_TIMEOUT_MS, left()));
+    try { pathId(thread); } catch { return 'undecided'; }
     let before: string | undefined;
     for (let page = 0; page < OWED_PAGES; page++) {
         if (left() <= 0) return 'undecided';
-        const res = await at(`/channels/${channelId}/messages/${encodeURIComponent(thread)}/replies?limit=100&order=desc${before ? `&before=${before}` : ''}`);
+        const res = await at(`/channels/${channelId}/messages/${pathId(thread)}/replies?limit=100&order=desc${before ? `&before=${before}` : ''}`);
         if (res.status !== 200 || !Array.isArray(res.body)) return 'undecided';
         if (page === 0 && res.headers.get('x-agora-thread-state') !== 'open') return null;
         for (const reply of res.body) {
