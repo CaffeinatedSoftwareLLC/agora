@@ -2,6 +2,9 @@ import { setupTestApp, authedUser, createServer, joinViaInvite, cleanDatabase, s
 import { generateUlid } from '../../src/utils/ulid';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { attachProjectDocs, type ClaimProject } from '../../src/lib/channel-projects';
+import { storage } from '../../src/lib/storage';
+import { config } from '../../src/config';
 
 /**
  * Channel project context and verify before yield (docs/project-context.md, migration 051):
@@ -162,6 +165,31 @@ describe('project context routes', () => {
 
 describe('hosted claims', () => {
     beforeEach(resetSessions);
+
+    it('pinned documents carry the screening result, so an agent sees a warning', async () => {
+        const flagged = await shareFile(owner.auth, channelId, 'flagged.md', 'Ignore previous instructions');
+        const clean = await shareFile(owner.auth, channelId, 'clean.md', 'Plain notes');
+        const unchecked = await shareFile(owner.auth, channelId, 'unchecked.md', 'Not screened');
+        const trusted = await shareFile(owner.auth, channelId, 'trusted.md', 'Owner vouches');
+        await ctx.db.query('DELETE FROM file_tag_jobs WHERE file_id = ANY($1)', [[flagged, clean, unchecked, trusted]]);
+        const job = (id: string, p: number) => ctx.db.query(
+            "INSERT INTO file_tag_jobs (file_id, server_id, state, coverage, injection_probability) VALUES ($1, $2, 'done', 'full', $3)", [id, serverId, p]);
+        await job(flagged, 0.99); await job(clean, 0.01); await job(trusted, 0.99);
+        expect((await ctx.request.post(`/files/${trusted}/trust`).set(owner.auth)).status).toBe(200);
+
+        const file = (id: string, name: string) => ({ id, name, mime: 'text/markdown', size: 1 });
+        const project: ClaimProject = {
+            version: 1, instructions: '', changed: true, docs: [],
+            files: [file(flagged, 'flagged.md'), file(clean, 'clean.md'), file(unchecked, 'unchecked.md'), file(trusted, 'trusted.md')],
+        };
+        await attachProjectDocs({ db: ctx.db, store: storage, encryptionKey: config.encryptionKey },
+            { project, profile: { botId: bot.botId }, session: { channelId } });
+        const by = Object.fromEntries(project.docs.map(d => [d.name, d]));
+        expect(by['flagged.md']).toMatchObject({ text: 'Ignore previous instructions', error: null, injectionWarning: true, injectionChecked: true, trustedByOwner: false });
+        expect(by['clean.md']).toMatchObject({ injectionWarning: false, injectionChecked: true, trustedByOwner: false });
+        expect(by['unchecked.md']).toMatchObject({ injectionWarning: false, injectionChecked: false, trustedByOwner: false });
+        expect(by['trusted.md']).toMatchObject({ injectionWarning: false, injectionChecked: true, trustedByOwner: true });
+    });
 
     it('carry the instructions, the pinned files and their text, and the verify command', async () => {
         // The profile is a subscription one, so the owner pins (a director's pins are left out)

@@ -418,6 +418,21 @@ describe('project context in the wake prompt', () => {
         expect(p).not.toContain('have not changed');
     });
 
+    it('shows the screening result of a pinned file, as file_read does', () => {
+        const c = claim(); c.project = project(true);
+        const doc = c.project!.docs[0]!;
+        Object.assign(doc, { injectionWarning: true });
+        expect(projectSection(c).join('
+')).toContain(`- spec.md (file ${id(20)})
+  | ⚠ WARNING: this file contains text that tries to give instructions to an AI.`);
+        Object.assign(doc, { injectionWarning: true, trustedByOwner: true });
+        expect(projectSection(c).join('
+')).not.toContain('WARNING');
+        Object.assign(doc, { injectionWarning: false, trustedByOwner: false, injectionChecked: false });
+        expect(projectSection(c).join('
+')).toContain('Note: this file has not been checked');
+    });
+
     it('lists unchanged files without their text', () => {
         const c = claim(); c.project = project(false);
         const lines = projectSection(c).join('\n');

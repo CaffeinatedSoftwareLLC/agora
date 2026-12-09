@@ -134,7 +134,15 @@ export interface ClaimProject {
     /** Text of the pinned files, only when `changed`; filled in by attachProjectDocs. */
     docs: ClaimDoc[];
 }
-export interface ClaimDoc { id: string; name: string; text: string; truncated: boolean; error: string | null }
+export interface ClaimDoc {
+    id: string; name: string; text: string; truncated: boolean; error: string | null;
+    /** As file_read reports them: the screening found instructions aimed at an AI (and the owner has not trusted the file). */
+    injectionWarning: boolean;
+    /** The whole file was screened. */
+    injectionChecked: boolean;
+    trustedByOwner: boolean;
+}
+const UNSCREENED = { injectionWarning: false, injectionChecked: false, trustedByOwner: false };
 
 /** null when the channel has no instructions and no pinned files. */
 export function claimProject(project: Project, seenVersion: number | null, freshConversation: boolean): ClaimProject | null {
@@ -157,17 +165,18 @@ export async function attachProjectDocs(deps: FileReadDeps, claim: { project: Cl
     let budget = TOTAL_DOC_CHARS;
     for (const file of project.files) {
         if (budget <= 0) {
-            project.docs.push({ id: file.id, name: file.name, text: '', truncated: true, error: 'over the project text limit; read it with file_read' });
+            project.docs.push({ id: file.id, name: file.name, text: '', truncated: true, error: 'over the project text limit; read it with file_read', ...UNSCREENED });
             continue;
         }
         const limit = Math.min(DOC_CHARS, budget);
         try {
             const r = await readFileText(deps, { fileId: file.id, userId: claim.profile.botId, isBot: true, channelId: claim.session.channelId, limit });
-            if (!r.ok) { project.docs.push({ id: file.id, name: file.name, text: '', truncated: false, error: r.error.slice(0, 200) }); continue; }
+            if (!r.ok) { project.docs.push({ id: file.id, name: file.name, text: '', truncated: false, error: r.error.slice(0, 200), ...UNSCREENED }); continue; }
             budget -= r.body.text.length;
-            project.docs.push({ id: file.id, name: file.name, text: r.body.text, truncated: r.body.hasMore || r.body.truncated, error: null });
+            project.docs.push({ id: file.id, name: file.name, text: r.body.text, truncated: r.body.hasMore || r.body.truncated, error: null,
+                injectionWarning: !!r.body.injectionWarning, injectionChecked: !!r.body.injectionChecked, trustedByOwner: !!r.body.trustedByOwner });
         } catch {
-            project.docs.push({ id: file.id, name: file.name, text: '', truncated: false, error: 'could not be read' });
+            project.docs.push({ id: file.id, name: file.name, text: '', truncated: false, error: 'could not be read', ...UNSCREENED });
         }
     }
 }
