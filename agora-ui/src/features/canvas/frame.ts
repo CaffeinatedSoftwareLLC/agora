@@ -87,6 +87,24 @@ export function stripMetaHttpEquiv(content: string): string {
   return content;
 }
 
+/**
+ * What the provider's Search Suggestions markup may do inside its frame: inline styles, images
+ * and fonts it draws itself (data:, https images, Google's font hosts); no scripts, frames,
+ * forms or connections, and no base change (ours comes first). The frame is also sandboxed
+ * without allow-scripts. Links still open in a new tab through the <base>.
+ */
+export const SEARCH_FRAME_CSP = [
+  "default-src 'none'",
+  "style-src 'unsafe-inline' https://fonts.googleapis.com",
+  'img-src data: https:',
+  'font-src data: https://fonts.gstatic.com',
+  "form-action 'none'",
+].join('; ');
+
+export const searchSrcDoc = (html: string): string =>
+  '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="' + SEARCH_FRAME_CSP + '"><meta name="referrer" content="no-referrer"><base target="_blank"></head><body style="margin:0">'
+  + stripMetaHttpEquiv(html) + '</body></html>';
+
 const escapeAttr =(s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 
 /** SVG (and rendered Mermaid) gets a page that centres it and scales it down to fit. */

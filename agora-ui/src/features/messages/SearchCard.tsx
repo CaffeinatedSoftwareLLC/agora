@@ -1,5 +1,6 @@
 import type { Message } from '../../stores/messageStore';
 import { MessageContent } from './MessageContent';
+import { searchSrcDoc } from '../canvas/frame';
 
 interface SearchData {
   query?: string;
@@ -67,7 +68,7 @@ export function SearchCard({ message }: { message: Message }) {
           className="mt-2 w-full border-0 h-16"
           sandbox="allow-popups allow-popups-to-escape-sandbox"
           referrerPolicy="no-referrer"
-          srcDoc={`<!doctype html><html><head><base target="_blank"></head><body style="margin:0">${data.suggestionsHtml}</body></html>`}
+          srcDoc={searchSrcDoc(data.suggestionsHtml)}
         />
       )}
     </div>
