@@ -2,6 +2,7 @@ process.env.AGORA_SETUP_TOKEN = 'test-setup-token-that-is-at-least-32chars!';
 
 import { describe, test, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest';
 import { setupTestApp, cleanDatabase } from '../helpers';
+import { buildApp } from '../../src/app';
 import { resetInitializedCache } from '../../src/instance/check-initialized';
 
 let ctx: Awaited<ReturnType<typeof setupTestApp>>;
@@ -86,6 +87,46 @@ describe('Phase 0 — Instance Bootstrap', () => {
 
             expect(res.status).toBe(403);
             expect(res.body.error).toBe('invalid_setup_token');
+        });
+
+        test('setup with a token of a different length returns the same 403', async () => {
+            await setUninitialized();
+
+            const res = await ctx.request.post('/instance/setup').send({
+                setupToken: 'x',
+                username: 'admin',
+                email: 'admin@test.com',
+                password: 'TestPass123!',
+            });
+
+            expect(res.status).toBe(403);
+            expect(res.body).toEqual({ error: 'invalid_setup_token' });
+        });
+
+        test('setup is rate limited: 429 after 10 attempts in a minute', async () => {
+            await setUninitialized();
+            const { app, db } = await buildApp({
+                logger: false,
+                jwtSecret: 'test-secret-do-not-use-in-prod',
+                dbUrl: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? 'postgres://accord:accord@localhost:5432/accord_test',
+            });
+            try {
+                await app.ready();
+                const attempt = () => app.inject({
+                    method: 'POST',
+                    url: '/instance/setup',
+                    payload: { setupToken: 'wrong-token-that-is-definitely-not-valid', username: 'admin', email: 'admin@test.com', password: 'TestPass123!' },
+                });
+                for (let i = 0; i < 10; i++) {
+                    const r = await attempt();
+                    expect(r.statusCode).toBe(403);
+                    expect(r.json()).toEqual({ error: 'invalid_setup_token' });
+                }
+                expect((await attempt()).statusCode).toBe(429);
+            } finally {
+                await app.close();
+                await db.end().catch(() => {});
+            }
         });
 
         test('second setup call returns 409', async () => {

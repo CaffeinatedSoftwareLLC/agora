@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -188,5 +188,17 @@ exit 0
         expect(r.status).toBe(1);
         expect(r.stderr).toMatch(/appeared meanwhile/);
         expect(calls()).not.toMatch(/up -d|down/);
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('setup-env dev mode file mode', () => {
+    it('writes .env with mode 0o600', () => {
+        const d = mkdtempSync(join(tmpdir(), 'agora-setup-dev-'));
+        mkdirSync(join(d, 'scripts'));
+        copyFileSync(join(ROOT, 'scripts', 'setup-env.js'), join(d, 'scripts', 'setup-env.js'));
+        copyFileSync(join(ROOT, '.env.example'), join(d, '.env.example'));
+        const r = spawnSync(process.execPath, [join(d, 'scripts', 'setup-env.js')], { cwd: d, encoding: 'utf8', input: '' });
+        expect(r.status).toBe(0);
+        expect(statSync(join(d, '.env')).mode & 0o777).toBe(0o600);
     });
 });

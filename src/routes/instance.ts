@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { FastifyInstance } from 'fastify';
 import { generateUlid } from '../utils/ulid';
 import { hashPassword } from '../auth/passwords';
@@ -31,6 +32,7 @@ export async function instanceRoutes(app: FastifyInstance) {
 
     // POST /instance/setup — one-time setup, creates admin + default server
     app.post('/instance/setup', {
+        config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
         schema: {
             body: {
                 type: 'object',
@@ -70,7 +72,8 @@ export async function instanceRoutes(app: FastifyInstance) {
 
         // 2. Verify setup token
         const expectedToken = await getSetupToken();
-        if (setupToken !== expectedToken) {
+        const sha = (v: string) => createHash('sha256').update(v).digest();
+        if (!timingSafeEqual(sha(String(setupToken)), sha(expectedToken))) {
             return reply.status(403).send({ error: 'invalid_setup_token' });
         }
 
