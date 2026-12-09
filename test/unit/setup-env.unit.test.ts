@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -52,6 +52,14 @@ describe.skipIf(process.platform === 'win32')('setup-env --prod (#209)', () => {
         mkdirSync(bin);
         copyFileSync(join(ROOT, 'scripts', 'setup-env.js'), join(dir, 'scripts', 'setup-env.js'));
         copyFileSync(join(ROOT, '.env.prod.example'), join(dir, '.env.prod.example'));
+    });
+
+    it('tightens an existing wider .env.prod to 0o600 with --force', () => {
+        fakeDocker([]);
+        writeFileSync(join(dir, '.env.prod'), 'OLD=1\n');
+        chmodSync(join(dir, '.env.prod'), 0o644);
+        expect(run([...PORTS, '--force']).status).toBe(0);
+        expect(statSync(join(dir, '.env.prod')).mode & 0o777).toBe(0o600);
     });
 
     it('writes .env.prod and does not start Docker unless asked', () => {
@@ -188,5 +196,17 @@ exit 0
         expect(r.status).toBe(1);
         expect(r.stderr).toMatch(/appeared meanwhile/);
         expect(calls()).not.toMatch(/up -d|down/);
+    });
+});
+
+describe.skipIf(process.platform === 'win32')('setup-env dev mode file mode', () => {
+    it('writes .env with mode 0o600', () => {
+        const d = mkdtempSync(join(tmpdir(), 'agora-setup-dev-'));
+        mkdirSync(join(d, 'scripts'));
+        copyFileSync(join(ROOT, 'scripts', 'setup-env.js'), join(d, 'scripts', 'setup-env.js'));
+        copyFileSync(join(ROOT, '.env.example'), join(d, '.env.example'));
+        const r = spawnSync(process.execPath, [join(d, 'scripts', 'setup-env.js')], { cwd: d, encoding: 'utf8', input: '' });
+        expect(r.status).toBe(0);
+        expect(statSync(join(d, '.env')).mode & 0o777).toBe(0o600);
     });
 });

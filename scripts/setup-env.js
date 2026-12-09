@@ -145,7 +145,8 @@ function setupDev() {
         }
     }
 
-    fs.writeFileSync(OUT, output.join('\n'), 'utf8');
+    fs.writeFileSync(OUT, output.join('\n'), { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(OUT, 0o600); } catch { /* platform without chmod support */ }
     console.log('Created .env with generated secrets.\n');
     console.log('docker-compose.yml reads POSTGRES_PASSWORD from .env, so everything stays in sync.');
 }
@@ -400,6 +401,7 @@ async function setupProd() {
     }
 
     fs.writeFileSync(OUT, output.join('\n'), { encoding: 'utf8', mode: 0o600 });
+    try { fs.chmodSync(OUT, 0o600); } catch { /* platform without chmod support */ }
     console.log(`\n  Created .env.prod`);
 
     // --- Summary ---

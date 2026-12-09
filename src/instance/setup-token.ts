@@ -35,6 +35,7 @@ export async function getSetupToken(): Promise<string> {
     try {
         const token = fs.readFileSync(tokenPath, 'utf-8').trim();
         if (token.length > 0) {
+            try { fs.chmodSync(tokenPath, 0o600); } catch { /* best effort */ }
             cachedToken = token;
             return cachedToken;
         }
@@ -48,7 +49,8 @@ export async function getSetupToken(): Promise<string> {
 
     try {
         fs.mkdirSync(dataDir, { recursive: true });
-        fs.writeFileSync(tokenPath, token, 'utf-8');
+        fs.writeFileSync(tokenPath, token, { encoding: 'utf-8', mode: 0o600 });
+        try { fs.chmodSync(tokenPath, 0o600); } catch { /* platform without chmod support */ }
     } catch (err) {
         console.error('');
         console.error('='.repeat(60));
