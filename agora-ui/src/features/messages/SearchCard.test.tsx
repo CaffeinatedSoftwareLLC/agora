@@ -31,6 +31,8 @@ describe('search suggestions frame', () => {
     expect(SEARCH_FRAME_CSP).toContain('img-src data: https:');
     expect(SEARCH_FRAME_CSP).not.toMatch(/script-src|connect-src|frame-src/);
     expect(SEARCH_FRAME_CSP).toContain("form-action 'none'");
+    // Our <base> has no href, so without this a <base href> in the markup would set the base URL
+    expect(SEARCH_FRAME_CSP).toContain("base-uri 'none'");
     expect(searchSrcDoc('<p>x</p>').startsWith('<!doctype html><html><head><meta http-equiv="Content-Security-Policy"')).toBe(true);
   });
 });

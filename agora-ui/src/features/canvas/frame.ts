@@ -90,8 +90,10 @@ export function stripMetaHttpEquiv(content: string): string {
 /**
  * What the provider's Search Suggestions markup may do inside its frame: inline styles, images
  * and fonts it draws itself (data:, https images, Google's font hosts); no scripts, frames,
- * forms or connections, and no base change (ours comes first). The frame is also sandboxed
- * without allow-scripts. Links still open in a new tab through the <base>.
+ * forms or connections. base-uri 'none' stops the markup setting a base URL: our <base> has
+ * only a target, and the first <base> WITH an href sets the base, so a later one in the
+ * markup would otherwise redirect every relative link. base-uri does not affect the target.
+ * The frame is also sandboxed without allow-scripts. Links still open in a new tab.
  */
 export const SEARCH_FRAME_CSP = [
   "default-src 'none'",
@@ -99,6 +101,7 @@ export const SEARCH_FRAME_CSP = [
   'img-src data: https:',
   'font-src data: https://fonts.gstatic.com',
   "form-action 'none'",
+  "base-uri 'none'",
 ].join('; ');
 
 export const searchSrcDoc = (html: string): string =>
