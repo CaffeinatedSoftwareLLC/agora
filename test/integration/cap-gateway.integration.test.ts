@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import Redis from 'ioredis';
 import { setupTestApp, authedUser, createServer, cleanDatabase } from '../helpers';
@@ -688,6 +689,147 @@ describe('messages and files', () => {
         expect(msg.content).toBe('Here are the results');
         expect(msg.thread_id.trim()).toBe(threadId);
         expect((await ctx.db.query('SELECT artifact_count FROM exec_runs WHERE id = $1', [runId])).rows[0].artifact_count).toBe(1);
+    });
+
+    describe('uploads are authenticated and size-checked before the body is read', () => {
+        const upload = (headers: Record<string, string>, payload: Buffer) => gw.inject({
+            method: 'POST', url: '/v1/files',
+            headers: { 'content-type': 'text/plain', 'x-agora-filename': 'a.txt', ...headers }, payload,
+        });
+
+        test('no token and a bad token are refused with 401 even when the declared body is over the cap', async () => {
+            // Old code: Fastify refused a declared length over MAX_FILE_BODY with 413 before authenticate ran
+            const huge = String(200 * 1024 * 1024);
+            const none = await upload({ 'content-length': huge }, Buffer.from('x'));
+            expect(none.statusCode).toBe(401);
+            expect(none.json().code).toBe('unauthorized');
+            const bad = await upload({ authorization: 'Bearer art_notarealtoken', 'content-length': huge }, Buffer.from('x'));
+            expect(bad.statusCode).toBe(401);
+            expect(bad.json().code).toBe('unauthorized');
+        });
+
+        test('a valid token with a Content-Length over the instance limit is refused before buffering', async () => {
+            const { runId, auth } = await makeRun();
+            const key = 'files.max_size_bytes';
+            const prev = (await ctx.db.query('SELECT value FROM instance_settings WHERE key = $1', [key])).rows[0];
+            await ctx.db.query(`INSERT INTO instance_settings (key, value) VALUES ($1, '1000'::jsonb) ON CONFLICT (key) DO UPDATE SET value = '1000'::jsonb`, [key]);
+            try {
+                // Declared 50 MiB (under MAX_FILE_BODY) but the real body is tiny: only the early check can answer 413
+                const res = await upload({ ...auth, 'content-length': String(50 * 1024 * 1024) }, Buffer.from('x'));
+                expect(res.statusCode).toBe(413);
+                expect(res.json()).toEqual({ error: 'File exceeds maximum allowed size', code: 'file_rejected' });
+                // Refused before reserveArtifact (the refusal itself counts as one call)
+                const row = (await ctx.db.query('SELECT capability_calls, artifact_count FROM exec_runs WHERE id = $1', [runId])).rows[0];
+                expect(row.capability_calls).toBe(1); // the refusal itself costs one call
+                expect(row.artifact_count).toBe(0);
+                // A body that streams past the cap without a trustworthy length is cut off with the same answer
+                const big = await upload({ ...auth }, Buffer.alloc(5000, 'a'));
+                expect(big.statusCode).toBe(413);
+                expect(big.json().code).toBe('file_rejected');
+                // And a small upload still works
+                expect((await upload({ ...auth }, Buffer.from('fine'))).statusCode).toBe(201);
+            } finally {
+                if (prev) await ctx.db.query('UPDATE instance_settings SET value = $2::jsonb WHERE key = $1', [key, JSON.stringify(prev.value)]);
+                else await ctx.db.query('DELETE FROM instance_settings WHERE key = $1', [key]);
+            }
+        });
+    });
+
+    describe('chunked uploads on a real socket', () => {
+        const chunkedPost = (port: number, headers: Record<string, string>, chunks: Buffer[]) => new Promise<{ status: number; body: string; connection: string | undefined }>((resolve, reject) => {
+            const req = http.request({
+                host: '127.0.0.1', port, method: 'POST', path: '/v1/files', agent: false,
+                headers: { 'content-type': 'text/plain', 'x-agora-filename': 'c.txt', 'transfer-encoding': 'chunked', ...headers },
+            }, res => {
+                let body = '';
+                res.on('data', d => { body += d; });
+                res.on('end', () => resolve({ status: res.statusCode!, body, connection: res.headers.connection }));
+            });
+            // The gateway may close the socket after its 413 while we are still writing
+            req.on('error', err => { if ((err as any).code !== 'EPIPE' && (err as any).code !== 'ECONNRESET') reject(err); });
+            for (const c of chunks) req.write(c);
+            req.end();
+        });
+
+        test('an over-cap chunked body gets 413 and Connection: close without crashing the gateway; a normal upload still works', async () => {
+            const unhandled: unknown[] = [];
+            const onUnhandled = (e: unknown) => unhandled.push(e);
+            process.on('uncaughtException', onUnhandled);
+            const { auth } = await makeRun();
+            const key = 'files.max_size_bytes';
+            const prev = (await ctx.db.query('SELECT value FROM instance_settings WHERE key = $1', [key])).rows[0];
+            await ctx.db.query(`INSERT INTO instance_settings (key, value) VALUES ($1, '1000'::jsonb) ON CONFLICT (key) DO UPDATE SET value = '1000'::jsonb`, [key]);
+            await gw.listen({ port: 0, host: '127.0.0.1' });
+            try {
+                const port = (gw.server.address() as any).port;
+                // One chunk far over the cap, no Content-Length
+                const over = await chunkedPost(port, auth, [Buffer.alloc(200_000, 'a')]);
+                expect(over.status).toBe(413);
+                // The limit lookup is slow, so the first chunks are already buffered when the hook returns
+                const realQuery = ctx.db.query.bind(ctx.db) as any;
+                const slow = vi.spyOn(ctx.db, 'query').mockImplementation(((text: any, ...rest: any[]) => (
+                    typeof text === 'string' && text.includes('instance_settings') ? new Promise(r => setTimeout(r, 300)).then(() => realQuery(text, ...rest)) : realQuery(text, ...rest)
+                )) as any);
+                try {
+                    const { auth: a } = await makeRun();
+                    const r = await chunkedPost(port, a, [Buffer.alloc(1500, 'a'), Buffer.alloc(1500, 'b'), Buffer.alloc(100_000, 'c')]);
+                    expect(r.status).toBe(413);
+                } finally { slow.mockRestore(); }
+                await new Promise(r => setTimeout(r, 300));
+                expect(unhandled).toEqual([]);
+                // Raw bytes: headers and one oversize chunk in a single write, then wait
+                {
+                    const net = await import('node:net');
+                    const { auth: a } = await makeRun();
+                    const CRLF = '\r\n';
+                    const chunk = Buffer.alloc(5000, 'a');
+                    const head = ['POST /v1/files HTTP/1.1', 'Host: x', `authorization: ${a.authorization}`, 'content-type: text/plain', 'x-agora-filename: c.txt', 'transfer-encoding: chunked', '', ''].join(CRLF);
+                    const wire = Buffer.concat([Buffer.from(head + chunk.length.toString(16) + CRLF), chunk, Buffer.from(CRLF + '0' + CRLF + CRLF)]);
+                    const raw = await new Promise<string>((resolve) => {
+                        const sock = net.connect(port, '127.0.0.1', () => sock.write(wire));
+                        let out = ''; sock.on('data', d => { out += d; }); sock.on('close', () => resolve(out)); sock.on('error', () => resolve(out));
+                        setTimeout(() => { sock.destroy(); }, 1500);
+                    });
+                    expect(raw).toContain('413');
+                }
+                // Several runs and shapes, so the cut-off lands at different points of the request
+                for (let i = 0; i < 20; i++) {
+                    const { auth: a } = await makeRun();
+                    const r = await chunkedPost(port, a, [Buffer.alloc(1500, 'a'), Buffer.alloc(1500, 'b'), Buffer.alloc(100_000, 'c')]);
+                    expect(r.status).toBe(413);
+                }
+                expect(JSON.parse(over.body)).toEqual({ error: 'File exceeds maximum allowed size', code: 'file_rejected' });
+                expect(over.connection).toBe('close');
+                await new Promise(r => setTimeout(r, 200));
+                expect(unhandled).toEqual([]);
+                // Under the cap, chunked, in two chunks: stored
+                const ok = await chunkedPost(port, auth, [Buffer.from('hello '), Buffer.from('world')]);
+                expect(ok.status).toBe(201);
+                // No token, chunked and over the cap: 401, body unread
+                expect((await chunkedPost(port, {}, [Buffer.alloc(200_000, 'a')])).status).toBe(401);
+            } finally {
+                process.off('uncaughtException', onUnhandled);
+                if (prev) await ctx.db.query('UPDATE instance_settings SET value = $2::jsonb WHERE key = $1', [key, JSON.stringify(prev.value)]);
+                else await ctx.db.query('DELETE FROM instance_settings WHERE key = $1', [key]);
+            }
+        });
+
+        test('an oversize refusal counts as a call, and at the call cap the client gets 429', async () => {
+            const { runId, auth } = await makeRun({ limits: { capabilityCalls: 1 } });
+            const key = 'files.max_size_bytes';
+            await ctx.db.query(`INSERT INTO instance_settings (key, value) VALUES ($1, '1000'::jsonb) ON CONFLICT (key) DO UPDATE SET value = '1000'::jsonb`, [key]);
+            try {
+                const first = await gw.inject({ method: 'POST', url: '/v1/files', headers: { ...auth, 'content-type': 'text/plain', 'x-agora-filename': 'a.txt', 'content-length': '5000' }, payload: Buffer.from('x') });
+                expect(first.statusCode).toBe(413);
+                expect((await ctx.db.query('SELECT capability_calls FROM exec_runs WHERE id = $1', [runId])).rows[0].capability_calls).toBe(1);
+                const second = await gw.inject({ method: 'POST', url: '/v1/files', headers: { ...auth, 'content-type': 'text/plain', 'x-agora-filename': 'a.txt', 'content-length': '5000' }, payload: Buffer.from('x') });
+                expect(second.statusCode).toBe(429);
+                expect(second.json().code).toBe('call_limit');
+            } finally {
+                await ctx.db.query('UPDATE users SET bot_paused_at = NULL, bot_paused_reason = NULL WHERE id = $1', [botId]); // the call cap paused the bot
+                await ctx.db.query(`UPDATE instance_settings SET value = '26214400'::jsonb WHERE key = $1`, [key]);
+            }
+        });
     });
 
     test('a .json file is stored raw, not parsed as a request body', async () => {
