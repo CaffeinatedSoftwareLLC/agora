@@ -630,7 +630,7 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
 
         // A body the limiter cut off while it streamed (no Content-Length, or a lying one) gets the same
         // answer as an oversized declared length; every other error keeps Fastify's own reply
-        files.setErrorHandler((err, _request, reply) => {
+        files.setErrorHandler((err: any, _request, reply) => {
             if (err.statusCode === 413) return fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
             return reply.send(err);
         });
