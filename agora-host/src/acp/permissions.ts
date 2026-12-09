@@ -30,13 +30,22 @@ const MCP_TOOL = /^mcp__[A-Za-z0-9_-]{1,64}__[A-Za-z0-9_-]{1,64}$/;
 const AGORA_TOOL = /^agora_([a-z][a-z_]{0,63})$/;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // Anything that can chain, redirect or substitute (including Windows cmd.exe %VAR%, ^, !): only a bare `Bash` rule allows these
-const SHELL_SYNTAX = /[;&|<>`$(){}%^!\r\n]/;
+// Control characters and Unicode whitespace too: the shell splits words on space and tab only, JavaScript's \s on all of them
+const SHELL_SYNTAX = /[;&|<>`$(){}%^!\x00-\x08\x0a-\x1f\x7f\x85\xa0\u1680\u2000-\u200f\u2028-\u202f\u205f-\u2064\u3000\ufeff]/;
 const SHELLS = /^(?:ba|z|da)?sh$|^(?:pwsh|powershell|cmd)(?:\.exe)?$/i;
 // Options the read-only `git status|diff|log|show` rules accept. Any other word starting with `-` is refused. A block list
 // missed what the shell hides: `--out"put"=/x` reaches git as `--output=/x`. Exact words only: git 2.52 does not abbreviate
 // diff/log/show options, but status abbreviates its own.
-const GIT_RO_DIFF_FLAGS = /^(?:--(?:stat|shortstat|numstat|dirstat|name-only|name-status|summary|raw|patch|no-patch|oneline|abbrev-commit|no-abbrev-commit|no-abbrev|full-index|graph|decorate|no-decorate|color|no-color|cached|staged|minimal|patience|histogram|find-renames|no-renames|ignore-all-space|ignore-space-change|ignore-space-at-eol|ignore-blank-lines|patch-with-stat|compact-summary|check|first-parent|no-merges|merges|all|branches|tags|remotes|follow|reverse|relative-date|topo-order|date-order|left-right|cherry|root|full-diff)|--(?:stat|abbrev|color|date|pretty|format|diff-filter|since|until|after|before|author|committer|grep|max-count|skip|unified|find-renames|dirstat|decorate|relative|diff-algorithm|word-diff|ignore-submodules|encoding)=\S*|-[pswbi]|-[Mn]?\d+%?|-M|-U\d+|-n|-[SG][^-\s]\S*)$/;
+const GIT_RO_DIFF_FLAGS = /^(?:--(?:stat|shortstat|numstat|dirstat|name-only|name-status|summary|raw|patch|no-patch|oneline|abbrev-commit|no-abbrev-commit|no-abbrev|full-index|graph|decorate|no-decorate|color|no-color|cached|staged|minimal|patience|histogram|find-renames|no-renames|ignore-all-space|ignore-space-change|ignore-space-at-eol|ignore-blank-lines|patch-with-stat|compact-summary|check|first-parent|no-merges|merges|all|branches|tags|remotes|follow|reverse|relative-date|topo-order|date-order|left-right|cherry|root|full-diff)|--(?:stat|abbrev|color|date|pretty|format|diff-filter|since|until|after|before|author|committer|grep|max-count|skip|unified|find-renames|dirstat|decorate|relative|diff-algorithm|word-diff|ignore-submodules|encoding)=\S*|--word-diff|-[pswbi]|-[Mn]?\d+%?|-M|-U\d+|-[nSG]|-[SG][^-\s]\S*)$/;
 const GIT_RO_STATUS_FLAGS = /^(?:--(?:short|branch|long|verbose|porcelain|show-stash|no-renames|renames|ahead-behind|no-ahead-behind|ignored|untracked-files|ignore-submodules)|--(?:porcelain|ignored|untracked-files|ignore-submodules|find-renames)=[A-Za-z0-9]+|-[sbvz]|-u(?:no|normal|all)?)$/;
+
+/** A word the shell may turn into something else: quotes and backslashes always, globs and `~` before `--`. */
+function shellHidden(w: string, beforeDashDash: boolean): boolean {
+    // The shell removes quotes and backslashes before git sees the word, so they can hide an option
+    if (/['"]/.test(w) || w.startsWith('\\') || (w.startsWith('-') && w.includes('\\'))) return true;
+    // A glob can expand to a file named `--output=...`; after `--` git reads every word as a path
+    return beforeDashDash && (/[*?[\]]/.test(w) || w.startsWith('~'));
+}
 
 /** Whether the arguments after `git <sub>` stay inside the flags a read-only claim allows. */
 export function gitReadonlyArgsSafe(sub: string, args: string[]): boolean {
@@ -44,13 +53,16 @@ export function gitReadonlyArgsSafe(sub: string, args: string[]): boolean {
     let paths = false;
     for (let i = 0; i < args.length; i++) {
         const w = args[i];
-        // The shell removes quotes and backslashes before git sees the word, so they can hide an option
-        if (/['"]/.test(w) || w.startsWith('\\') || (w.startsWith('-') && w.includes('\\'))) return false;
+        if (shellHidden(w, !paths)) return false;
         if (paths || !w.startsWith('-')) continue;
         if (w === '--') { paths = true; continue; }
         if (!allow.test(w)) return false;
-        // `-n` takes its number as the next word
-        if (w === '-n') { if (!/^\d+$/.test(args[i + 1] ?? '')) return false; i++; }
+        // `-n` takes its number, `-S` and `-G` their text, as the next word
+        if (w === '-n' || w === '-S' || w === '-G') {
+            const v = args[i + 1];
+            if (v === undefined || (w === '-n' ? !/^\d+$/.test(v) : v.startsWith('-') || shellHidden(v, true))) return false;
+            i++;
+        }
     }
     return true;
 }
@@ -120,7 +132,7 @@ export function allowedCall(call: ToolCallInfo, rules: ReadonlySet<string>): boo
         if (rules.has(bare)) return true;
         const command = commandFor(call);
         if (!command || SHELL_SYNTAX.test(command)) return false;
-        const words = command.split(/\s+/);
+        const words = command.split(/[ \t]+/);
         // A bare name is matched without its Windows extension. A path (`./git`, `C:/repo/git.exe`)
         // is never shortened to the name it ends with: only a rule naming that exact absolute path
         // matches it, and executableTrust() still refuses one inside the worktree or repository.
@@ -346,5 +358,5 @@ export async function executableTrust(call: ToolCallInfo, ctx: ExecContext): Pro
     // `["bash", "-lc", "<script>"]` is matched by its script (commandOf), but the shell runs too
     const argv = input.command ?? input.cmd;
     if (Array.isArray(argv) && typeof argv[0] === 'string' && !(await trusted(argv[0]))) return 'untrusted';
-    return (await trusted(command.split(/\s+/)[0])) ? 'ok' : 'untrusted';
+    return (await trusted(command.split(/[ \t]+/)[0])) ? 'ok' : 'untrusted';
 }

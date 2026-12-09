@@ -42,3 +42,23 @@ describe('read-only git claim', () => {
         ]) expect(ok(cmd), cmd).toBe(true);
     });
 });
+
+describe('read-only git claim: shell word splitting and globs', () => {
+    const odd = [0x0b, 0x0c, 0xa0, 0x2003, 0x3000, 0x85, 0x1680].map(c => String.fromCharCode(c));
+    it('refuses whitespace the shell does not split on', () => {
+        for (const sub of ['log', 'diff']) for (const ch of odd) {
+            expect(ok(`git ${sub} --author=x${ch}-- --output=/tmp/pwn`), `${sub} U+${ch.charCodeAt(0).toString(16)}`).toBe(false);
+            expect(ok(`git ${sub} -Sx${ch}-- --output=/tmp/pwn`)).toBe(false);
+        }
+    });
+    it('refuses globs and tilde before -- but not after', () => {
+        for (const sub of SUBS) for (const w of ['[-]-output=/tmp/pwn', '?-output=/tmp/pwn', '*output*', '~-', '~root', '~+']) {
+            expect(ok(`git ${sub} ${w}`), `${sub} ${w}`).toBe(false);
+            expect(ok(`git ${sub} -- ${w}`), `${sub} -- ${w}`).toBe(true);
+        }
+    });
+    it('allows bare --word-diff and -S/-G with a separate value', () => {
+        for (const cmd of ['git diff --word-diff', 'git log -S needle', 'git log -G regex -- src', 'git log -S needle --oneline']) expect(ok(cmd), cmd).toBe(true);
+        for (const cmd of ['git log -S', 'git log -S --output=/x', 'git log -G [a]b', 'git log -S "a b"', 'git log -n']) expect(ok(cmd), cmd).toBe(false);
+    });
+});
