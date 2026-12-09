@@ -74,8 +74,8 @@ export const claimSchema = z.object({
         files: z.array(z.object({ id, name: z.string().max(510), mime: z.string().max(254), size: z.number().nonnegative() })).max(10),
         docs: z.array(z.object({ id, name: z.string().max(510), text: z.string().max(12000), truncated: z.boolean(),
             error: z.string().max(400).nullable(),
-            // How the server's screening judged the text, as file_read reports it; absent from an older server
-            injectionWarning: z.boolean().default(false), injectionChecked: z.boolean().default(false), trustedByOwner: z.boolean().default(false) })).max(10).default([]),
+            // How the server's screening judged the text, as file_read reports it; absent from an older server, which then says nothing
+            injectionWarning: z.boolean().optional(), injectionChecked: z.boolean().optional(), trustedByOwner: z.boolean().optional() })).max(10).default([]),
     }).nullable().default(null),
     // The owner's verify command; run only if this host's profile lists it (verify.ts)
     verify: z.object({ command: z.string().min(1).max(300), maxRetries: z.number().int().min(0).max(5) }).nullable().default(null),
