@@ -167,6 +167,24 @@ export function validateContainerCreate(
         return fail('HostConfig.IpcMode must be private or empty');
     }
 
+    // Host-level fields: the host daemon applies them, not gVisor. The runner sets none of them
+    // (container-spec.ts). Ulimits (the runner sets nofile) and Entrypoint are left as they are: an
+    // entrypoint gives a compromised runner nothing it does not already have.
+    if (hc.CgroupParent !== undefined && hc.CgroupParent !== null && hc.CgroupParent !== '') {
+        return fail('HostConfig.CgroupParent is forbidden');
+    }
+    if (!isEmptyObject(hc.Sysctls)) {
+        return fail('HostConfig.Sysctls is forbidden');
+    }
+    if (!isEmptyArray(hc.GroupAdd) || !isEmptyArray(hc.DeviceRequests) || !isEmptyArray(hc.DeviceCgroupRules)) {
+        return fail('HostConfig GroupAdd, DeviceRequests, and DeviceCgroupRules are forbidden');
+    }
+    const restart = hc.RestartPolicy as Record<string, unknown> | undefined | null;
+    if (restart !== undefined && restart !== null
+        && (typeof restart !== 'object' || Array.isArray(restart) || (restart.Name !== undefined && restart.Name !== '' && restart.Name !== 'no'))) {
+        return fail('HostConfig.RestartPolicy must be empty or "no"');
+    }
+
     const maxMem = HARD_CEILINGS.memoryMb * 1024 * 1024;
     if (typeof hc.Memory !== 'number' || !Number.isInteger(hc.Memory) || hc.Memory <= 0 || hc.Memory > maxMem) {
         return fail('HostConfig.Memory out of bounds');

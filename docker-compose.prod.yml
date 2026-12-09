@@ -322,6 +322,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      # service_started, not service_healthy: the proxy's healthcheck has not run on a real install yet,
+      # and a wrong one would keep the runner from starting after an upgrade
       socket-proxy:
         condition: service_started
       sandbox-image:
