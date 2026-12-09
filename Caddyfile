@@ -4,6 +4,14 @@
     # and sets X-Forwarded-For/-Proto/-Host itself, ignoring any the client sent (Caddy docs,
     # reverse_proxy; that holds unless the client is in `trusted_proxies`, which is not set here).
     # nginx passes them on to the API (agora-ui/nginx.conf): the box terminal needs the https scheme.
+    # HTTPS only: this site block is served over https. No includeSubDomains or preload.
+    # Framing, nosniff and referrer headers come from nginx (agora-ui/nginx.conf), which every path
+    # passes through.
+    # Not on localhost or a loopback address: HSTS covers the host on every port, so it would
+    # force https on other local servers (http://localhost:3000, a dev server) for a year.
+    @public not host localhost 127.0.0.1 ::1
+    header @public Strict-Transport-Security "max-age=31536000"
+
     handle {
         reverse_proxy web:80
     }
