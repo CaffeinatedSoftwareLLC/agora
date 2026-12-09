@@ -241,11 +241,29 @@ describe('deleting a file needs channel view, for the uploader too', () => {
         expect((await ctx.request.delete(`/files/${second.body.id}`).set(owner.auth)).status).toBe(200); // moderators unaffected
     });
 
-    test('a bot uploader removed from the channel cannot delete', async () => {
+    test('a moderator whose channel view is denied cannot delete another users file', async () => {
+        const ch = await newChannel();
+        const uploader = await authedUser(ctx.request, 'ovupl2');
+        const mod = await authedUser(ctx.request, 'ovmod2');
+        for (const u of [uploader, mod]) await joinViaInvite(ctx.request, owner.auth, u.auth, server.serverId);
+        await role('Mods', Permissions.ManageMessages, mod);
+        const file = await upload(uploader.auth, ch);
+        expect(file.status).toBe(201);
+        await memberOverride(ch, mod.userId, 0n, Permissions.ViewChannel);
+        const refused = await ctx.request.delete(`/files/${file.body.id}`).set(mod.auth);
+        expect(refused.status).toBe(403);
+        expect(refused.body).toEqual({ error: 'Channel access denied' });
+        expect((await ctx.db.query('SELECT deleted_at FROM files WHERE id = $1', [file.body.id])).rows[0].deleted_at).toBeNull();
+        await ctx.db.query('DELETE FROM channel_member_overrides WHERE channel_id = $1', [ch]);
+        expect((await ctx.request.delete(`/files/${file.body.id}`).set(mod.auth)).status).toBe(200);
+    });
+
+    test('bots cannot delete files at all, with or without channel access', async () => {
         const ch = await newChannel();
         const bot = await makeBot('ovfilebot', [ch]);
         const file = await upload(bot.auth, ch);
         expect(file.status, JSON.stringify(file.body)).toBe(201);
+        expect((await ctx.request.delete(`/files/${file.body.id}`).set(bot.auth)).status).toBe(403);
         expect((await ctx.request.delete(`/channels/${ch}/bots/${bot.id}`).set(owner.auth)).status).toBe(200);
         expect((await ctx.request.delete(`/files/${file.body.id}`).set(bot.auth)).status).toBe(403);
     });

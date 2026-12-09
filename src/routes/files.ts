@@ -331,11 +331,11 @@ export async function fileRoutes(app: FastifyInstance) {
         // A deleted account's files have no uploader: only ManageMessages can delete them
         const isUploader = file.uploader_id?.trim() === userId.trim();
 
-        if (isUploader) {
-            // Losing the channel takes the right to delete its files with it
-            const access = await canViewChannel(db, channelId, userId, !!request.isBot);
-            if (!access.allowed) return reply.status(403).send({ error: 'Channel access denied' });
-        } else {
+        // Losing the channel takes the right to delete its files with it, moderators included
+        const access = await canViewChannel(db, channelId, userId, !!request.isBot);
+        if (!access.allowed) return reply.status(403).send({ error: 'Channel access denied' });
+
+        if (!isUploader) {
             // Non-uploader needs ManageMessages permission
             const permCheck = await checkFilePermissions(db, channelId, userId, Permissions.ManageMessages);
             if (!permCheck.allowed) {
