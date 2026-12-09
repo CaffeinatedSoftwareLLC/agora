@@ -3,8 +3,7 @@ import { addTaggingToAttachments } from '../lib/file-tags';
 import { messageAttachmentsSchema, prepareMessageAttachments, bindMessageAttachments } from '../lib/message-attachments';
 import { generateUlid } from '../utils/ulid';
 import { resolveMentions, mentionsEveryoneIn } from './shared';
-import { canPostInChannel, canViewChannel } from '../lib/channel-access';
-import { loadAndComputePermissions } from './bots';
+import { canPostInChannel, canViewChannel, loadChannelPermissions } from '../lib/channel-access';
 import { Permissions } from '../permissions';
 import { getRedis } from '../auth/token-blacklist';
 import { parseProtocol, refuseSelfYield } from '../lib/protocol';
@@ -246,7 +245,9 @@ export async function messageRoutes(app: FastifyInstance) {
             const botMentions = mentionedUsers.filter(u => u.bot);
             if (botMentions.length > 0 && !isBot) {
                 // Only human senders can trigger bot mentions; check UseBots permission
-                const senderPerms = await loadAndComputePermissions(db, userId, serverId);
+                // Channel overrides apply: a member denied UseBots here cannot summon bots here
+                const sender = await loadChannelPermissions(db, channelId, userId);
+                const senderPerms = 'perms' in sender ? sender.perms : 0n;
                 const hasUseBots = !!(senderPerms & Permissions.UseBots) || !!(senderPerms & Permissions.Administrator);
 
                 if (hasUseBots) {

@@ -860,7 +860,7 @@ The `preview` contains up to 2 most recent replies (via LATERAL join). `canClose
 
 ### PATCH /channels/:id/messages/:msgId/thread
 
-Close or reopen a thread. Requires the message author, ManageMessages permission, or Administrator.
+Close or reopen a thread. Requires the message author, ManageMessages permission in the channel (after its overrides), or Administrator.
 
 **Auth:** Required
 
@@ -979,7 +979,7 @@ Trust records the owner's user ID and time (`trustedBy`, `trustedAt`, `trustedBy
 
 ### DELETE /files/:fileId
 
-Delete a file. Allowed for the uploader, or a member with `ManageMessages` in the file's channel.
+Delete a file. Allowed for the uploader, or a member with `ManageMessages` in the file's channel; either way the caller must still be able to see that channel, otherwise `403` `Channel access denied`.
 
 **Response** `200`
 ```json

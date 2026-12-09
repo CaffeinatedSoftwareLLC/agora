@@ -3,7 +3,7 @@ import { collabOutcome, notifyCollab, notifyMentions } from '../lib/notification
 import { addTaggingToAttachments } from '../lib/file-tags';
 import { generateUlid } from '../utils/ulid';
 import { resolveMentions, mentionsEveryoneIn } from './shared';
-import { canPostInChannel, canViewChannel } from '../lib/channel-access';
+import { canPostInChannel, canViewChannel, loadChannelPermissions } from '../lib/channel-access';
 import { loadAndComputePermissions } from './bots';
 import { Permissions } from '../permissions';
 import { getRedis } from '../auth/token-blacklist';
@@ -23,6 +23,18 @@ import { messageAttachmentsSchema, prepareMessageAttachments, bindMessageAttachm
 function waitingJson(protocol: any, messageId: string | null, authorUsername: string | null) {
     const waiting = messageId ? threadWaiting(protocol, authorUsername ?? null) : null;
     return waiting && messageId ? { ...waiting, since: ulidTime(messageId), messageId: messageId.trim() } : null;
+}
+
+/**
+ * A caller's permissions in a channel, so channel overrides apply (loadAndComputePermissions
+ * knows only the server). A bot gets the channel result limited to what its server-level
+ * permissions already gave it: an override can take a bit from a bot here, never add one.
+ * No access at all is no permissions.
+ */
+async function channelPerms(db: any, channelId: string, serverId: string, userId: string, isBot: boolean): Promise<bigint> {
+    const result = await loadChannelPermissions(db, channelId, userId, { isBot });
+    if ('error' in result) return 0n;
+    return isBot ? result.perms & await loadAndComputePermissions(db, userId, serverId) : result.perms;
 }
 
 export async function threadRoutes(app: FastifyInstance) {
@@ -273,7 +285,7 @@ export async function threadRoutes(app: FastifyInstance) {
         if (serverId) {
             const botMentions = mentionedUsers.filter(u => u.bot);
             if (botMentions.length > 0 && !isBot) {
-                const senderPerms = await loadAndComputePermissions(db, userId, serverId);
+                const senderPerms = await channelPerms(db, channelId, serverId, userId, false);
                 const hasUseBots = !!(senderPerms & Permissions.UseBots) || !!(senderPerms & Permissions.Administrator);
                 if (hasUseBots) {
                     request.pendingEvents ??= [];
@@ -558,7 +570,7 @@ export async function threadRoutes(app: FastifyInstance) {
         const serverId = channelRow.rows[0]?.server_id?.trim() || null;
         let hasManagePerms = false;
         if (serverId) {
-            const perms = await loadAndComputePermissions(db, userId, serverId);
+            const perms = await channelPerms(db, channelId, serverId, userId, !!request.isBot);
             hasManagePerms = !!(perms & Permissions.ManageMessages) || !!(perms & Permissions.Administrator);
         } else {
             // DM channel: any participant can close
@@ -670,7 +682,7 @@ export async function threadRoutes(app: FastifyInstance) {
             // Server channel: author, ManageMessages or Administrator; or the collaboration's starter,
             // who may close it and say why, but not reopen it or rewrite someone else's closure
             const isAuthor = parentRow.author_id?.trim() === userId.trim();
-            const perms = isAuthor ? 0n : await loadAndComputePermissions(db, userId, serverId);
+            const perms = isAuthor ? 0n : await channelPerms(db, channelId, serverId, userId, !!request.isBot);
             const hasManagePerms = !!(perms & Permissions.ManageMessages) || !!(perms & Permissions.Administrator);
             if (!isAuthor && !hasManagePerms) {
                 const starter = await collabStarter(db, msgId);
