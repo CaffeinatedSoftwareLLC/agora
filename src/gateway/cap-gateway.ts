@@ -1,3 +1,4 @@
+import { Transform } from 'node:stream';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type { Pool } from 'pg';
 import type Redis from 'ioredis';
@@ -627,7 +628,40 @@ export async function buildCapGateway(opts: { db: Pool; redis: Redis; logger?: b
         files.removeAllContentTypeParsers();
         files.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit: MAX_FILE_BODY }, (_req, body, done) => done(null, body));
 
-        files.post('/v1/files', { preHandler: authenticate, bodyLimit: MAX_FILE_BODY }, async (request, reply) => {
+        // A body the limiter cut off while it streamed (no Content-Length, or a lying one) gets the same
+        // answer as an oversized declared length; every other error keeps Fastify's own reply
+        files.setErrorHandler((err, _request, reply) => {
+            if (err.statusCode === 413) return fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
+            return reply.send(err);
+        });
+
+        files.post('/v1/files', {
+            bodyLimit: MAX_FILE_BODY,
+            // Fastify parses the body before preHandler, so authenticate here: a caller without a valid
+            // run token is refused without its body being read. authenticate sets request.run and has
+            // side effects (token IP binding, misuse tripwire), so it runs here once and not again later.
+            preParsing: async (request, reply, payload) => {
+                await authenticate(request, reply);
+                if (reply.sent) return reply as any;
+                const cap = Math.min(MAX_FILE_BODY, await uploadByteLimit(db));
+                const tooBig = () => Object.assign(new Error('File exceeds maximum allowed size'), { statusCode: 413 });
+                const declared = Number(request.headers['content-length']);
+                if (Number.isFinite(declared) && declared > cap) {
+                    fail(reply, 413, 'file_rejected', 'File exceeds maximum allowed size');
+                    return reply as any;
+                }
+                let seen = 0;
+                const limiter = new Transform({
+                    transform(chunk, _enc, cb) {
+                        seen += chunk.length;
+                        if (seen > cap) return cb(tooBig());
+                        cb(null, chunk);
+                    },
+                });
+                payload.on('error', e => limiter.destroy(e));
+                return payload.pipe(limiter);
+            },
+        }, async (request, reply) => {
             const run = request.run!;
             if (!run.channelId) return fail(reply, 409, 'no_channel', 'This run has no channel to post to');
             const body = request.body;

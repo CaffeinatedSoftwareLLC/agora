@@ -690,6 +690,50 @@ describe('messages and files', () => {
         expect((await ctx.db.query('SELECT artifact_count FROM exec_runs WHERE id = $1', [runId])).rows[0].artifact_count).toBe(1);
     });
 
+    describe('uploads are authenticated and size-checked before the body is read', () => {
+        const upload = (headers: Record<string, string>, payload: Buffer) => gw.inject({
+            method: 'POST', url: '/v1/files',
+            headers: { 'content-type': 'text/plain', 'x-agora-filename': 'a.txt', ...headers }, payload,
+        });
+
+        test('no token and a bad token are refused with 401 even when the declared body is over the cap', async () => {
+            // Old code: Fastify refused a declared length over MAX_FILE_BODY with 413 before authenticate ran
+            const huge = String(200 * 1024 * 1024);
+            const none = await upload({ 'content-length': huge }, Buffer.from('x'));
+            expect(none.statusCode).toBe(401);
+            expect(none.json().code).toBe('unauthorized');
+            const bad = await upload({ authorization: 'Bearer art_notarealtoken', 'content-length': huge }, Buffer.from('x'));
+            expect(bad.statusCode).toBe(401);
+            expect(bad.json().code).toBe('unauthorized');
+        });
+
+        test('a valid token with a Content-Length over the instance limit is refused before buffering', async () => {
+            const { runId, auth } = await makeRun();
+            const key = 'files.max_size_bytes';
+            const prev = (await ctx.db.query('SELECT value FROM instance_settings WHERE key = $1', [key])).rows[0];
+            await ctx.db.query(`INSERT INTO instance_settings (key, value) VALUES ($1, '1000'::jsonb) ON CONFLICT (key) DO UPDATE SET value = '1000'::jsonb`, [key]);
+            try {
+                // Declared 50 MiB (under MAX_FILE_BODY) but the real body is tiny: only the early check can answer 413
+                const res = await upload({ ...auth, 'content-length': String(50 * 1024 * 1024) }, Buffer.from('x'));
+                expect(res.statusCode).toBe(413);
+                expect(res.json()).toEqual({ error: 'File exceeds maximum allowed size', code: 'file_rejected' });
+                // Refused before consumeOrTrip and reserveArtifact
+                const row = (await ctx.db.query('SELECT capability_calls, artifact_count FROM exec_runs WHERE id = $1', [runId])).rows[0];
+                expect(row.capability_calls).toBe(0);
+                expect(row.artifact_count).toBe(0);
+                // A body that streams past the cap without a trustworthy length is cut off with the same answer
+                const big = await upload({ ...auth }, Buffer.alloc(5000, 'a'));
+                expect(big.statusCode).toBe(413);
+                expect(big.json().code).toBe('file_rejected');
+                // And a small upload still works
+                expect((await upload({ ...auth }, Buffer.from('fine'))).statusCode).toBe(201);
+            } finally {
+                if (prev) await ctx.db.query('UPDATE instance_settings SET value = $2::jsonb WHERE key = $1', [key, JSON.stringify(prev.value)]);
+                else await ctx.db.query('DELETE FROM instance_settings WHERE key = $1', [key]);
+            }
+        });
+    });
+
     test('a .json file is stored raw, not parsed as a request body', async () => {
         const { auth } = await makeRun();
         const res = await gw.inject({
