@@ -3,6 +3,7 @@ import { Transform } from 'node:stream';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { config } from '../config';
 import { requireAdmin } from './ai-config';
+import { requireAuth } from '../auth/middleware';
 import { auditAiChange, changedFields } from '../lib/ai-audit';
 import { checkChannelPermissions } from '../lib/channel-access';
 import { Permissions } from '../permissions';
@@ -230,7 +231,14 @@ export async function voiceRoutes(app: FastifyInstance) {
         bodyLimit: MAX_AUDIO_BYTES,
         ...limitedBy('transcribe', 300, 30),
         // The cap follows the server's recording limit; refuse on Content-Length, then while the body streams
-        preParsing: async (request, _reply, payload) => {
+        preParsing: async (request, reply, payload) => {
+            // preParsing runs before the global preHandler, so authenticate (and apply the RLS
+            // context) here first. A refusal is sent without reading the body. The preHandler
+            // then repeats the same check, which is idempotent for a person's login.
+            await requireAuth(request, reply);
+            if (reply.sent) return reply as any;
+            // Same access check as the handler, before any buffering: a non-member buffers nothing
+            if (!await channelForVoice(request, reply, Permissions.ViewChannel | Permissions.SendMessages)) return reply as any;
             let cap = audioByteCap(120);
             try {
                 const row = await request.dbClient?.query(
