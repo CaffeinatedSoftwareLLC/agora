@@ -9,8 +9,9 @@
 #   scripts/test-sandbox-gvisor.sh test/sandbox/negative.sandbox.test.ts
 #
 # It starts its own Postgres, Redis, socket proxy and internal network, as an install named
-# sbxtest (runs sbxtest-run-*, network sbxtest_sandbox, the proxy rules of
-# docker-compose.prod.yml for that name), and removes them when it finishes.
+# sbxtest (runs sbxtest-run-*, network sbxtest_sandbox, and the validating Docker proxy
+# (src/docker-proxy-main.ts) built from the repository's Dockerfile, configured as the
+# socket-proxy service of docker-compose.prod.yml is), and removes them when it finishes.
 #
 # CAUTION: since #126 the suite's runner can't touch another install's runs, but its harness
 # uses the host Docker CLI (probe containers, test proxies, networks). So it still refuses to
@@ -29,6 +30,9 @@ IMAGE=agora/sandbox-deno:test
 PG_PORT=15432
 REDIS_PORT=16379
 PROXY_PORT=12375
+# The backend image: the validating Docker proxy runs from it, as the socket-proxy service of
+# docker-compose.prod.yml does
+API_IMAGE=agora/api:sbxtest
 
 # Refuses unless this engine has gVisor and no Agora containers (no override).
 source scripts/lib/engine-guard.sh
@@ -40,7 +44,7 @@ cleanup() {
     for i in "$INSTANCE" agora-pxa agora-pxb; do
         docker ps -aq --filter "label=agora.instance=$i" | xargs -r docker rm -f >/dev/null 2>&1 || true
     done
-    docker network rm "$NET" agora-neg-other_sandbox >/dev/null 2>&1 || true
+    docker network rm "$NET" agora-neg-other_sandbox agora-pxa_sandbox >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 cleanup
@@ -52,14 +56,19 @@ docker build -q -t "$IMAGE" sandbox >/dev/null
 docker run -d --name "$PG" -e POSTGRES_USER=accord -e POSTGRES_PASSWORD=accord -e POSTGRES_DB=accord_test \
     -p "127.0.0.1:$PG_PORT:5432" postgres:16-alpine >/dev/null
 docker run -d --name "$REDIS" -p "127.0.0.1:$REDIS_PORT:6379" redis:7-alpine >/dev/null
-# The restricted Docker API the runner uses in production: the rules of docker-compose.prod.yml
-# for this install name, open to the test process on the host network
-mapfile -t PROXY_ARGS < <(docker run --rm -v "$PWD":/src:ro -w /src node:22-bookworm \
-    node scripts/lib/socket-proxy-rules.js "$INSTANCE" --allowfrom 0.0.0.0/0)
-[ "${#PROXY_ARGS[@]}" -gt 3 ] || { echo "could not read the socket proxy rules from docker-compose.prod.yml" >&2; exit 1; }
-docker run -d --name "$PROXY" --user 0:0 --read-only --cap-drop ALL --security-opt no-new-privileges \
+# The restricted Docker API the runner uses in production: the validating proxy from the backend
+# image, with the environment of docker-compose.prod.yml for this install name, open to the test
+# process on the host network (published on localhost; the compose service has no published port)
+docker build -q -t "$API_IMAGE" . >/dev/null
+# As in docker-compose.prod.yml: the image's unprivileged `node` user (1000) plus the group that
+# owns the Docker socket on this engine (compose: group_add DOCKER_GID), not root
+SOCK_GID=$(docker run --rm -v /var/run/docker.sock:/s:ro alpine:3 stat -c %g /s)
+[ -n "$SOCK_GID" ] || { echo "could not read the group of the Docker socket" >&2; exit 1; }
+docker run -d --name "$PROXY" --user 1000:1000 --group-add "$SOCK_GID" --read-only --cap-drop ALL \
+    --security-opt no-new-privileges \
     -v /var/run/docker.sock:/var/run/docker.sock:ro -p "127.0.0.1:$PROXY_PORT:2375" \
-    wollomatic/socket-proxy:1.13.1 "${PROXY_ARGS[@]}" >/dev/null
+    -e AGORA_INSTANCE="$INSTANCE" -e AGORA_SANDBOX_IMAGE="$IMAGE" -e AGORA_SANDBOX_NETWORK="$NET" \
+    "$API_IMAGE" node dist/src/docker-proxy-main.js >/dev/null
 
 for _ in $(seq 1 60); do
     docker exec "$PG" pg_isready -U accord -d accord_test >/dev/null 2>&1 && break

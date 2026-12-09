@@ -39,13 +39,18 @@ services:
     volumes:
       - whisper-models:/home/ubuntu/.cache/huggingface/hub
 
-  # Docker API for the sandbox runner (npm run runner), restricted to the calls it
-  # makes (sandbox-isolation-spec §3, T9). Container operations are limited to
-  # agora-run-* names; bind mounts are rejected. Published on localhost only.
+  # Docker API for the sandbox runner (npm run runner on the host): the validating proxy
+  # (src/runtime/docker-proxy.ts, sandbox-isolation-spec §3, T9), the same one production runs.
+  # It checks the body of every container create as well as the path. Published on localhost only:
+  # `npm run runner` and `npm run test:sandbox` on the host reach it at 127.0.0.1:2375
+  # (AGORA_DOCKER_HOST in .env.example). It has no source filter, so keep the port on 127.0.0.1.
   # The network it serves: docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true agora_sandbox
   socket-proxy:
-    image: wollomatic/socket-proxy:1.13.1
+    build:
+      context: .
+      dockerfile: Dockerfile
     profiles: ["sandbox"]
+    command: ["node", "dist/src/docker-proxy-main.js"]
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]
@@ -53,18 +58,15 @@ services:
     user: "0:0"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # The same values as the runner's .env: the proxy refuses any other image or network
+      AGORA_INSTANCE: ${AGORA_INSTANCE:-agora}
+      AGORA_SANDBOX_IMAGE: ${AGORA_SANDBOX_IMAGE:-agora/sandbox-deno:dev}
+      AGORA_SANDBOX_NETWORK: ${AGORA_SANDBOX_NETWORK:-agora_sandbox}
+      # Dev only: allow runc when gVisor isn't installed (as for the runner)
+      AGORA_SANDBOX_INSECURE_DEV: ${AGORA_SANDBOX_INSECURE_DEV:-}
     ports:
       - "127.0.0.1:2375:2375"
-    command:
-      - "-loglevel=info"
-      - "-listenip=0.0.0.0"
-      - "-allowfrom=0.0.0.0/0"
-      - "-allowbindmountfrom=/nonexistent-agora-no-bind-mounts"
-      - "-allowHEAD=(/v1\\.[0-9]+)?/_ping"
-      # Same rules as docker-compose.prod.yml for the default install name, and no container list (#126)
-      - "-allowGET=(/v1\\.[0-9]+)?/(_ping|version|info|containers/agora-run-[0-9a-z]{26}/(json|logs)|networks/agora_sandbox[a-z0-9_]*|images/[0-9A-Za-z][0-9A-Za-z._:@-]*(/[0-9A-Za-z][0-9A-Za-z._:@-]*)*/json)"
-      - "-allowPOST=(/v1\\.[0-9]+)?/containers/(create|agora-run-[0-9a-z]{26}/(start|wait|kill))"
-      - "-allowDELETE=(/v1\\.[0-9]+)?/containers/agora-run-[0-9a-z]{26}"
 
 volumes:
   # Speech-to-text models downloaded by the whisper service (voice profile)

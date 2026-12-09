@@ -41,6 +41,24 @@ describe('docker-proxy validation', () => {
         })).toEqual({ ok: true });
     });
 
+    it('rejects host-level fields the host daemon applies (cgroup parent, sysctls, groups, devices, restart)', () => {
+        const { name, body } = validCreatePayload();
+        const check = (hc: Record<string, unknown>) => validateContainerCreate(
+            { ...body, HostConfig: { ...(body as any).HostConfig, ...hc } },
+            { allowedImage: ALLOWED_IMAGE, allowedNetwork: ALLOWED_NETWORK, allowRunc: false, queryName: name },
+        );
+        for (const hc of [
+            { CgroupParent: 'system.slice' }, { Sysctls: { 'net.ipv4.ip_forward': '1' } }, { GroupAdd: ['docker'] },
+            { DeviceRequests: [{ Driver: 'nvidia', Count: -1 }] }, { DeviceCgroupRules: ['c *:* rwm'] },
+            { RestartPolicy: { Name: 'always' } }, { RestartPolicy: { Name: 'unless-stopped' } },
+        ]) expect(check(hc).ok, JSON.stringify(hc)).toBe(false);
+        // Empty or unset values, and the runner's own RestartPolicy "no", are fine
+        for (const hc of [
+            { CgroupParent: '' }, { Sysctls: {} }, { GroupAdd: [] }, { DeviceRequests: [] }, { DeviceCgroupRules: [] },
+            { RestartPolicy: { Name: 'no' } }, { RestartPolicy: { Name: '' } },
+        ]) expect(check(hc), JSON.stringify(hc)).toEqual({ ok: true });
+    });
+
     it('rejects runc when allowRunc is false, allows when true', () => {
         const { name, body } = validCreatePayload({ runtime: 'runc' });
         expect(validateContainerCreate(body, {

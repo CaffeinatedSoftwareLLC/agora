@@ -258,15 +258,21 @@ services:
     network_mode: none
     restart: "no"
 
-  # Restricted Docker API: only reachable by the runner; container operations limited to this
-  # install's <instance>-run-<ulid> names; bind mounts rejected. No container list: the proxy
-  # matches paths, not query strings, so it can't hold a list to this install's label. So one
-  # install's runner never sees, stops or removes another install's runs on this engine (#126).
-  # Every per-container call names the container (an ID wouldn't match).
+  # Restricted Docker API for the runner: the validating proxy (src/runtime/docker-proxy.ts), built
+  # from the same image as the other services. It filters paths like the proxy it replaced
+  # (this install's <instance>-run-<ulid> names; no container list, so one install never sees
+  # another's runs, #126) and also reads the body of every container create: only the sandbox
+  # image, runsc, the sandbox network, no mounts, volumes, ports, host namespaces, privileges or
+  # capabilities, bounded CPU, memory and PIDs (spec §5). A compromised runner can't ask Docker for
+  # anything else. Holds no database or encryption key: the entry point doesn't load the app's config.
+  # Only the runner shares its network (runner-docker), so no other service can reach it.
   socket-proxy:
-    image: wollomatic/socket-proxy:1.13.1
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["node", "dist/src/docker-proxy-main.js"]
     restart: unless-stopped
-    # The image runs as nobody (65534). On Linux the Docker socket is root:docker 0660,
+    # The image runs as `node` (1000). On Linux the Docker socket is root:docker 0660,
     # so the proxy needs the host's docker group (the GID differs per host)
     group_add:
       - "${DOCKER_GID:?Set DOCKER_GID in .env.prod to the host's docker group id: getent group docker | cut -d: -f3}"
@@ -275,17 +281,19 @@ services:
     security_opt: [no-new-privileges]
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    command:
-      - "-loglevel=info"
-      - "-listenip=0.0.0.0"
-      - "-allowfrom=runner"
-      - "-allowbindmountfrom=/nonexistent-agora-no-bind-mounts"
-      - "-allowHEAD=(/v1\\.[0-9]+)?/_ping"
-      # An image reference's segments start with a letter or digit, so a `..` segment can't
-      # walk an image path over to another container's inspect
-      - "-allowGET=(/v1\\.[0-9]+)?/(_ping|version|info|containers/${AGORA_INSTANCE:-agora}-run-[0-9a-z]{26}/(json|logs)|networks/${AGORA_INSTANCE:-agora}_sandbox|images/[0-9A-Za-z][0-9A-Za-z._:@-]*(/[0-9A-Za-z][0-9A-Za-z._:@-]*)*/json)"
-      - "-allowPOST=(/v1\\.[0-9]+)?/containers/(create|${AGORA_INSTANCE:-agora}-run-[0-9a-z]{26}/(start|wait|kill))"
-      - "-allowDELETE=(/v1\\.[0-9]+)?/containers/${AGORA_INSTANCE:-agora}-run-[0-9a-z]{26}"
+    environment:
+      AGORA_INSTANCE: ${AGORA_INSTANCE:-agora}
+      # The same two values as the runner's: the proxy refuses any other image or network.
+      # AGORA_SANDBOX_INSECURE_DEV is not passed on purpose: the proxy refuses runc.
+      AGORA_SANDBOX_IMAGE: ${AGORA_SANDBOX_IMAGE:-agora/sandbox-deno:local}
+      AGORA_SANDBOX_NETWORK: ${AGORA_INSTANCE:-agora}_sandbox
+    # /_ping goes through to Docker, so this also proves the socket is reachable
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:2375/_ping').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks: [runner-docker]
 
   runner:
     build:
@@ -308,11 +316,14 @@ services:
       AGORA_CAP_URL: http://cap-gateway:8080
       RUNTIME_PER_SERVER_CONCURRENCY: ${RUNTIME_PER_SERVER_CONCURRENCY:-2}
       RUNTIME_INSTANCE_CONCURRENCY: ${RUNTIME_INSTANCE_CONCURRENCY:-4}
+    networks: [default, runner-docker]
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+      # service_started, not service_healthy: the proxy's healthcheck has not run on a real install yet,
+      # and a wrong one would keep the runner from starting after an upgrade
       socket-proxy:
         condition: service_started
       sandbox-image:
@@ -393,6 +404,9 @@ services:
 
 networks:
   default: {}
+  # The runner and its Docker proxy only. Internal: no route out.
+  runner-docker:
+    internal: true
   # Internal-only: no route out. Members: cap-gateway + per-run sandbox containers.
   # Named after the instance so two installs on one engine never share it (#209).
   # inhibit_ipv4: the bridge gets no IPv4 address, so the host isn't on this network and a run

@@ -1,22 +1,25 @@
 # Hosting Agora AI Sandboxes on Hetzner
 
-> **Status of this document (2026-12-05).** It was written in October with the hardening work it
-> describes. That work was moved onto the current main branch in December, and three rows of the
+> **Status of this document (2026-12-09).** It was written in October with the hardening work it
+> describes. That work was moved onto the current main branch in December, and two rows of the
 > table in section 2 do not match the code yet:
 >
-> - **Validating Docker proxy.** `src/runtime/docker-proxy.ts` and `src/docker-proxy-main.ts` are
->   in the tree with their unit test, and know the install name (`AGORA_INSTANCE`). They are **not
->   wired in**: `docker-compose.prod.yml` still runs the path-matching socket proxy for the runner,
->   because the tests that hold that proxy's rules (`scripts/lib/socket-proxy-rules.js`,
->   `test/unit/socket-proxy-rules.unit.test.ts`, `test/sandbox/proxy.sandbox.test.ts`,
->   `scripts/test-sandbox-gvisor.sh`) read them from the compose file and need rewriting first.
+> - **Validating Docker proxy.** The runner's Docker proxy is now `src/docker-proxy-main.ts`
+>   (`src/runtime/docker-proxy.ts`), the `socket-proxy` service of `docker-compose.prod.yml`, built
+>   from the same image as the backend. It reads the body of every container create as well as the
+>   path, and shares an internal network (`runner-docker`) with the runner only. **boxd still uses the
+>   path-matching `wollomatic/socket-proxy` (`box-socket-proxy`)**: a box needs a home volume,
+>   its own network and the init capabilities `KILL`, `SETGID`, `SETPCAP`, `SETUID` (`INIT_CAPS`, `src/boxes/boxd/spec.ts`), a mount, `RestartPolicy`, a 10m x 3 log and a user other than 65532, which
+>   the runner's policy refuses by design. A body policy for boxes is open work. Until then a
+>   compromised boxd can still ask Docker for a privileged container; `test/unit/docker-socket-holders.unit.test.ts`
+>   names `box-socket-proxy` as the one allowed exception, so no other service can take the socket
+>   without that test failing.
 > - **Reverse proxy caps.** nginx refuses a request body over `2m` on every route except four that
 >   stream straight to the API: `/files/upload`, an agent host's images, a browser preview's result
 >   (no cap there: the admin's upload setting is the only size limit, `src/routes/files.ts`, #157)
 >   and voice transcription (`26m`). The `105m` limit and Caddy's `105MB` are **not** in the tree.
-> - **Before a bot on a public server gets `runtime_exec`:** wire the validating proxy in on its own
->   internal network and rewrite the four files above, or keep `runtime_access = 'none'` for every
->   bot. Apply the firewall rules of section 3 before the server goes online.
+> - **Before a bot on a public server gets `runtime_exec`:** apply the firewall rules of section 3
+>   before the server goes online.
 > - **Network name.** The sandbox network is `<instance>_sandbox`, `agora_sandbox` for the default
 >   install.
 
@@ -35,8 +38,8 @@ Under Hetzner's GTC and System Policies:
 
 | Layer | Control in Repo | Protects Against |
 |---|---|---|
-| Kernel isolation | `runsc` (gVisor) enforced by `SandboxDocker.preflight` (`src/runtime/docker.ts`) and `socket-proxy` (`src/runtime/docker-proxy.ts`) | Kernel container escapes |
-| Validating Docker proxy | `src/docker-proxy-main.ts` inspects `POST /containers/create` (`runsc`, `ReadonlyRootfs: true`, `CapDrop: ['ALL']`, `User: 65532:65532`, no mounts/host namespaces, bounded CPU/RAM/PIDs) | Runner-to-host root escalation |
+| Kernel isolation | `runsc` (gVisor) enforced by `SandboxDocker.preflight` (`src/runtime/docker.ts`) and the `socket-proxy` service (`src/runtime/docker-proxy.ts`) | Kernel container escapes |
+| Validating Docker proxy (runner) | The `socket-proxy` service of `docker-compose.prod.yml` runs `src/docker-proxy-main.ts`: it inspects `POST /containers/create` (`runsc`, `ReadonlyRootfs: true`, `CapDrop: ['ALL']`, `User: 65532:65532`, no mounts/host namespaces, bounded CPU/RAM/PIDs) and passes only this install's `<instance>-run-<ulid>` names | Runner-to-host root escalation. Not covering boxd: `box-socket-proxy` still filters paths only |
 | Internal sandbox network | `agora_sandbox` (`internal: true` in `docker-compose.prod.yml`); no default route and no DNS resolver | Direct outbound netscans, DNS tunneling, internet/RFC 1918 egress from sandboxes |
 | Deno + `agora:std` | `--deny-import`, `--cached-only`, `--allow-net=cap-gateway:8080`; `sandbox/entry.ts` scrubs `AGORA_RUN_TOKEN`/`AGORA_CAP_URL`; `sandbox/std.ts` pins `nativeFetch` | Accidental host/network calls, token theft |
 | `cap-gateway` + SSRF guard | Run token IP binding (`bound_ip`), live `runtime_access` & `bot_channel_access` + `UploadFiles` re-checks, `consumeOrTrip` on `/v1/files`, `src/lib/url-guard.ts` blocking RFC 1918/6598/NAT64/link-local | SSRF to Hetzner/cloud metadata or internal nets, unmetered OOM loops, stale-permission abuse |
@@ -88,7 +91,7 @@ docker compose -f docker-compose.prod.yml exec runner node -e '
     body: JSON.stringify({ Image: "agora/sandbox-deno:local", User: "0:0", HostConfig: { Privileged: true } })
   }).then(r => console.log("proxy_status:", r.status));
 '
-# Expected: proxy_status: 403
+# Expected: proxy_status: 403 (the body is refused, not only the path)
 
 # 3. Run the gVisor negative isolation suite on a dedicated test engine
 scripts/test-sandbox-gvisor.sh test/sandbox/negative.sandbox.test.ts

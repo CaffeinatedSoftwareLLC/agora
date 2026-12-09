@@ -320,7 +320,7 @@ docker build -t agora/sandbox-deno:dev sandbox                   # sandbox image
 docker compose -f docker-compose.yml -p agora-dev --profile sandbox up -d socket-proxy
 ```
 
-The socket proxy publishes a restricted Docker API on `127.0.0.1:2375`. The runner can only create, start, inspect and remove `agora-run-*` containers (an install's own `<instance>-run-*` in production), it can't list containers, and bind mounts are rejected. The runner refuses a sandbox network without `inhibit_ipv4`; if you made `agora_sandbox` before, remove it and create it again with the command above.
+The socket proxy is the same validating proxy production runs (`src/docker-proxy-main.ts`, built from the repository's `Dockerfile`) and publishes a restricted Docker API on `127.0.0.1:2375`, for `npm run runner` and `npm run test:sandbox` on the host. It has no source filter, so keep that port on localhost. The runner can only create, start, inspect and remove `agora-run-*` containers (an install's own `<instance>-run-*` in production), it can't list containers, and it checks every create call's body: only the sandbox image (`AGORA_SANDBOX_IMAGE` in `.env`), the sandbox network, `runsc` (`runc` only with `AGORA_SANDBOX_INSECURE_DEV=1`), no mounts, volumes, ports, host namespaces, privileges or added capabilities. The proxy reads the same `AGORA_SANDBOX_IMAGE`, `AGORA_SANDBOX_NETWORK` and `AGORA_INSTANCE` as the runner: after changing them, run the `up` command above again. The runner refuses a sandbox network without `inhibit_ipv4`; if you made `agora_sandbox` before, remove it and create it again with the command above.
 
 Start the runner and the capability gateway, and run the Docker-backed tests:
 
