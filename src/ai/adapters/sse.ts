@@ -76,7 +76,7 @@ export function networkError(err: unknown): string {
     return detail && !err.message.includes(detail) ? `${err.message} (${detail})` : err.message;
 }
 
-export const PROVIDER_TEST_TIMEOUT_MS = 15_000;
+const PROVIDER_TEST_TIMEOUT_MS = 15_000;
 
 /** A connection test has its own deadline, including reading an error response body. */
 export async function testConnectionWithTimeout(run: (signal: AbortSignal) => Promise<{ ok: boolean; error?: string }>) {

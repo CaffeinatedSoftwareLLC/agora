@@ -42,7 +42,7 @@ function networkFailure(provider: string, err: unknown): string {
     return `Could not reach ${provider}${safe}`;
 }
 
-export interface DecidePost {
+interface DecidePost {
     /** The instance setting that lets a base URL point at a private address. */
     allowPrivate?: boolean;
     /** Provider name for messages ("TypeSafe", "Cloudflare"). */

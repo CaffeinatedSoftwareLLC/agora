@@ -12,9 +12,9 @@ interface Queryable {
     query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
 }
 
-export type AgentBudgetMode = 'shared' | 'separate';
+type AgentBudgetMode = 'shared' | 'separate';
 
-export interface AgentBudgetSettings {
+interface AgentBudgetSettings {
     mode: AgentBudgetMode;
     dailyRequestLimit: number | null;
     dailyTokenLimit: number | null;

@@ -8,7 +8,7 @@ import type { ConnectionResult, ConversationMessage, StreamCallbacks } from './a
 
 export type { ConversationMessage, StreamCallbacks } from './adapters';
 
-export interface AIProviderConfig {
+interface AIProviderConfig {
     /** Adapter ID (`anthropic`, `openai`, `gemini`). Legacy `claude` is accepted. */
     provider: string;
     model: string;

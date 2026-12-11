@@ -5,7 +5,7 @@ import { apiError, joinUrl, networkError, refuseRedirect } from './sse';
 const DEFAULT_BASE = 'https://api.tavily.com';
 
 /** Tavily has no models; the route's "model" picks the search depth (credits: advanced 2, others 1). */
-export const TAVILY_DEPTHS = ['basic', 'advanced', 'fast', 'ultra-fast'] as const;
+const TAVILY_DEPTHS = ['basic', 'advanced', 'fast', 'ultra-fast'] as const;
 
 async function tavilySearch(creds: ProviderCredentials, depth: string, query: string, maxResults: number): Promise<any> {
     if (!(TAVILY_DEPTHS as readonly string[]).includes(depth)) {

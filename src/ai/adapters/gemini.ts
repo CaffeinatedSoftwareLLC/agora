@@ -88,7 +88,7 @@ function inlineMedia(json: any, prefix: string): { data: Buffer; mime: string; t
 }
 
 /** Hard cap on a downloaded video; the instance file limit (storeFile) is usually lower. */
-export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const DEFAULT_VIDEO_TIMEOUT_MS = 540_000;
 const DEFAULT_VIDEO_POLL_MS = 10_000;
 

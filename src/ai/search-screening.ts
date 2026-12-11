@@ -31,15 +31,15 @@ export type ScreenVerdict = 'clean' | 'suspect' | 'flagged' | 'unscreened';
  * - `unavailable`: nothing could be checked.
  * - `not_applicable`: the provider's terms forbid passing its results to another model.
  */
-export type ScreeningStatus = 'off' | 'screened' | 'partial' | 'unavailable' | 'not_applicable';
+type ScreeningStatus = 'off' | 'screened' | 'partial' | 'unavailable' | 'not_applicable';
 
-export interface ScreenedCitation extends SearchCitation {
+interface ScreenedCitation extends SearchCitation {
     /** Stable within one response: `c0`, `c1`, … in the provider's order. */
     id: string;
     verdict: ScreenVerdict;
 }
 
-export interface ScreeningInfo {
+interface ScreeningInfo {
     status: ScreeningStatus;
     /** Verdict on the answer text. */
     answer?: ScreenVerdict;
@@ -52,13 +52,13 @@ export interface ScreeningInfo {
     reason?: string;
 }
 
-export interface ScreenedSearch {
+interface ScreenedSearch {
     answer: string;
     citations: (SearchCitation | ScreenedCitation)[];
     screening: ScreeningInfo;
 }
 
-export type ScreenOutcome =
+type ScreenOutcome =
     | { ok: true; result: ScreenedSearch }
     /** Strict mode only: the search must not be delivered. */
     | { ok: false; error: string };
