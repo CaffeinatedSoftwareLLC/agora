@@ -19,7 +19,7 @@ For what is stored and what is encrypted at rest, see [Storage and Encryption](s
 | Login session token | JWT, HS256, signed with `JWT_SECRET`. `verify` accepts only HS256 | `src/auth/tokens.ts` | Agora |
 | Browser CSRF token | HMAC-SHA256 of the session id, keyed with `JWT_SECRET` | `src/auth/session-cookie.ts` | Agora |
 | Box edge to API request signature | HMAC-SHA256 over box id, generation and timestamp, keyed with `AGORA_EDGE_SECRET` | `src/lib/boxes/contract.ts` (`signEdge`) | Agora |
-| Stored digests of high-entropy secrets (sandbox run tokens, agent-run tokens, agent invite codes, box relay secrets, push handles, MCP HTTP session tokens) | SHA-256 | `src/runtime/runner.ts`, `src/lib/agent-runs.ts`, `src/routes/agent-invites.ts`, `src/lib/boxes/shell-hub.ts`, `src/lib/notifications.ts`, `agora-mcp/src/http.ts` | Agora |
+| Stored digests of high-entropy secrets (mobile push token hash, sandbox run tokens, agent-run tokens, agent invite codes, box relay secrets, push handles, MCP HTTP session tokens) | SHA-256 | `src/runtime/runner.ts`, `src/lib/agent-runs.ts`, `src/routes/agent-invites.ts`, `src/lib/boxes/shell-hub.ts`, `src/lib/notifications.ts`, `agora-mcp/src/http.ts` | Agora |
 | Content hashes (change detection, idempotency keys, terms text, file digests) | SHA-256 | for example `src/lib/terms-fetch.ts`, `src/routes/agent-images.ts`, `src/boxes/edge/github-broker.ts`, `agora-host/src/review.ts` | Agora |
 | Random values: IVs, salts, tokens, setup token, relay handles | Node `crypto.randomBytes` | for example `src/instance/setup-token.ts`, `agora-push-relay/src/crypto.ts` | Agora (the operating system supplies the randomness) |
 | Postgres role password for a restored install | PBKDF2-HMAC-SHA256 (4096 iterations) and HMAC-SHA256, to build a SCRAM-SHA-256 verifier. This is the scheme Postgres itself uses | `scram_verifier` in `install/lib/bundle.sh` | Postgres defines the scheme |
@@ -32,7 +32,7 @@ For what is stored and what is encrypted at rest, see [Storage and Encryption](s
 
 | What | Algorithm | Where in the code | Who controls the choice |
 |---|---|---|---|
-| Browser, agent and mobile connections to Agora | TLS terminated by Caddy (pinned to 2.11.7). Certificates from Let's Encrypt or Caddy's local CA. The Caddyfile sets no cipher or key-exchange option, so Caddy's defaults apply | `Caddyfile`, `docker-compose.prod.yml` | Caddy's defaults, the browser or client, and the certificate authority. Agora sets none of it |
+| Traffic through Caddy (browsers, remote agents, the mobile app) | TLS terminated by Caddy (pinned to 2.11.7). Certificates from Let's Encrypt or Caddy's local CA. The Caddyfile sets no cipher or key-exchange option, so Caddy's defaults apply. Agents on the same machine use plain HTTP to `http://localhost:3000` (the API port, bound to `127.0.0.1` by default; `docker-compose.prod.yml`), which has no TLS | `Caddyfile`, `docker-compose.prod.yml` | Caddy's defaults, the browser or client, and the certificate authority. Agora sets none of it |
 | Passkeys (WebAuthn) | The ceremony is done by `@simplewebauthn/server`. The accepted public-key algorithms are that library's defaults (not verified) | `src/auth/passkeys.ts`, `src/routes/passkeys.ts` | The authenticator and the browser choose the key type. Agora does not restrict it (not verified) |
 | ChatGPT sign-in for Codex agents: verifying OpenAI's ID token | RS256 against OpenAI's published keys (JWKS); any other `alg` is rejected | `verifyIdToken` in `agora-host/src/siwc/oauth.ts` | OpenAI picks RS256 and signs the token. Agora only verifies |
 | PKCE for that sign-in | SHA-256 (S256) | `agora-host/src/siwc/oauth.ts` | OAuth standard |
@@ -49,7 +49,7 @@ For what is stored and what is encrypted at rest, see [Storage and Encryption](s
 - **scrypt is used only for backup bundles.** Passwords and bot tokens use Argon2id.
 - **PBKDF2 is used only to build a Postgres SCRAM verifier** during a restore, not for any Agora password.
 - **Agora has no code that does a TLS handshake itself.** TLS comes from Caddy, from Tailscale, and from Node's HTTPS client. Postgres and Redis are on Docker's internal network without TLS (see [Storage and Encryption](storage-and-encryption.md#encryption-in-transit)).
-- Not verified: the mobile app's own use of cryptography beyond the platform's HTTPS and WebView. No cryptographic code was found in `agora-mobile/src`.
+- **Mobile app:** the native shell hashes the push device token with SHA-256 (`PushRelay.sha256` in `agora-mobile/ios/App/App/AgoraShellPlugin.swift` and `agora-mobile/android/.../PushRelay.java`, used by both `AgoraShellPlugin` files). The hash is kept per origin so the shell can tell whether the token changed, and the token itself is not stored. A search of the iOS and Android native code found no other cryptographic code. Not verified: how the app stores the relay handle on the device (iOS `UserDefaults`, Android `SharedPreferences` in private mode; no extra encryption was found).
 
 ## 2. Post-quantum status
 
@@ -94,7 +94,7 @@ Covered by the tool (checked in code):
 - Push device handles (`push_devices`).
 - The key fingerprint, switched in the same transaction as the provider keys and push handles.
 
-Not covered, although the same `AGORA_ENCRYPTION_KEY` seals them:
+Not covered today, although the same `AGORA_ENCRYPTION_KEY` seals them. A change that makes the tool cover these four is in progress and not yet merged, so check the tool's output and tests for the current state:
 
 | Value | Table and column | Written in |
 |---|---|---|
@@ -102,9 +102,8 @@ Not covered, although the same `AGORA_ENCRYPTION_KEY` seals them:
 | GitHub token for boxes | `box_github_credentials.token_enc` | `src/routes/boxes.ts` |
 | Pasted box login code | `box_login_requests.pasted_code_enc` | `src/routes/boxes.ts` |
 | Model-agent bot token | `model_agents.token_enc` | `src/routes/model-agents.ts` |
-| Legacy assistant config key | `ai_provider_config.api_key_enc` | `src/db/migrations/021_ai_assistant.sql`. Whether any live row still holds ciphertext is not verified |
 
-What this means: after a rotation, the code reads these values with the new key and the AES-GCM check fails. The first four become unusable until they are entered or issued again. Login codes are short-lived. The tool does not list them in its output. No test or document was found that covers this gap.
+What this means: after a rotation with the current tool, the code reads these values with the new key and the AES-GCM check fails. All four become unusable until they are entered or issued again. Login codes are short-lived. The tool does not list them in its output. No test or document was found that covers this gap.
 
 `JWT_SECRET`, `AGORA_EDGE_SECRET`, `DB_PASSWORD` and the backup passphrase have no rotation tool. Changing `JWT_SECRET` signs everyone out, since sessions are signed with it. That is by design of HS256, not checked by an experiment.
 
@@ -112,7 +111,7 @@ What this means: after a rotation, the code reads these values with the new key 
 
 None of this is done. It is a list of options, not a plan.
 
-1. Extend the rotation tool to the four (five with the legacy table) values in section 3, with a test that fails if a new `*_enc` column is added without being covered.
+1. Finish extending the rotation tool to the four values in section 3 (in progress), with a test that fails if a new `*_enc` column is added without being covered.
 2. Sign the release tarball and its checksum file (for example with a GPG or minisign key, or build-provenance attestation in the release workflow), and check the signature in the installers where the platform allows it.
 3. Check `SHA256SUMS.gpg` for the Ubuntu image in the Linux and macOS installers where `gpg` exists.
 4. Check which Node version and OpenSSL the images use, and whether it offers a hybrid ML-KEM key exchange for outbound HTTPS. Move to an image that does, once the providers support it.
