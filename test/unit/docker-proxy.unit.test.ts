@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { buildContainerSpec } from '../../src/runtime/container-spec';
 import { resolveLimits, HARD_CEILINGS } from '../../src/runtime/limits';
@@ -53,10 +55,11 @@ describe('docker-proxy validation', () => {
             { RestartPolicy: { Name: 'always' } }, { RestartPolicy: { Name: 'unless-stopped' } },
         ]) expect(check(hc).ok, JSON.stringify(hc)).toBe(false);
         // Empty or unset values, and the runner's own RestartPolicy "no", are fine
-        for (const hc of [
-            { CgroupParent: '' }, { Sysctls: {} }, { GroupAdd: [] }, { DeviceRequests: [] }, { DeviceCgroupRules: [] },
-            { RestartPolicy: { Name: 'no' } }, { RestartPolicy: { Name: '' } },
-        ]) expect(check(hc), JSON.stringify(hc)).toEqual({ ok: true });
+        for (const hc of [{ RestartPolicy: { Name: 'no' } }, { RestartPolicy: { Name: '' } }]) expect(check(hc), JSON.stringify(hc)).toEqual({ ok: true });
+        // Fields the runner never sends are refused even when empty: Docker reads field names ignoring case
+        for (const hc of [{ CgroupParent: '' }, { Sysctls: {} }, { GroupAdd: [] }, { DeviceRequests: [] }, { DeviceCgroupRules: [] }]) {
+            expect(check(hc).ok, JSON.stringify(hc)).toBe(false);
+        }
     });
 
     it('rejects runc when allowRunc is false, allows when true', () => {
@@ -179,6 +182,52 @@ describe('docker-proxy validation', () => {
     });
 });
 
+describe('docker-proxy: case and duplicate keys (Docker decodes field names ignoring case)', () => {
+    const opts = { allowedImage: ALLOWED_IMAGE, allowedNetwork: ALLOWED_NETWORK, allowRunc: false };
+
+    it('refuses a lower-case twin of a checked field, and any field the runner does not send', () => {
+        const { name, body } = validCreatePayload();
+        const check = (hc: Record<string, unknown>, top: Record<string, unknown> = {}) =>
+            validateContainerCreate({ ...body, ...top, HostConfig: { ...(body as any).HostConfig, ...hc } }, { ...opts, queryName: name }).ok;
+        expect(check({})).toBe(true);
+        expect(check({ binds: ['/:/host'] })).toBe(false);
+        expect(check({ privileged: true })).toBe(false);
+        expect(check({ Privileged: false, privileged: true })).toBe(false);
+        expect(check({ VolumesFrom: ['agora-postgres-1'] })).toBe(false);
+        expect(check({}, { image: 'alpine' })).toBe(false);
+        expect(check({}, { Volumes: {} })).toBe(false);
+        expect(check({}, { NetworkingConfig: {} })).toBe(false);
+        expect(check({ Ulimits: [{ Name: 'nofile', Soft: 1, Hard: 1 }, { name: 'x' }] })).toBe(false);
+        expect(check({ Ulimits: [{ Name: 'nofile', name: 'x' }] })).toBe(false);
+    });
+
+    it('refuses a lower-case key inside each nested object (Docker reads names ignoring case)', () => {
+        const { name, body } = validCreatePayload();
+        const hc = (body as any).HostConfig;
+        expect(hc.RestartPolicy).toEqual({ Name: 'no' });
+        expect(Object.keys(hc.LogConfig)).toEqual(['Type', 'Config']);
+        expect(hc.Ulimits).toHaveLength(1);
+        const check = (patch: Record<string, unknown>) =>
+            validateContainerCreate({ ...body, HostConfig: { ...hc, ...patch } }, { ...opts, queryName: name }).ok;
+        expect(check({ RestartPolicy: { name: 'always' } })).toBe(false);
+        expect(check({ RestartPolicy: { Name: 'no', MaximumRetryCount: 3 } })).toBe(false);
+        expect(check({ LogConfig: { ...hc.LogConfig, type: 'syslog' } })).toBe(false);
+        expect(check({ LogConfig: { Type: 'local', config: hc.LogConfig.Config } })).toBe(false);
+        expect(check({ LogConfig: { Type: 'local', Config: { ...hc.LogConfig.Config, 'syslog-address': 'tcp://x' } } })).toBe(false);
+        expect(check({ Ulimits: [{ name: 'nofile', Soft: 256, Hard: 256 }] })).toBe(false);
+        expect(check({ Ulimits: [{ Name: 'nofile', Soft: 256, Hard: 256, soft: 1 }] })).toBe(false);
+        expect(check({ Ulimits: 'x' })).toBe(false);
+        expect(check({ PortBindings: { '22/tcp': [{ HostPort: '22' }] } })).toBe(false);
+        expect(check({ Tmpfs: { ...hc.Tmpfs, '/TMP': 'rw' } })).toBe(false);
+        expect(check({})).toBe(true);
+    });
+
+    it('every field of a real runner body is in the allowlist', () => {
+        const { name, body } = validCreatePayload();
+        expect(validateContainerCreate(body, { ...opts, queryName: name })).toEqual({ ok: true });
+    });
+});
+
 describe('docker-proxy HTTP server', () => {
     const servers: http.Server[] = [];
 
@@ -215,5 +264,35 @@ describe('docker-proxy HTTP server', () => {
             body: '{}',
         });
         expect(res2.status).toBe(403);
+    });
+
+    it('forwards what it checked: a duplicate HostConfig never reaches Docker, in runner mode', async () => {
+        const sock = process.platform === 'win32' ? `\\\\.\\pipe\\agora-proxy-test-${process.pid}` : path.join(os.tmpdir(), `agora-proxy-test-${process.pid}.sock`);
+        const got: string[] = [];
+        const upstream = http.createServer((req, res) => {
+            const chunks: Buffer[] = [];
+            req.on('data', c => chunks.push(c));
+            req.on('end', () => { got.push(Buffer.concat(chunks).toString('utf8')); res.writeHead(201, { 'Content-Type': 'application/json' }); res.end('{"Id":"x"}'); });
+        });
+        servers.push(upstream);
+        await new Promise<void>(r => upstream.listen(sock, r));
+        const proxy = createDockerProxyServer({ socketPath: sock, allowedImage: ALLOWED_IMAGE, allowedNetwork: ALLOWED_NETWORK, allowRunc: false });
+        servers.push(proxy);
+        await new Promise<void>(r => proxy.listen(0, '127.0.0.1', r));
+        const port = (proxy.address() as AddressInfo).port;
+        const { name, body } = validCreatePayload();
+        const good = JSON.stringify(body);
+        // A second HostConfig first: JSON.parse keeps the last, Go's decoder would merge both
+        const dup = '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},' + good.slice(1);
+        expect(JSON.parse(dup).HostConfig.VolumesFrom).toBeUndefined();
+        const res = await fetch(`http://127.0.0.1:${port}/containers/create?name=${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: dup });
+        expect(got.join('')).not.toContain('VolumesFrom');
+        expect(res.status).toBe(201);
+        expect(got).toHaveLength(1);
+        expect(JSON.parse(got[0])).toEqual(JSON.parse(good));
+        // The real body passes; a case twin is refused before Docker
+        const twin = await fetch(`http://127.0.0.1:${port}/containers/create?name=${name}`, { method: 'POST', body: good.replace('"Privileged":false', '"Privileged":false,"privileged":true') });
+        expect(twin.status).toBe(403);
+        expect(got).toHaveLength(1);
     });
 });

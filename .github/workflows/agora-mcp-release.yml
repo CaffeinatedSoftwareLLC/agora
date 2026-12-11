@@ -19,27 +19,34 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: agora-mcp-release-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  # Runs npm ci and the tests (third-party code), so it has a read-only token that is not
+  # persisted into the checkout and no GH_TOKEN. Only the release job below can write.
+  build:
     # App releases (v*) have nothing to build here
     if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'agora-mcp-v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+      version: ${{ steps.pack.outputs.version }}
+      sha: ${{ steps.pack.outputs.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -57,28 +64,52 @@ jobs:
       - name: Build and test
         working-directory: agora-mcp
         run: |
-          npm ci
+          npm ci --ignore-scripts
           npm run build
           npm test
 
       - name: Pack
+        id: pack
         working-directory: agora-mcp
         run: |
           tarball="$(npm pack --silent | tail -n 1)"
           cp "${tarball}" agora-mcp.tgz
-          echo "TARBALL=${tarball}" >> "$GITHUB_ENV"
+          echo "tarball=${tarball}" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: agora-mcp-release
+          path: |
+            agora-mcp/${{ steps.pack.outputs.tarball }}
+            agora-mcp/agora-mcp.tgz
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      TARBALL: ${{ needs.build.outputs.tarball }}
+      VERSION: ${{ needs.build.outputs.version }}
+      BUILD_SHA: ${{ needs.build.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: agora-mcp-release
 
       - name: Upload release assets
-        working-directory: agora-mcp
         run: gh release upload "${TAG}" "${TARBALL}" agora-mcp.tgz --clobber --repo "${GITHUB_REPOSITORY}"
 
       - name: Update the agora-mcp-latest install link
-        working-directory: agora-mcp
         run: |
-          version="$(node -p "require('./package.json').version")"
-          notes="The install link for agora-mcp: npm install -g https://github.com/${GITHUB_REPOSITORY}/releases/download/agora-mcp-latest/agora-mcp.tgz. It holds agora-mcp ${version} (${TAG}). The agora-mcp release workflow replaces it on every agora-mcp release."
+          notes="The install link for agora-mcp: npm install -g https://github.com/${GITHUB_REPOSITORY}/releases/download/agora-mcp-latest/agora-mcp.tgz. It holds agora-mcp ${VERSION} (${TAG}). The agora-mcp release workflow replaces it on every agora-mcp release."
           if ! gh release view agora-mcp-latest --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
-            gh release create agora-mcp-latest --repo "${GITHUB_REPOSITORY}" --target "$(git rev-parse HEAD)" \
+            gh release create agora-mcp-latest --repo "${GITHUB_REPOSITORY}" --target "${BUILD_SHA}" \
               --title "agora-mcp install link" --notes "${notes}" --prerelease --latest=false
           else
             gh release edit agora-mcp-latest --repo "${GITHUB_REPOSITORY}" --notes "${notes}"

@@ -75,7 +75,7 @@ trap cleanup EXIT
 echo "==> images"
 BOX_VERSION=$(tr -d "[:space:]" < box/VERSION)
 docker build -q -f box/Dockerfile --target test --build-arg BOX_VERSION="$BOX_VERSION" --build-arg BOX_BUILD="$AGORA_BOX_BUILD" -t "agora/box:$BOX_VERSION-test" . >/dev/null
-"${DC[@]}" build -q api migrate files-perms boxd box-edge
+"${DC[@]}" build -q api migrate files-perms boxd box-edge box-socket-proxy
 
 echo "==> stack $INSTANCE ($BOXTEST_RUNTIME)"
 "${DC[@]}" up -d --no-build postgres redis migrate files-perms box-image api box-socket-proxy box-edge
