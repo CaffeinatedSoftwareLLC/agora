@@ -34,10 +34,11 @@ describe('workflow hardening', () => {
         expect(unpinned).toEqual([]);
     });
 
-    test.each(files)('%s does not grant contents: write at workflow level', file => {
+    test.each(files)('%s declares workflow-level permissions without contents: write', file => {
         const all = lines(file);
         const start = all.findIndex(l => /^permissions:/.test(l));
-        if (start === -1) return;
+        // Every workflow states its token's rights: without a block it gets the repository default
+        expect(start, 'a top-level permissions: block').not.toBe(-1);
         const block: string[] = [all[start]];
         for (const l of all.slice(start + 1)) {
             if (l.trim() !== '' && !/^\s/.test(l)) break;

@@ -61,6 +61,8 @@ jobs:
               # test/unit/nginx-routes reads it
               - 'agora-ui/nginx.conf'
               - '.github/workflows/ci.yml'
+              # test/unit/workflow-pinning reads every workflow
+              - '.github/workflows/**'
             cross:
               - 'agora-mcp/**'
               - 'agora-host/**'
