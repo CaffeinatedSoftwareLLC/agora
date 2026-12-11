@@ -10,6 +10,7 @@ import { auditAiChange, changedFields } from '../lib/ai-audit';
 import { requireAdmin } from './ai-config';
 import { agentBudgetFromRow, agentPoolToday, loadAgentBudget } from '../ai/model-agent-budget';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Model agents (docs/model-agents.md): named bots with their own provider and model,
@@ -18,14 +19,13 @@ import type { PoolClient } from 'pg';
  * server keeps (encrypted) to act as the bot; deleting the agent deletes the bot.
  */
 
-const ULID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' };
 const nullableInt = (minimum: number) => ({ type: ['integer', 'null'], minimum });
 
 /** A bot name that @mentions resolve (mention parsing matches @[\w-]+). */
 const NAME = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$' };
 
 const settingsProps = {
-    providerId: ULID,
+    providerId: ULID_SCHEMA,
     model: { type: 'string', minLength: 1, maxLength: 200 },
     systemPrompt: { type: ['string', 'null'], maxLength: 8000 },
     tools: { type: 'array', maxItems: MODEL_AGENT_TOOLS.length, uniqueItems: true, items: { type: 'string', enum: [...MODEL_AGENT_TOOLS] } },
@@ -122,7 +122,7 @@ async function syncRuntimeAccess(db: PoolClient, botId: string, tools: string[])
 }
 
 export async function modelAgentRoutes(app: FastifyInstance) {
-    const params = { type: 'object', properties: { serverId: { type: 'string' }, agentId: ULID } };
+    const params = { type: 'object', properties: { serverId: { type: 'string' }, agentId: ULID_SCHEMA } };
 
     // GET /servers/:serverId/ai/agents → the server's model agents, with today's usage
     app.get('/servers/:serverId/ai/agents', { preHandler: [requireAdmin] }, async (request, reply) => {
@@ -144,7 +144,7 @@ export async function modelAgentRoutes(app: FastifyInstance) {
                     name: NAME,
                     ...settingsProps,
                     // Channels to add the bot to now (more can be added later like any bot)
-                    channelIds: { type: 'array', maxItems: 50, uniqueItems: true, items: ULID },
+                    channelIds: { type: 'array', maxItems: 50, uniqueItems: true, items: ULID_SCHEMA },
                 },
             },
         },

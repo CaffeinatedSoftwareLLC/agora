@@ -11,10 +11,10 @@ import { endTerminalForChannel } from '../lib/terminal-sessions';
 import { MAX_LIMIT, hopLimitOf } from '../lib/agent-budget-notice';
 import { botSelfRoutes } from './bot-self';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 const AVATAR_URL_MAX_LENGTH = 50_000; // 50KB string limit
 const AVATAR_DATA_URI_RE = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
-const ULID_PATTERN = '^[0-9A-HJKMNP-TV-Z]{26}$';
 
 /**
  * Does an agent posting with this token count as `userId` for the plan-owner rule's owner bots
@@ -210,10 +210,10 @@ export async function botRoutes(app: FastifyInstance) {
     // One channel-scoped query replaces the UI's per-server-bot detail fan-out.
     app.get('/channels/:id/bots', {
         schema: {
-            params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } } },
+            params: { type: 'object', required: ['id'], properties: { id: ULID_SCHEMA } },
             querystring: { type: 'object', additionalProperties: false, properties: {
                 all: { type: 'boolean', default: false }, q: { type: 'string', maxLength: 100 },
-                after: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+                after: ULID_SCHEMA,
                 limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
             } },
         },
@@ -844,12 +844,12 @@ export async function botRoutes(app: FastifyInstance) {
     app.post('/channels/:id/loop-guard/resume', {
         preHandler: [requireManageBotsForChannelConfig],
         schema: {
-            params: { type: 'object', required: ['id'], properties: { id: { type: 'string', pattern: ULID_PATTERN } } },
+            params: { type: 'object', required: ['id'], properties: { id: ULID_SCHEMA } },
             // No body at all (Fastify passes null) means the channel guard
             body: {
                 type: ['object', 'null'],
                 additionalProperties: false,
-                properties: { threadId: { type: 'string', pattern: ULID_PATTERN } },
+                properties: { threadId: ULID_SCHEMA },
             },
         },
     }, async (request, reply) => {

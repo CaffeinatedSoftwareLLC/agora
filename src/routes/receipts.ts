@@ -12,6 +12,7 @@ import {
     type Receipt, type SelfReport,
 } from '../lib/receipts';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * The receipts ledger over HTTP (docs/receipts.md, src/lib/receipts.ts).
@@ -26,7 +27,6 @@ import type { PoolClient } from 'pg';
  *   (src/lib/commit-check.ts); the answer is kept beside the grade, never in it.
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const KIND = { type: 'string', enum: [...RECEIPT_KINDS] } as const;
 
 function emit(request: FastifyRequest, notices: Notice[]) {
@@ -133,7 +133,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // GET /channels/:id/threads/:threadId/receipts?kind → 200 { receipts }, oldest first
     app.get('/channels/:id/threads/:threadId/receipts', {
         schema: {
-            params: { type: 'object', required: ['id', 'threadId'], properties: { id: ID, threadId: ID } },
+            params: { type: 'object', required: ['id', 'threadId'], properties: { id: ULID_SCHEMA, threadId: ULID_SCHEMA } },
             querystring: { type: 'object', additionalProperties: false, properties: { kind: KIND } },
         },
     }, async (request, reply) => {
@@ -151,7 +151,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // GET /channels/:id/receipts?since&kind&limit → 200 { receipts }, most recently changed first
     app.get('/channels/:id/receipts', {
         schema: {
-            params: { type: 'object', required: ['id'], properties: { id: ID } },
+            params: { type: 'object', required: ['id'], properties: { id: ULID_SCHEMA } },
             querystring: { type: 'object', additionalProperties: false, properties: {
                 since: { type: 'string', minLength: 1, maxLength: 64 },
                 kind: KIND,
@@ -175,7 +175,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // POST /channels/:id/receipts/:receiptId/verdict → 200 { receipt, messageId?, wake? }
     app.post('/channels/:id/receipts/:receiptId/verdict', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, required: ['verdict'],
                 properties: {
@@ -227,7 +227,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // POST /channels/:id/receipts/:receiptId/attach → 200 { receipt }
     app.post('/channels/:id/receipts/:receiptId/attach', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, minProperties: 1,
                 properties: {
@@ -270,10 +270,10 @@ export async function receiptRoutes(app: FastifyInstance) {
     // Ask an agent host whether a commit the claim's author reported exists in its profile's repository.
     app.post('/channels/:id/receipts/:receiptId/commit-check', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, required: ['sha'],
-                properties: { sha: { type: 'string', pattern: '^[0-9a-f]{7,64}$' }, sessionId: ID },
+                properties: { sha: { type: 'string', pattern: '^[0-9a-f]{7,64}$' }, sessionId: ULID_SCHEMA },
             },
         },
     }, async (request, reply) => {

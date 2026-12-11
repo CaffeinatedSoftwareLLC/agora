@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { asService } from '../lib/agent-sessions';
 import { boxLive } from '../lib/boxes/adapters';
 import { LIVE_SESSION_FROM_SQL, LIVE_SESSION_IS_LIVE_SQL, LIVE_SESSION_OWNER_SQL, liveHub, viewerRole } from '../lib/boxes/live-hub';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * The page behind "Open terminal" on a live-terminal agent (docs/planning/live-terminals.md). This route
@@ -10,7 +11,6 @@ import { LIVE_SESSION_FROM_SQL, LIVE_SESSION_IS_LIVE_SQL, LIVE_SESSION_OWNER_SQL
  * "not yours to watch" answer the same, so the route is not a way to find sessions.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 
 export async function liveTerminalRoutes(app: FastifyInstance) {
     // GET /live-terminals → { terminals: [...] }: the caller's OWN live terminals, in every server they are in.
@@ -54,7 +54,7 @@ export async function liveTerminalRoutes(app: FastifyInstance) {
     // GET /servers/:serverId/live-terminals/:sessionId → { role, profile, channel, state, ... }
     app.get('/servers/:serverId/live-terminals/:sessionId', {
         config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
-        schema: { params: { type: 'object', properties: { serverId: ID, sessionId: ID } } },
+        schema: { params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA, sessionId: LENGTH_ID_SCHEMA } } },
     }, async (request, reply) => {
         if (!request.userId || request.isBot) return reply.status(403).send({ error: 'forbidden' });
         const { serverId, sessionId } = request.params as { serverId: string; sessionId: string };

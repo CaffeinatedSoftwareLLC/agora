@@ -7,6 +7,7 @@ import {
     VERIFY_COMMAND_PATTERN, type Project,
 } from '../lib/channel-projects';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Channel project context and verify before yield (docs/project-context.md).
@@ -18,7 +19,6 @@ import type { PoolClient } from 'pg';
  *   their machine.
  */
 
-const FILE_ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 
 async function channelServer(db: PoolClient, channelId: string): Promise<string | null> {
     const row = await db.query('SELECT server_id FROM channels WHERE id = $1', [channelId]);
@@ -57,7 +57,7 @@ export async function channelProjectRoutes(app: FastifyInstance) {
                 type: 'object', additionalProperties: false, minProperties: 1,
                 properties: {
                     instructions: { type: 'string', maxLength: MAX_INSTRUCTIONS },
-                    fileIds: { type: 'array', maxItems: MAX_PROJECT_FILES, uniqueItems: true, items: FILE_ID },
+                    fileIds: { type: 'array', maxItems: MAX_PROJECT_FILES, uniqueItems: true, items: ULID_SCHEMA },
                 },
             },
         },

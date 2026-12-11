@@ -2,6 +2,7 @@ import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { isServerOwner } from '../lib/direct-agents';
 import { asService } from '../lib/agent-sessions';
 import type { PoolClient } from 'pg';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * ChatGPT plan connections for 'siwc' profiles (docs/codex-chatgpt-plan.md).
@@ -42,7 +43,6 @@ async function expireStalePlanRequests(db: PoolClient, serverId: string): Promis
     );
 }
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 const NAME = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]*$', minLength: 1, maxLength: 32 } as const;
 
 function planJson(r: any) {
@@ -80,7 +80,7 @@ export async function agentPlanRoutes(app: FastifyInstance) {
     // Ask the profile's host to start Sign in with ChatGPT (connect) or sign out (disconnect).
     app.post('/servers/:serverId/agent-profiles/:profileId/plan', {
         schema: {
-            params: { type: 'object', properties: { serverId: ID, profileId: ID } },
+            params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA, profileId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['action'], additionalProperties: false,
                 properties: { action: { type: 'string', enum: ['connect', 'disconnect'] } } },
         },

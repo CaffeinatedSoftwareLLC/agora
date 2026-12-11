@@ -4,6 +4,12 @@ import type { PoolClient } from 'pg';
  * Shared route utilities used across multiple route modules.
  */
 
+/** The shape of an ID (a ULID, 26 characters), for Fastify JSON schemas. */
+export const ULID_PATTERN = '^[0-9A-HJKMNP-TV-Z]{26}$';
+export const ULID_SCHEMA = { type: 'string', pattern: ULID_PATTERN } as const;
+/** The looser check that an ID is 26 characters long, without the alphabet. */
+export const LENGTH_ID_SCHEMA = { type: 'string', minLength: 26, maxLength: 26 } as const;
+
 /** The usernames a message @mentions, lowercased (mentions are case-insensitive). */
 export function mentionTokens(content: string | null): string[] {
     const matches: string[] = (content || '').match(/@([\w-]+)/g) || [];

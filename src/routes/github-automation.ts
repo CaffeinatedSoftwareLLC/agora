@@ -8,6 +8,7 @@ import {
 } from '../lib/github-rules';
 import { CommandError, botInChannel, profileByName } from './agent-commands';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Automatic import of GitHub issues (docs/github-issues.md "Automatic import").
@@ -18,7 +19,6 @@ import type { PoolClient } from 'pg';
  * - Check now: the owner and directors, as listing issues is.
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 
 export async function githubAutomationRoutes(app: FastifyInstance) {
     const root = '/channels/:id/github/automation';
@@ -37,7 +37,7 @@ export async function githubAutomationRoutes(app: FastifyInstance) {
          LEFT JOIN agent_profiles p ON p.id = g.autostart_profile_id WHERE g.channel_id = $1${lock ? ' FOR UPDATE OF g' : ''}`, [channelId]).then((r: any) => r.rows[0]);
 
     // GET /channels/:id/github/automation → { rule, canConfigure, autostartOptions } | { rule: null } when no repository is linked
-    app.get(root, { schema: { params: { type: 'object', properties: { id: ID } } } }, async (request, reply) => {
+    app.get(root, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, false);
         if (no) return reply.status(no.status).send(no.body);
@@ -51,7 +51,7 @@ export async function githubAutomationRoutes(app: FastifyInstance) {
     // PUT /channels/:id/github/automation → { rule }. The whole rule at once; the owner only.
     app.put(root, {
         schema: {
-            params: { type: 'object', properties: { id: ID } },
+            params: { type: 'object', properties: { id: ULID_SCHEMA } },
             body: { type: 'object', additionalProperties: false, required: ['import'], properties: {
                 import: { type: 'object', additionalProperties: false, required: ['mode'], properties: {
                     mode: { type: 'string', enum: ['off', 'label', 'all'] }, label: { type: ['string', 'null'], maxLength: 50 },
@@ -122,7 +122,7 @@ export async function githubAutomationRoutes(app: FastifyInstance) {
     });
 
     // POST /channels/:id/github/automation/check → 202 { id, status } | 409 { error }: Check now
-    app.post(`${root}/check`, { schema: { params: { type: 'object', properties: { id: ID } } } }, async (request, reply) => {
+    app.post(`${root}/check`, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, true);
         if (no) return reply.status(no.status).send(no.body);

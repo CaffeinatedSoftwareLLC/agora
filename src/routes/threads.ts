@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { collabOutcome, notifyCollab, notifyMentions } from '../lib/notifications';
 import { addTaggingToAttachments } from '../lib/file-tags';
 import { generateUlid } from '../utils/ulid';
-import { resolveMentions, mentionsEveryoneIn } from './shared';
+import { resolveMentions, mentionsEveryoneIn, ULID_SCHEMA } from './shared';
 import { canPostInChannel, canViewChannel, loadChannelPermissions } from '../lib/channel-access';
 import { loadAndComputePermissions } from './bots';
 import { Permissions } from '../permissions';
@@ -361,8 +361,8 @@ export async function threadRoutes(app: FastifyInstance) {
     app.get('/channels/:id/messages/:msgId/replies', {
         schema: { querystring: { type: 'object', additionalProperties: false, properties: {
             limit: { type: 'integer' },
-            after: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
-            before: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+            after: ULID_SCHEMA,
+            before: ULID_SCHEMA,
             order: { type: 'string', enum: ['asc', 'desc'] },
         } } },
     }, async (request, reply) => {
@@ -636,7 +636,7 @@ export async function threadRoutes(app: FastifyInstance) {
                 properties: {
                     closed: { type: 'boolean' },
                     reason: { type: 'string', enum: ['done', 'blocked', 'cancelled', 'superseded'] },
-                    successor: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+                    successor: ULID_SCHEMA,
                 },
             },
         },

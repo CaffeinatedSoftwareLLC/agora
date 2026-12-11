@@ -4,6 +4,7 @@ import { asService } from '../lib/agent-sessions';
 import { endTerminalSessionNow, limitNotice, storeTerminalStatus, type LimitWarning } from '../lib/terminal-sessions';
 import { postNotice, postSessionNotice, sessionUpdate, type Notice } from '../lib/agent-runs';
 import { agentPresence } from '../lib/agent-presence';
+import { ULID_SCHEMA } from './shared';
 
 /** The endpoints a bot calls about itself (bot auth): its identity, terminal sessions and read cursors. */
 export async function botSelfRoutes(app: FastifyInstance) {
@@ -103,7 +104,7 @@ export async function botSelfRoutes(app: FastifyInstance) {
                     usagePercent: { type: 'integer', minimum: 0, maximum: 100 },
                     usageLabel: { type: 'string', minLength: 1, maxLength: 60 },
                     note: { type: 'string', minLength: 1, maxLength: 200 },
-                    threadId: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+                    threadId: ULID_SCHEMA,
                 },
             },
         },

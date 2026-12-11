@@ -9,6 +9,7 @@ import {
     SHELL_PROTOCOL, TICKET_TTL_SECONDS, activeRunOf, issueTicket, limitsOf, openSessionOf, recentSessions, shellBox, shellRefusal,
 } from '../lib/boxes/shell';
 import type { PoolClient } from 'pg';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * The owner's side of the terminal in a box (docs/box-terminal.md). People only: a bot token or a
@@ -20,7 +21,6 @@ import type { PoolClient } from 'pg';
  * (src/lib/boxes/shell-hub.ts), which checks it all again.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 
 type Out = { status: number; body?: object };
 
@@ -63,7 +63,7 @@ async function ownedShellBox(request: FastifyRequest, db: PoolClient, record = f
 
 export async function boxTerminalRoutes(app: FastifyInstance) {
     // GET /boxes/:boxId/terminal → what Settings needs to show the button and who has a terminal open
-    app.get('/boxes/:boxId/terminal', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
+    app.get('/boxes/:boxId/terminal', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } }, (request, reply) => serve(request, reply, async db => {
         const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         const box = owned.box;
@@ -95,7 +95,7 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
     app.post('/boxes/:boxId/terminal/ticket', {
         config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
         schema: {
-            params: { type: 'object', properties: { boxId: ID } },
+            params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['password'], additionalProperties: false,
                 properties: { password: { type: 'string', minLength: 1, maxLength: 1024 }, takeover: { type: 'boolean' } },
@@ -147,7 +147,7 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
     }));
 
     // DELETE /boxes/:boxId/terminal → 204: end the open terminal, if any
-    app.delete('/boxes/:boxId/terminal', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
+    app.delete('/boxes/:boxId/terminal', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } }, (request, reply) => serve(request, reply, async db => {
         const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         const open = await openSessionOf(db, owned.box.id.trim());
@@ -156,7 +156,7 @@ export async function boxTerminalRoutes(app: FastifyInstance) {
     }));
 
     // GET /boxes/:boxId/terminal/sessions → { sessions }: the owner's record (who, when, how long, bytes)
-    app.get('/boxes/:boxId/terminal/sessions', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: ID } } } }, (request, reply) => serve(request, reply, async db => {
+    app.get('/boxes/:boxId/terminal/sessions', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } }, schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } }, (request, reply) => serve(request, reply, async db => {
         const owned = await ownedShellBox(request, db, true);
         if ('refusal' in owned) return owned.refusal;
         return { status: 200, body: { sessions: await recentSessions(db, owned.box.id.trim()) } };

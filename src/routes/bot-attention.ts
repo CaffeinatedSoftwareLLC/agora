@@ -4,8 +4,8 @@ import { readAuthorities } from '../lib/direct-agents';
 import { addTaggingToAttachments } from '../lib/file-tags';
 import { artifactsForMessages } from '../lib/artifacts';
 import { ulidFloor } from '../utils/ulid';
+import { ULID_SCHEMA } from './shared';
 
-const ulid = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' };
 
 /** How far back a bot's first attention read in a channel reaches for what it hasn't answered. */
 export const REPLAY_HOURS = 24;
@@ -64,7 +64,7 @@ const PARTICIPATING_REPLY = `m.thread_id IS NOT NULL AND (
 export async function botAttentionRoutes(app: FastifyInstance) {
     app.get('/channels/:id/attention', {
         schema: { querystring: { type: 'object', additionalProperties: false, properties: {
-            after: ulid, limit: { type: 'integer', minimum: 1, maximum: 100, default: 100 },
+            after: ULID_SCHEMA, limit: { type: 'integer', minimum: 1, maximum: 100, default: 100 },
         } } },
     }, async (request, reply) => {
         const { id: channelId } = request.params as { id: string };
@@ -134,7 +134,7 @@ export async function botAttentionRoutes(app: FastifyInstance) {
     });
 
     app.put('/bots/@me/attention-cursors/:channelId', {
-        schema: { body: { type: 'object', additionalProperties: false, required: ['lastReadId'], properties: { lastReadId: ulid } } },
+        schema: { body: { type: 'object', additionalProperties: false, required: ['lastReadId'], properties: { lastReadId: ULID_SCHEMA } } },
     }, async (request, reply) => {
         const { channelId } = request.params as { channelId: string };
         if (!await botAccess(request, reply, channelId)) return reply;

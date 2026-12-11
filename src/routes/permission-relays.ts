@@ -4,6 +4,7 @@ import { canViewChannel } from '../lib/channel-access';
 import { isServerOwner } from '../lib/direct-agents';
 import { asService } from '../lib/agent-sessions';
 import { notifyApproval } from '../lib/notifications';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * Permission relay for the Claude Code Channel (docs/claude-channel.md).
@@ -17,7 +18,6 @@ import { notifyApproval } from '../lib/notifications';
  * `notifications/claude/channel/permission`.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 /** How long a card can be answered. Claude Code has usually moved on long before. */
 const RELAY_TTL_HOURS = 24;
 
@@ -35,7 +35,7 @@ export async function permissionRelayRoutes(app: FastifyInstance) {
     // POST /channels/:id/permission-relays → 201 { id, relayId, status }  (bots only)
     app.post('/channels/:id/permission-relays', {
         schema: {
-            params: { type: 'object', properties: { id: ID } },
+            params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false,
                 required: ['relayId', 'toolName', 'description', 'inputPreview'],
@@ -109,7 +109,7 @@ export async function permissionRelayRoutes(app: FastifyInstance) {
     // GET /channels/:id/permission-relays/:requestId → 200 { id, relayId, status }  (the filing bot only)
     // The channel asks after a reconnect, in case a decision went out while it was offline.
     app.get('/channels/:id/permission-relays/:requestId', {
-        schema: { params: { type: 'object', properties: { id: ID, requestId: ID } } },
+        schema: { params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA, requestId: LENGTH_ID_SCHEMA } } },
     }, async (request, reply) => {
         const { id: channelId, requestId } = request.params as { id: string; requestId: string };
         const db = request.dbClient!;
@@ -128,7 +128,7 @@ export async function permissionRelayRoutes(app: FastifyInstance) {
     // POST /channels/:id/permission-relays/:requestId { decision } → 200 { id, status }  (server owner only)
     app.post('/channels/:id/permission-relays/:requestId', {
         schema: {
-            params: { type: 'object', properties: { id: ID, requestId: ID } },
+            params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA, requestId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['decision'], additionalProperties: false,
                 properties: { decision: { type: 'string', enum: ['allow', 'deny'] } },

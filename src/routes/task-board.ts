@@ -11,6 +11,7 @@ import {
     CommandError, SESSION_SELECT, announce, botInChannel, profileByName, refuseAtLimit, requireBoxCli, requireOwnerForSubscription,
 } from './agent-commands';
 import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Task board (docs/task-board.md): cards per channel with a title, a description, an
@@ -24,7 +25,6 @@ import type { PoolClient } from 'pg';
  * /start is (src/lib/provider-terms.ts).
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const fields = {
     title: { type: 'string', minLength: 1, maxLength: 200 },
     description: { type: 'string', maxLength: 3000 },
@@ -186,7 +186,7 @@ export async function taskBoardRoutes(app: FastifyInstance) {
     });
 
     app.patch(card, {
-        schema: { params: { type: 'object', properties: { id: ID, taskId: ID } },
+        schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, taskId: ULID_SCHEMA } },
             body: { type: 'object', additionalProperties: false, minProperties: 1, properties: fields } },
     }, async (request, reply) => {
         const { id: channelId, taskId } = request.params as any, b = request.body as any;
@@ -219,7 +219,7 @@ export async function taskBoardRoutes(app: FastifyInstance) {
     });
 
     // The card's session and thread stay: end the session from the board first if it should stop
-    app.delete(card, { schema: { params: { type: 'object', properties: { id: ID, taskId: ID } } } }, async (request, reply) => {
+    app.delete(card, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, taskId: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId, taskId } = request.params as any;
         const no = await denied(request, channelId, true);
         if (no) return reply.status(no.status).send(no.body);
@@ -230,7 +230,7 @@ export async function taskBoardRoutes(app: FastifyInstance) {
         return reply.status(204).send();
     });
 
-    app.post(`${card}/start`, { schema: { params: { type: 'object', properties: { id: ID, taskId: ID } } } }, async (request, reply) => {
+    app.post(`${card}/start`, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, taskId: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId, taskId } = request.params as any;
         const no = await denied(request, channelId, true);
         if (no) return reply.status(no.status).send(no.body);

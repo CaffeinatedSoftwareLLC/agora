@@ -24,6 +24,7 @@ import { budgetOf } from '../lib/person-budget';
 import { BOX_APPROVER_SQL } from '../lib/boxes/owner';
 import { serverSubscriptionWakes, SUBSCRIPTION_WAKES, type SubscriptionWakes } from '../lib/provider-terms';
 import type { Pool, PoolClient } from 'pg';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * Agent hosts and profiles (docs/planning/agent-sessions-wbs.md).
@@ -33,7 +34,6 @@ import type { Pool, PoolClient } from 'pg';
  * heartbeat, complete, fail.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 
 async function requireOwner(request: FastifyRequest, reply: FastifyReply): Promise<string | null> {
     const { serverId } = request.params as any;
@@ -94,8 +94,8 @@ const HOST_MODE_ACK_REQUIRED = 'A profile on a machine host runs unboxed; send h
 
 const profileFields = {
     name: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]*$', minLength: 1, maxLength: 32 },
-    botId: ID,
-    hostId: ID,
+    botId: LENGTH_ID_SCHEMA,
+    hostId: LENGTH_ID_SCHEMA,
     // gemini, opencode and omp: hosted over ACP with an API key only; devin over ACP on the owner's login (agora-host src/acp/)
     adapter: { type: 'string', enum: ['codex', 'claude', 'gemini', 'opencode', 'omp', 'devin'] },
     // As agora-host's claim schema accepts it (src/lib/boxes/service.ts MODEL_PATTERN): anything else never wakes
@@ -525,7 +525,7 @@ export async function agentHostRoutes(app: FastifyInstance) {
                     workspaceId: profileFields.workspaceId,
                     model: profileFields.model,
                     effort: profileFields.effort,
-                    channelId: ID,
+                    channelId: LENGTH_ID_SCHEMA,
                     hostModeAck,
                 },
             },
@@ -649,7 +649,7 @@ export async function agentHostRoutes(app: FastifyInstance) {
     });
     app.post('/agent-hosts/@me/workspaces/reconcile', {
         schema: { body: { type: 'object', required: ['sessionIds'], properties: {
-            sessionIds: { type: 'array', maxItems: 100, items: ID },
+            sessionIds: { type: 'array', maxItems: 100, items: LENGTH_ID_SCHEMA },
         } } },
     }, async (request, reply) => {
         const host = request.agentHost!;
@@ -665,7 +665,7 @@ export async function agentHostRoutes(app: FastifyInstance) {
     });
     app.post('/agent-hosts/@me/workspaces/warning', {
         schema: { body: { type: 'object', required: ['sessionId', 'paths'], properties: {
-            sessionId: ID, paths: { type: 'array', minItems: 1, maxItems: 10000, items: { type: 'string', minLength: 1, maxLength: 4096 } },
+            sessionId: LENGTH_ID_SCHEMA, paths: { type: 'array', minItems: 1, maxItems: 10000, items: { type: 'string', minLength: 1, maxLength: 4096 } },
         } } },
     }, async (request, reply) => {
         const host = request.agentHost!, db = request.dbClient!, b = request.body as any;

@@ -14,6 +14,7 @@ import { encodeRfc5987 } from '../lib/http-utils';
 import { config } from '../config';
 import { fileAttachmentUpdateInTransaction } from '../lib/file-attachment-updates';
 import { asService } from '../lib/agent-sessions';
+import { ULID_SCHEMA } from './shared';
 
 /** Bound uploader text for a plain-text audit notice (no Markdown interpretation). */
 function auditFilename(filename: string): string {
@@ -27,7 +28,7 @@ export async function fileRoutes(app: FastifyInstance) {
     app.route({
         method: ['POST', 'DELETE'], url: '/files/:fileId/trust',
         schema: { params: { type: 'object', required: ['fileId'], properties: {
-            fileId: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+            fileId: ULID_SCHEMA,
         } } },
         handler: async (request, reply) => {
             if (request.isBot) return reply.status(403).send({ error: 'Only the server owner may change file trust' });
