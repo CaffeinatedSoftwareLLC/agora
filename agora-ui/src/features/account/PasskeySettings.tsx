@@ -2,11 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { passkeyApi, passkeyErrorMessage, passkeysSupported, type Passkey } from '../../lib/passkeys';
-
-function formatDate(value: string | null): string {
-  if (!value) return 'Never';
-  return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
+import { formatDate } from '../../lib/format';
 
 /** Settings → Account & security: the signed-in user's passkeys. */
 export function PasskeySettings() {

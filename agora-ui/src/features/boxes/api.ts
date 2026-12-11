@@ -8,10 +8,10 @@ import { api } from '../../lib/api';
 /** The CLIs a box can run (the server's box adapter registry, src/lib/boxes/adapters.ts). */
 export type BoxAdapter = 'claude' | 'codex' | 'opencode' | 'omp' | 'devin' | 'gemini';
 export type BoxAuth = 'subscription' | 'api_key';
-export type BoxState = 'creating' | 'running' | 'stopped' | 'failed' | 'deleted';
-export type BoxDesiredState = 'running' | 'stopped' | 'deleted';
-export type BoxPendingAction = 'restart' | 'rebuild' | 'reset';
-export type BoxLoginState = 'none' | 'pending' | 'logged_in' | 'failed';
+type BoxState = 'creating' | 'running' | 'stopped' | 'failed' | 'deleted';
+type BoxDesiredState = 'running' | 'stopped' | 'deleted';
+type BoxPendingAction = 'restart' | 'rebuild' | 'reset';
+type BoxLoginState = 'none' | 'pending' | 'logged_in' | 'failed';
 export type BoxAction = 'start' | 'stop' | 'restart' | 'rebuild' | 'reset';
 
 /**
@@ -26,7 +26,7 @@ export function boxUpgradeTarget(box: Pick<Box, 'imageVersion' | 'currentImageVe
   return box.currentImageVersion;
 }
 
-export interface BoxPolicy { channelId: string; autoPush: boolean; autoPr: boolean }
+interface BoxPolicy { channelId: string; autoPush: boolean; autoPr: boolean }
 
 export interface Box {
   id: string;

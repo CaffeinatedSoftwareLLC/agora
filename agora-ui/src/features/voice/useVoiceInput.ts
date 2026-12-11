@@ -42,7 +42,7 @@ function recorderType(): string | undefined {
 }
 
 /** Whether this browser can do voice input with the given engine. */
-export function voiceInputSupported(voice: ChannelVoice | null | undefined): boolean {
+function voiceInputSupported(voice: ChannelVoice | null | undefined): boolean {
   if (!voice) return false;
   if (voice.input === 'server') return recorderSupported();
   if (voice.input === 'browser') return !!recognitionClass();

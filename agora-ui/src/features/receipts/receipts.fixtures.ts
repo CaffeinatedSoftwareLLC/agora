@@ -3,7 +3,7 @@ import type { Receipt } from '../../lib/contracts/receipts';
 export const CH = 'C'.repeat(26);
 export const TH = 'T'.repeat(26);
 const ULID = (n: number) => `01${String(n).padStart(2, '0')}`.padEnd(26, 'A');
-export const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
 
 export function receipt(n: number, over: Partial<Receipt> = {}): Receipt {
   return {

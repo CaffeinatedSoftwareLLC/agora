@@ -6,12 +6,7 @@ import { fileSearchApi, getAuthHeaders, ApiError } from '../../lib/api';
 import type { FileSearchItem, FileSearchResult } from '../../lib/api';
 import { FileTags } from './FileAttachment';
 import { usePalette } from '../../theme';
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatFileSize } from '../../lib/format';
 
 async function download(file: FileSearchItem) {
   const res = await fetch(file.url, { headers: getAuthHeaders() });
@@ -135,7 +130,7 @@ export function FilesPanel() {
                 {file.name}
               </button>
               <div className="text-[11px]" style={{ color: P.muted }}>
-                {formatSize(file.size)} · {new Date(file.uploadedAt).toLocaleDateString()}
+                {formatFileSize(file.size)} · {new Date(file.uploadedAt).toLocaleDateString()}
                 {result.query && ` · match ${Math.round(file.score * 100)}%`}
               </div>
               <FileTags channelId={channelId} attachment={{
