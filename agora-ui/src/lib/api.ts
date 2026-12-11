@@ -4,7 +4,6 @@ import type {
   Member,
   InviteResponse,
   JoinServerResponse,
-  UserSearchResult,
   ServerAccess,
 } from './contracts/server';
 
@@ -125,11 +124,6 @@ export const serverApi = {
 
   getAccess: (serverId: string) =>
     api.get<ServerAccess>(`/servers/${serverId}/access`),
-};
-
-export const userApi = {
-  searchUsers: (query: string) =>
-    api.get<UserSearchResult[]>(`/users/search?q=${encodeURIComponent(query)}`),
 };
 
 

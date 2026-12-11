@@ -213,17 +213,6 @@ export function loginStatusText(login: BoxLogin | null, adapter: Box['adapter'])
   }
 }
 
-/** Only http(s) links are shown as links; anything else is shown as text. */
-export function safeUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Where each CLI's own sign-in page may be (the server checks the same list; src/routes/box-hosts.ts). */
 const LOGIN_HOSTS: Record<string, string[]> = {
   claude: ['claude.ai', 'claude.com', 'anthropic.com'],
