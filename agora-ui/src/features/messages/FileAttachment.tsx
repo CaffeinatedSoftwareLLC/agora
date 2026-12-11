@@ -9,15 +9,10 @@ import { useThreadStore } from '../../stores/threadStore';
 import { useViewerAuthority } from '../agents/viewerAuthority';
 import { Modal } from '../../components/ui/Modal';
 import type { FileAttachmentUpdatePayload } from '../../lib/contracts/ws-events';
+import { formatFileSize } from '../../lib/format';
 
 /** Keyboard focus ring shared by every interactive attachment control. */
 const FOCUS_RING = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent';
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /** A file in a message, with the tags the server's decision model gave it (when it tags files). */
 export function FileAttachment({ attachment, channelId }: { attachment: Attachment; channelId?: string }) {
