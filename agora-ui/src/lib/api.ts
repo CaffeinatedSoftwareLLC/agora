@@ -48,7 +48,7 @@ export function inBackground<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /** Headers every API request from the UI carries. */
-export function sessionHeaders(method: string): Record<string, string> {
+function sessionHeaders(method: string): Record<string, string> {
   const headers: Record<string, string> = { 'X-Agora-Session': 'cookie' };
   if (backgroundDepth > 0) headers['X-Agora-Background'] = '1';
   if (!['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase())) {
@@ -516,7 +516,7 @@ export const voiceApi = {
 /** What a decision model can be used for. Each is switched on separately. */
 export type AIDecisionUse = 'routing' | 'search_screening' | 'file_tagging' | 'file_ranking';
 
-export interface AIDecisionUseSettings {
+interface AIDecisionUseSettings {
   enabled: boolean;
   /** Percent of the decide capability's daily budget this use may spend; 0 switches it off. */
   sharePct: number;
@@ -639,7 +639,7 @@ export interface ArtifactSummary {
   id: string; title: string; kind: ArtifactKind; latestVersion: number | null;
   updatedAt: string; createdByUsername: string | null;
 }
-export interface ArtifactVersionInfo {
+interface ArtifactVersionInfo {
   version: number; messageId: string; threadId: string | null; authorUsername: string | null; authorBot: boolean;
   title: string; kind: ArtifactKind; size: number; createdAt: string;
 }
