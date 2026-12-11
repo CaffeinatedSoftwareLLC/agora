@@ -8,9 +8,7 @@
  * takes effect on the next call.
  */
 
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
-}
+import type { Queryable } from './routing';
 
 type AgentBudgetMode = 'shared' | 'separate';
 
