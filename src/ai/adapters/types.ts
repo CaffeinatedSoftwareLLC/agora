@@ -12,6 +12,8 @@ export interface ProviderCredentials {
     baseUrl?: string;
     /** Account the key belongs to, for APIs that address one in the URL (Cloudflare). */
     accountId?: string;
+    /** The instance setting `ai.allow_private_base_urls`: lets the base URL point at a private address. Off unless set. */
+    allowPrivate?: boolean;
 }
 
 export interface ConversationMessage {

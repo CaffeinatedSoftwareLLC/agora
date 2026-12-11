@@ -8,6 +8,7 @@ export default defineConfig({
         testTimeout: 30000,
         hookTimeout: 30000,
         globalSetup: ['test/global-setup.ts'],
+        setupFiles: ['test/setup-guarded-fetch.ts'],
         fileParallelism: false,
         // File uploads go to the disk store; keep test blobs out of the repo
         env: { STORAGE_DIR: path.join(os.tmpdir(), 'agora-test-files') },
