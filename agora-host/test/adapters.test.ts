@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { childEnv, parseOutput, prepare } from '../src/adapters.js';
 import { configSchema } from '../src/config.js';
 import { wakePrompt } from '../src/prompt.js';
@@ -70,6 +70,17 @@ describe('argv/config isolation', () => {
         expect(resumed.args).toContain('resume'); expect(resumed.args).toContain(delivery.session.nativeSessionId);
         expect(resumed.args.indexOf('-s')).toBeLessThan(resumed.args.indexOf('resume'));
         expect(resumed.args).not.toContain('--last'); expect(resumed.stdin).not.toContain('Previous decision');
+    });
+    it('leaves no file holding the bot token in a Codex run folder, which its shell can reach through TMPDIR', async () => {
+        const { c, delivery } = await setup();
+        const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        const runDir = dirname(launch.env.TMPDIR!);
+        const files = await readdir(runDir);
+        expect(files).toContain('mcp.toml');
+        for (const f of files) {
+            if (f === 'tmp') continue;
+            expect(await readFile(join(runDir, f), 'utf8'), f).not.toContain('bot_selected.secret');
+        }
     });
     it('builds Claude with explicit noninteractive permissions, isolated MCP and budget', async () => {
         const { c, delivery } = await setup();

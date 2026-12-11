@@ -532,14 +532,6 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 lurk: isLurkRun(claim), unknownPresets: perms.unknownPresets, acp: acpPlan };
         }
         if (local.adapter === 'gemini') throw new HostConfigError(GEMINI_NOT_HOSTED);
-        await writeFile(paths[0], JSON.stringify({
-            mcpServers: {
-                agora: {
-                    ...server,
-                    env: { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId },
-                },
-            },
-        }), { mode: 0o600 });
         await writeFile(paths[2], JSON.stringify(resultSchema), { mode: 0o600 });
         let args: string[];
         if (local.adapter === 'codex') {
@@ -587,6 +579,15 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 ...(claim.session.nativeSessionId ? ['resume', claim.session.nativeSessionId] : []),
                 '--json', ...(!isLurkRun(claim) ? ['--output-schema', paths[2]] : []), '-'];
         } else {
+            // Only Claude reads this file, and it holds the bot token: no other adapter's run dir gets it
+            await writeFile(paths[0], JSON.stringify({
+                mcpServers: {
+                    agora: {
+                        ...server,
+                        env: { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId },
+                    },
+                },
+            }), { mode: 0o600 });
             const allowed = [...new Set([...local.approvedTools.map(t => `mcp__agora__${t}`), ...perms.claude])];
             // Box mode: no permission prompts and every tool but WebSearch, which would reach the
             // open web around the edge (docs/agent-boxes.md §4.2, §8.1). Never on a machine.
