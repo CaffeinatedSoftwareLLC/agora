@@ -7,6 +7,7 @@ import { isTokenBlacklisted } from '../../auth/token-blacklist';
 import { originAllowed, originSchemeMatches, sessionTokenFromHeaders } from '../../auth/session-cookie';
 import type { ProvenanceCredential } from './provenance';
 import type { ShellHub, ShellHostInfo, ShellBrowserInfo } from './shell-hub';
+import { intOrNull } from './socket-values';
 import { SHELL_PROTOCOL, shellRefusal, limitsOf, redeemTicket, shellBox } from './shell';
 
 // ─── The handshake (called from src/gateway.ts) ───
@@ -33,7 +34,6 @@ const relaySecretMatches = (secret: string, stored: string): boolean => {
 
 /** The relay credential: `ar_<hostId>.<secret>`. A host token (`ah_`) does not parse. */
 const RELAY_TOKEN = /^ar_([0-9A-HJKMNP-TV-Z]{26})\.(.+)$/;
-const intOrNull = (v: unknown) => v === null || v === undefined ? null : Number(v);
 
 /** Is this handshake one of the terminal's? Decided on `auth.type` alone, before any other path reads it. */
 export const isShellHandshake = (auth: unknown) => {

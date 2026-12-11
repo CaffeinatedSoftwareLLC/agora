@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import type { Socket } from 'socket.io';
 import { postNotice, type Notice } from '../agent-runs';
+import { isBytes, dims } from './socket-values';
 import {
     ByteMeter, CLOSE_TEXT, MAX_BROWSER_BUFFER_BYTES, NOTICE_INTERVAL_MINUTES, INPUT_BURST_BYTES, INPUT_RATE_BYTES, MAX_COLS, MAX_INPUT_CHUNK, MAX_ROWS, OPEN_TIMEOUT_MS,
     START_TIMEOUT_MS, activeRunOf, shellAudit, shellBox, type CloseReason, type ShellLimits,
@@ -57,8 +58,6 @@ type Emit = (notices: Notice[]) => void;
 const SWEEP_MS = 5_000;
 const RECHECK_EVERY = 3;
 
-const dims = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max ? v as number : null;
-const isBytes = (d: unknown): d is Buffer | Uint8Array => d instanceof Uint8Array;
 
 /** Bytes the transport still holds for this browser socket (queued packets plus the websocket's own buffer). */
 export function bufferedBytes(socket: Socket): number {

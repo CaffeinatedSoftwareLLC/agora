@@ -16,6 +16,7 @@ import {
 } from './live-types';
 import { Ring, Bucket } from './live-ring';
 import { hostDeliveryText } from './live-delivery';
+import { isBytes, dims } from './socket-values';
 import { viewerRole } from './live-access';
 
 // What other files import from here: kept importable from this path after the split.
@@ -162,8 +163,6 @@ export interface LiveDeps {
 
 
 
-const isBytes = (d: unknown): d is Buffer | Uint8Array => d instanceof Uint8Array;
-const dims = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= max ? v as number : null;
 
 /** One bucket per host id, kept across reconnects: dropping a host and letting it come back does not refill its budget. */
 const hostBuckets = new Map<string, Bucket>();

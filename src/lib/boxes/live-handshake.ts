@@ -7,6 +7,7 @@ import { originAllowed, originSchemeMatches, sessionTokenFromHeaders } from '../
 import type { ProvenanceCredential } from './provenance';
 import type { LiveHub } from './live-hub';
 import { viewerRole } from './live-access';
+import { intOrNull } from './socket-values';
 import {
     LIVE_PROTOCOL, MAX_VIEWERS_PER_USER, MAX_VIEWERS_PER_SESSION, MAX_PREVIEW_SOCKETS_PER_USER, SESSION_ID,
     type LiveHostInfo, type LiveViewerInfo, type LivePreviewInfo,
@@ -27,7 +28,6 @@ export const isLiveHandshake = (auth: unknown) => {
 };
 
 const HOST_TOKEN = /^ah_([0-9A-HJKMNP-TV-Z]{26})\.(.+)$/;
-const intOrNull = (v: unknown) => v === null || v === undefined ? null : Number(v);
 
 export async function liveHandshake(d: LiveAuthDeps, socket: Socket, next: (err?: Error) => void): Promise<void> {
     const type = (socket.handshake.auth as { type?: string })?.type;
