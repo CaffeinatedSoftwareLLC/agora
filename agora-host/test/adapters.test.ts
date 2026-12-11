@@ -58,6 +58,8 @@ describe('argv/config isolation', () => {
         // Codex passes its environment on to hooks: user-level agora-mcp hooks stay off
         expect(launch.env.AGORA_HOOKS).toBe('off'); expect(launch.env.AGORA_STOP_HOOK).toBe('off');
         expect(JSON.stringify(launch.args)).not.toContain('.secret');
+        // The shell commands Codex runs do not get the bot token, whatever Codex's default filter does
+        expect(launch.args).toContain('shell_environment_policy.exclude=["AGORA_BOT_TOKEN"]');
         expect(JSON.stringify(launch.env)).not.toContain(c.hostToken);
         expect(JSON.stringify(launch.env)).not.toContain('bot_sibling');
         const mcp = launch.args.find(a => a.startsWith('mcp_servers='))!;
