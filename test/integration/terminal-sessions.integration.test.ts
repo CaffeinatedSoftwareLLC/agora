@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { setupTestApp, authedUser, createServer, joinViaInvite, cleanDatabase } from '../helpers';
-import { sweepStaleTerminals } from '../../src/lib/terminal-sessions';
+import { attachTerminal, endTerminalForChannel, sweepStaleTerminals } from '../../src/lib/terminal-sessions';
 
 /**
  * Terminal sessions (#112, src/lib/terminal-sessions.ts): an agent connected from its user's
@@ -94,6 +94,8 @@ afterEach(async () => {
     await until(async () => (await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows.length === 0,
         'terminal sessions to end');
     await ctx.db.query('TRUNCATE agent_sessions, messages CASCADE');
+    // Tests that take the bot's channel access away put it back
+    await ctx.db.query('INSERT INTO bot_channel_access (bot_id, channel_id, granted_by) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [claude.id, channelId, owner.userId]);
 });
 afterAll(async () => { await ctx.close(); });
 
@@ -125,6 +127,75 @@ describe('terminal session lifecycle', () => {
         expect(second.sessionId).toBe(first.sessionId);
         await new Promise(r => setTimeout(r, 500));
         expect((await sessionRow(first.sessionId)).state).toBe('live');
+    });
+
+    test('removing the bot from the channel ends its terminal session in the same request', async () => {
+        const { socket, sessionId } = await connectTerminal(claude);
+        // The bot's own socket is evicted by the access refresh before events go out; a viewer hears it
+        const watcher = io('http://localhost:4999', { transports: ['websocket'], reconnection: false, autoConnect: false, auth: { token: owner.token } });
+        sockets.push(watcher);
+        const ready = event(watcher, 'Ready');
+        watcher.connect();
+        await ready;
+        const update = event(watcher, 'AgentSessionUpdate', v => v.sessionId === sessionId && v.state === 'ended');
+        const res = await ctx.request.delete(`/channels/${channelId}/bots/${claude.id}`).set(owner.auth);
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        // At once, not after the grace period: the row says why
+        const row = await sessionRow(sessionId);
+        expect(row).toMatchObject({ state: 'ended', end_reason: 'access_lost' });
+        expect(await update).toMatchObject({ endReason: 'access_lost' });
+    });
+
+    test('a bot removed from the channel cannot re-attach within the grace period', async () => {
+        const first = await connectTerminal(claude);
+        const res = await ctx.request.delete(`/channels/${channelId}/bots/${claude.id}`).set(owner.auth);
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        // Back inside the grace period, as a reconnecting agora-mcp would be
+        const socket = io('http://localhost:4999', {
+            transports: ['websocket'], reconnection: false, autoConnect: false,
+            auth: { type: 'bot', token: claude.token, mode: 'mcp' },
+        });
+        sockets.push(socket);
+        const attached = event(socket, 'TerminalSession');
+        socket.connect();
+        expect((await attached).sessions).toEqual([]);
+        expect((await sessionRow(first.sessionId)).state).toBe('ended');
+        expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
+    });
+
+    test('a connected socket cannot resurrect a session after access went by another path', async () => {
+        const { socket, sessionId } = await connectTerminal(claude);
+        // Access removed behind the route's back: no end, no socket eviction
+        await ctx.db.query('DELETE FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [claude.id, channelId]);
+        socket.emit('Listening', { listening: true });
+        await until(async () => (await sessionRow(sessionId)).state === 'ended', 'session end');
+        await new Promise(r => setTimeout(r, 200));
+        expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
+        expect((await sessionRow(sessionId)).end_reason).toBe('access_lost');
+    });
+
+    test('an attach racing a removal waits for it and creates nothing (access row is locked)', async () => {
+        // The removal's transaction: the row is deleted but not yet committed
+        const removal = await ctx.db.connect();
+        let committed = false;
+        let attach: ReturnType<typeof attachTerminal> | undefined;
+        try {
+            await removal.query('BEGIN');
+            await removal.query('DELETE FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [claude.id, channelId]);
+            let done = false;
+            attach = attachTerminal(ctx.db, claude.id, [channelId], 'mcp').then(r => { done = true; return r; });
+            await new Promise(r => setTimeout(r, 400));
+            expect(done, 'attach must wait for the uncommitted removal').toBe(false);
+            await endTerminalForChannel(removal, claude.id, channelId);
+            await removal.query('COMMIT');
+            committed = true;
+        } finally {
+            // A failed step must not leave the row lock held: afterEach re-inserts that row
+            if (!committed) await removal.query('ROLLBACK').catch(() => {});
+            removal.release();
+        }
+        expect((await attach!).attached).toEqual([]);
+        expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
     });
 
     test('a bot socket without presence (a hosted run, --no-presence) makes no terminal session', async () => {

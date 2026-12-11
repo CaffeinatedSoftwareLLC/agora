@@ -122,6 +122,24 @@ export const configSchema = z.object({
 export type Config = z.infer<typeof configSchema>;
 export type LocalProfile = Config['profiles'][string];
 
+const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+let warnedInsecure = false;
+/** Test hook: let the one-time warning fire again. */
+export function resetInsecureWarning() { warnedInsecure = false; }
+
+/**
+ * Same rule as agora-mcp's checkInstanceUrl: the schema already refuses anything but http(s). Plain http to
+ * a non-loopback host is allowed (boxes and Docker networks use it) but warns once, since the bot and host
+ * tokens then travel unencrypted; AGORA_ALLOW_INSECURE_HTTP=1 silences it.
+ */
+export function warnIfInsecureInstance(instance: string, env: Record<string, string | undefined> = process.env): boolean {
+    const url = new URL(instance);
+    if (url.protocol === 'https:' || LOOPBACK_HOSTS.includes(url.hostname) || env.AGORA_ALLOW_INSECURE_HTTP === '1' || warnedInsecure) return false;
+    warnedInsecure = true;
+    console.error(`agora-host: warning: ${url.origin} is plain http, so the host and bot tokens are sent unencrypted to ${url.hostname}. Set AGORA_ALLOW_INSECURE_HTTP=1 to silence this warning.`);
+    return true;
+}
+
 export async function loadConfig(path: string): Promise<Config> {
     // Never include input values (which may be credentials) in validation errors.
     let parsed: unknown;
@@ -130,6 +148,7 @@ export async function loadConfig(path: string): Promise<Config> {
     // Custom issue messages are fixed text from this file, never input values
     if (!result.success) throw new HostConfigError(`Invalid host config (${result.error.issues.map(i => i.code === 'custom' ? i.message : i.code).join(', ')})`);
     const config = result.data;
+    warnIfInsecureInstance(config.instance);
     for (const [name, p] of Object.entries(config.profiles)) {
         if (p.adapter === 'gemini' && p.auth === 'subscription' && !p.allowSubscriptionAtOwnRisk)
             throw new HostConfigError(`Profile "${name}": ${GEMINI_SUBSCRIPTION_REFUSAL}`);

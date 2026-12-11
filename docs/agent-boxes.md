@@ -72,7 +72,7 @@ A box belongs to one person. That is the server owner, unless they give the box 
 |---|---|---|---|
 | `api`, `postgres`, `redis` | High | everything Agora stores | Docker access |
 | `boxd` | High (Docker access through its own socket proxy) | DB access to box rows, host and bot token minting | untrusted input: it reads only DB rows and Docker API replies, never traffic from a box |
-| `box-socket-proxy` | — | a Docker API allowlist for `<instance>-box-*` names | anything else (see §7.2) |
+| `box-socket-proxy` | — | a validating Docker API proxy for `<instance>-box-*` names and boxd's exact create bodies | anything else (see §7.2) |
 | `edge` | Medium: parses traffic from boxes | DB access (box rows, allowlists, edge requests), `AGORA_ENCRYPTION_KEY` (to decrypt the owner's GitHub token for one request), `AGORA_EDGE_SECRET` | Docker access |
 | a box | **Untrusted** (yeet mode) | its own bot token, its own host token, its own CLI login, its home folder | any other box's anything; any Agora secret; any GitHub or registry credential |
 
@@ -308,16 +308,16 @@ env            AGORA_BOX_ID, AGORA_INSTANCE_URL=http://edge:8080, AGORA_HOST_TOK
 
 ### 7.2 Docker access
 
-boxd reaches Docker only through its own `box-socket-proxy` (the same `wollomatic/socket-proxy` image the runner uses), which allows:
+boxd reaches Docker only through its own `box-socket-proxy`: the validating proxy the runner uses (`src/docker-proxy-main.ts`, built from the backend image), in box mode (`AGORA_PROXY_MODE=box`, policy in `src/runtime/docker-box-policy.ts`), on a network (`boxd-docker`) that only boxd shares. It allows:
 - `_ping`, `version`, `info`, `containers/json`, `networks` (list), `volumes` (list),
 - create, start, stop, restart, kill, inspect, delete of containers named `<instance>-box-<ulid>`,
 - create, inspect, connect, disconnect, delete of networks named `<instance>_box_<ulid>`,
 - create, inspect, delete of volumes named `<instance>-box-<ulid>-home`,
-- `images/<name>/json`.
+- `images/<name>/json` for the configured box image only.
 
-No exec, no attach, no bind mounts (`-allowbindmountfrom` points nowhere), no image pulls or builds. Start, stop, inspect, connect and delete are limited to the instance's names, so one install's boxd can't touch another's boxes. **Create is not name-filtered** (the name travels in the query or the body), so what boxd creates rests on boxd itself, below.
+No exec, no attach, no image pulls or builds. Every call is limited to the instance's names, so one install's boxd can't touch another's boxes.
 
-The proxy filters paths, not request bodies: it can't stop a create request that asks for privileges, another network or another box's volume. That is boxd's job, and the residual risk is the same as the runner's (sandbox spec T9): a compromised boxd could create a privileged container. So boxd stays small, builds every body from the constants above, and before each start inspects the container and refuses to start it (and alerts) unless its image, user (root, for the init), runtime, capabilities (drop ALL and add exactly the init's four, in whatever spelling Docker reports), read-only flag, tmpfs (all four), its single volume (its own `-home`), its single network (its own) with address `.3`, and its labels are exactly what the row says. It also checks that the container's entrypoint (the absolute interpreter, `-I`, the init), command, `PATH`, `HOME` and working directory are exactly boxd's and that no loader variable (`LD_*`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `BASH_ENV`, ...) is set, and that its own volume is mounted by no other container, and that the home volume is a plain `local` volume with no driver options (a local volume with `type=none,o=bind,device=…` would be a host bind mount under another name).
+The proxy also reads the body of `containers/create`, `networks/create`, `volumes/create` and the edge's `networks/<n>/connect`, and refuses any that is not exactly what boxd sends. It builds the expected body with boxd's own functions (`containerSpec`, `networkSpec`, `volumeSpec`), so the two cannot drift: the name, network and volume must all be one box's, the runtime `runsc` (`runc` only with `AGORA_BOX_INSECURE_DEV=1`), the image the configured one, the subnet a /28 inside `AGORA_BOX_SUBNETS`, the limits within the instance ceilings, and the Env the fixed variables plus the row's tokens and profile and at most one `<NAME>_API_KEY`. A privileged, host-network, bind-mounted, device, host-namespace or extra-capability container, a `local` volume with driver options (a bind mount in disguise) and a network with another driver or without `inhibit_ipv4` are refused with 403. A compromised boxd can therefore still create a box container of its own spec, but not a privileged one, and the check below stays as the second line. boxd also stays small, builds every body from the constants above, and before each start inspects the container and refuses to start it (and alerts) unless its image, user (root, for the init), runtime, capabilities (drop ALL and add exactly the init's four, in whatever spelling Docker reports), read-only flag, tmpfs (all four), its single volume (its own `-home`), its single network (its own) with address `.3`, and its labels are exactly what the row says. It also checks that the container's entrypoint (the absolute interpreter, `-I`, the init), command, `PATH`, `HOME` and working directory are exactly boxd's and that no loader variable (`LD_*`, `PYTHON*`, `NODE_OPTIONS`, `NODE_PATH`, `BASH_ENV`, ...) is set, and that its own volume is mounted by no other container, and that the home volume is a plain `local` volume with no driver options (a local volume with `type=none,o=bind,device=…` would be a host bind mount under another name).
 
 ## 8. agora-host inside a box
 

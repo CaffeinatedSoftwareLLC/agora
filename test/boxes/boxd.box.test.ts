@@ -1,12 +1,17 @@
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import Docker from 'dockerode';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BoxDocker } from '../../src/boxes/boxd/docker';
+import { containerSpec, volumeSpec } from '../../src/boxes/boxd/spec';
 import { Reconciler, type ReconcileConfig } from '../../src/boxes/boxd/reconcile';
 import { parsePools } from '../../src/boxes/boxd/subnets';
 import { boxContainerName, boxNetworkName, boxVolumeName } from '../../src/lib/boxes/contract';
 import { generateUlid } from '../../src/utils/ulid';
 import { preflight } from '../../src/boxd-main';
+import { createDockerProxyServer } from '../../src/runtime/docker-proxy';
 import { MemoryStore, quietLog } from './boxd-fakes';
 import { docker, until } from './harness';
 
@@ -15,34 +20,27 @@ import { docker, until } from './harness';
  * runc (AGORA_BOX_INSECURE_DEV=1), a stand-in box image and a stand-in edge container. The DB is
  * an in-memory store: token minting is covered by test/integration/box-tokens.integration.test.ts.
  *
- * boxd talks to Docker through a real wollomatic/socket-proxy started here with the allowlist
- * docker-compose.prod.yml gives box-socket-proxy, so every call boxd makes is checked against it.
- * If that image isn't on the engine the test talks to Docker directly and says so.
+ * boxd talks to Docker through the validating proxy in box mode (src/runtime/docker-box-policy.ts,
+ * the box-socket-proxy service of docker-compose.prod.yml) started here in-process on the engine's
+ * socket, so every call boxd makes, and every create body, is checked by it. Without a Docker
+ * socket at /var/run/docker.sock (Docker Desktop on Windows) the test talks to Docker directly and says so.
  * Everything it creates is named agora-boxtest-bd<random>* and removed at the end.
  */
 
 const INSTANCE = `agora-boxtest-bd${randomBytes(2).toString('hex')}`;
 const IMAGE = 'agora/box:boxtest';
 const EDGE = `${INSTANCE}-box-edge-1`;
-const PROXY = `${INSTANCE}-proxy`;
 const IMGSRC = `${INSTANCE}-imgsrc`;
-const PROXY_IMAGE = 'wollomatic/socket-proxy:1.13.1';
 
-/** The box-socket-proxy allowlist (docker-compose.prod.yml), for this test's instance name. */
-function boxProxyArgs(instance: string): string[] {
-    const c = `${instance}-box-[0-9a-z]{26}`;
-    const n = `${instance}_box_[0-9a-z]{26}`;
-    return [
-        '-loglevel=info',
-        '-listenip=0.0.0.0',
-        '-allowfrom=0.0.0.0/0',
-        '-allowbindmountfrom=/nonexistent-agora-no-bind-mounts',
-        '-allowHEAD=(/v1\\.[0-9]+)?/_ping',
-        `-allowGET=(/v1\\.[0-9]+)?/(_ping|version|info|containers/json|networks|volumes|containers/${c}/json|networks/${n}|volumes/${c}-home|images/agora/box:[0-9A-Za-z._-]+/json)`,
-        `-allowPOST=(/v1\\.[0-9]+)?/(containers/create|containers/${c}/(start|stop|restart|kill)|networks/create|networks/${n}/(connect|disconnect)|volumes/create)`,
-        `-allowDELETE=(/v1\\.[0-9]+)?/(containers/${c}|networks/${n}|volumes/${c}-home)`,
-    ];
+/** The box-socket-proxy of docker-compose.prod.yml: the validating proxy in box mode, for this test's instance name. */
+function startBoxProxy(): http.Server {
+    return createDockerProxyServer({
+        socketPath: '/var/run/docker.sock', allowedImage: '', allowedNetwork: '', allowRunc: true, instance: INSTANCE,
+        box: { instance: INSTANCE, image: IMAGE, pools: parsePools('10.213.0.0/16'), allowRunc: true, edgeContainer: EDGE },
+    });
 }
+let proxyServer: http.Server | null = null;
+const answers: { method: string; url: string; status: number }[] = [];
 
 async function must(...args: string[]) {
     const r = await docker(...args);
@@ -73,16 +71,15 @@ beforeAll(async () => {
     await must('run', '-d', '--name', EDGE, '--label', `org.agora.instance=${INSTANCE}`, 'alpine:latest', 'sleep', '1000000');
 
     let api: Docker;
-    if ((await docker('image', 'inspect', PROXY_IMAGE)).code === 0) {
-        // Root only here: Docker Desktop's socket isn't group-readable by nobody (compose uses DOCKER_GID)
-        await must('run', '-d', '--name', PROXY, '--user', '0:0', '-p', '127.0.0.1::2375',
-            '-v', '/var/run/docker.sock:/var/run/docker.sock:ro', PROXY_IMAGE, ...boxProxyArgs(INSTANCE));
-        const port = Number((await must('port', PROXY, '2375')).split('\n')[0].split(':').pop());
-        api = new Docker({ host: '127.0.0.1', port });
-        await until('socket proxy', async () => { await api.ping(); return true; }, 30_000, 500);
+    if (fs.existsSync('/var/run/docker.sock')) {
+        proxyServer = startBoxProxy();
+        proxyServer.on('request', (req, res) => res.on('finish', () => answers.push({ method: req.method!, url: req.url!, status: res.statusCode })));
+        await new Promise<void>(res => proxyServer!.listen(0, '127.0.0.1', res));
+        api = new Docker({ host: '127.0.0.1', port: (proxyServer.address() as AddressInfo).port });
+        await api.ping();
         viaProxy = true;
     } else {
-        console.warn(`[boxd.box] ${PROXY_IMAGE} is not on this engine: talking to Docker directly, the allowlist is not exercised`);
+        console.warn('[boxd.box] no Docker socket at /var/run/docker.sock: talking to Docker directly, the box proxy is not exercised');
         api = new Docker();
     }
     boxDocker = new BoxDocker(api);
@@ -101,7 +98,8 @@ afterAll(async () => {
     const label = `label=org.agora.instance=${INSTANCE}`;
     const ids = (await docker('ps', '-aq', '--filter', label)).stdout.split(/\s+/).filter(Boolean);
     if (ids.length) await docker('rm', '-f', ...ids);
-    await docker('rm', '-f', EDGE, PROXY, IMGSRC);
+    if (proxyServer) await new Promise<void>(res => proxyServer!.close(() => res()));
+    await docker('rm', '-f', EDGE, IMGSRC);
     const nets = (await docker('network', 'ls', '-q', '--filter', label)).stdout.split(/\s+/).filter(Boolean);
     if (nets.length) await docker('network', 'rm', ...nets);
     const vols = (await docker('volume', 'ls', '-q', '--filter', label)).stdout.split(/\s+/).filter(Boolean);
@@ -253,18 +251,18 @@ describe('boxd on a real engine', () => {
         expect(await exists('volume', vol)).toBe(false);
     });
 
-    it('used only endpoints the box socket proxy allows', async () => {
+    it('used only what the box socket proxy allows', async () => {
         if (!viaProxy) return;
-        console.log(`[boxd.box] boxd went through ${PROXY_IMAGE} with the box allowlist`);
-        const logs = await docker('logs', PROXY);
-        // The proxy logs a blocked request as "request blocked"
-        const blocked = (logs.stdout + logs.stderr).split('\n').filter(l => /blocked/i.test(l));
-        expect(blocked).toEqual([]);
+        console.log('[boxd.box] boxd went through the validating proxy in box mode');
+        expect(answers.filter(a => a.status === 403)).toEqual([]);
+        // Every create (container, network, volume) boxd made was read and passed
+        expect(answers.filter(a => a.method === 'POST' && /\/(containers|networks|volumes)\/create/.test(a.url)).length).toBeGreaterThanOrEqual(3);
     });
 
     it('the proxy refuses anything outside the allowlist', async () => {
         if (!viaProxy) return;
-        const port = Number((await must('port', PROXY, '2375')).split('\n')[0].split(':').pop());
+        const port = (proxyServer!.address() as AddressInfo).port;
+        answers.length = 0;
         const call = (method: string, path: string, body?: unknown) => fetch(`http://127.0.0.1:${port}${path}`, {
             method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined,
         }).then(res => res.status);
@@ -276,12 +274,21 @@ describe('boxd on a real engine', () => {
         expect(await call('POST', '/build')).toBe(403);
         expect(await call('GET', '/images/alpine:latest/json')).toBe(403);
         expect(await call('DELETE', `/volumes/${INSTANCE}-files-data`)).toBe(403);
-        // A bind mount in a create body is refused by -allowbindmountfrom
+        // A bind mount in a create body is refused by the body check
         expect(await call('POST', `/containers/create?name=${boxContainerName(INSTANCE, generateUlid())}`, {
             Image: IMAGE, HostConfig: { Binds: ['/var/run/docker.sock:/var/run/docker.sock'] },
         })).toBe(403);
-        // The check in the previous test would have seen these
-        const logs = await docker('logs', PROXY);
-        expect((logs.stdout + logs.stderr).split('\n').filter(l => /blocked/i.test(l)).length).toBeGreaterThanOrEqual(8);
+        // A volume that is a host bind mount under another name, and a privileged copy of boxd's own spec
+        const id = generateUlid();
+        expect(await call('POST', '/volumes/create', { ...volumeSpec(INSTANCE, id), DriverOpts: { type: 'none', o: 'bind', device: '/' } })).toBe(403);
+        expect(await call('POST', `/containers/create?name=${boxContainerName(INSTANCE, id)}`, {
+            ...containerSpec({
+                instance: INSTANCE, boxId: id, generation: 1, image: IMAGE, imageVersion: 1, runtime: 'runc', subnet: '10.213.0.16/28',
+                limits: { cpus: 1, memoryMb: 512, pids: 64 }, hostToken: 'x', relayToken: 'x', botId: 'x', botToken: 'x',
+                profile: { name: 'x', adapter: 'claude', auth: 'subscription', apiKeyEnv: null, workdirAlias: 'work', repos: [] }, apiKey: null,
+            }),
+            HostConfig: { Privileged: true },
+        })).toBe(403);
+        expect(answers.filter(a => a.status === 403).length).toBeGreaterThanOrEqual(10);
     });
 });
