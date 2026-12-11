@@ -218,7 +218,8 @@ describe('rotateEncryptionKey', () => {
         // Foreign keys are skipped on this connection: the rows only need to exist for the rotation to find them
         const c = await ctx.db.connect();
         try {
-            await c.query('SET session_replication_role = replica');
+            await c.query('BEGIN');
+            await c.query('SET LOCAL session_replication_role = replica');
             await c.query(
                 `INSERT INTO agent_boxes (id, server_id, profile_id, host_id, api_key_enc, api_key_iv, api_key_tag)
                  VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -238,6 +239,10 @@ describe('rotateEncryptionKey', () => {
             await c.query(
                 `INSERT INTO agent_boxes (id, server_id, profile_id, host_id) VALUES ($1, $2, $3, $4)`,
                 [generateUlid(), serverId, generateUlid(), generateUlid()]);
+            await c.query('COMMIT');
+        } catch (err) {
+            await c.query('ROLLBACK').catch(() => {});
+            throw err;
         } finally {
             c.release();
         }

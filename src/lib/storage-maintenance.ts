@@ -194,6 +194,9 @@ export async function rotateEncryptionKey(
             );
             result.pushHandles++;
         }
+        // One transaction on purpose: the fingerprint switch must be atomic with every re-seal. These tables
+        // are small by nature (one row per box, per model agent, per pending login, per server GitHub token),
+        // so loading all rows and updating them one by one is cheap.
         for (const col of OTHER_SEALED_COLUMNS) {
             const rows = await tx.query(
                 `SELECT ${col.idColumn} AS id, ${col.prefix}_enc AS enc, ${col.prefix}_iv AS iv, ${col.prefix}_tag AS tag FROM ${col.table}
