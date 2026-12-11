@@ -1,10 +1,9 @@
 import { FastifyInstance } from 'fastify';
-import path from 'path';
 import { generateUlid } from '../utils/ulid';
 import { Permissions } from '../permissions';
 import { checkChannelPermissions as checkFilePermissions, uploadPermissions } from '../lib/channel-access';
 import { storage } from '../lib/storage';
-import { encryptFile, decryptFile } from '../lib/encryption';
+import { decryptFile } from '../lib/encryption';
 import { INLINE_SAFE_MIMES } from '../lib/file-validation';
 import { storeFile, uploadByteLimit, FILE_TOO_LARGE, readUploadPart } from '../lib/file-store';
 import { searchChannelFiles, MAX_LIMIT } from '../lib/file-search';

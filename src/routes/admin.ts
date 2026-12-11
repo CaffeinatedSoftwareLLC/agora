@@ -493,7 +493,7 @@ export async function adminRoutes(app: FastifyInstance) {
     // GET /admin/settings/runtime — sandbox code retention
     app.get('/admin/settings/runtime', {
         preHandler: [requireInstanceAdmin],
-    }, async (request, reply) => {
+    }, async (_request, reply) => {
         const days = await codeRetentionDays(app.db);
         return reply.send({ codeRetentionDays: days });
     });

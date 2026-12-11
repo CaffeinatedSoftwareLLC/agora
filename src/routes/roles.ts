@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { generateUlid } from '../utils/ulid';
-import { Permissions, computePermissions, KNOWN_PERMS_MASK } from '../permissions';
+import { Permissions, KNOWN_PERMS_MASK } from '../permissions';
 import { loadAndComputePermissions } from './bots';
 import { DIRECTOR_ROLE_ERROR, isServerOwner, OWNER_ONLY_ERROR, roleCarriesDirectAgents, touchesDirectAgents } from '../lib/direct-agents';
 import { loadChannelPermissions } from '../lib/channel-access';
