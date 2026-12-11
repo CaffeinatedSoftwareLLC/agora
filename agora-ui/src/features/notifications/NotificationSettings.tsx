@@ -7,11 +7,7 @@ import {
   type NotificationType,
   type PushDevice,
 } from '../../lib/contracts/notifications';
-
-function formatDate(value: string | null): string {
-  if (!value) return 'Never';
-  return new Date(value).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
+import { formatDate } from '../../lib/format';
 
 const TOGGLE = 'mt-0.5 h-5 w-5 shrink-0 accent-primary';
 

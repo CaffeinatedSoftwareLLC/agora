@@ -62,8 +62,8 @@ export function isHiddenInRun(run: NoticeRun | null, expanded: boolean): boolean
   return !!run && !expanded && run.position > 0;
 }
 
-export const NOTICE_MAX_LINES = 6;
-export const NOTICE_MAX_CHARS = 600;
+const NOTICE_MAX_LINES = 6;
+const NOTICE_MAX_CHARS = 600;
 
 /** Text shown for a notice while collapsed, or null when it is short enough to show in full. */
 export function truncateNotice(

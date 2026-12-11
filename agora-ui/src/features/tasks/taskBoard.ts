@@ -8,9 +8,9 @@ import { ERRORS, NO_AUTHORITY, limitStopText, type LimitStop } from '../agents/a
  */
 
 export type CardStatus = 'todo' | 'in_progress' | 'review' | 'done';
-export type PrState = 'open' | 'draft' | 'merged' | 'closed';
+type PrState = 'open' | 'draft' | 'merged' | 'closed';
 
-export interface TaskCardSession {
+interface TaskCardSession {
   id: string;
   profile: string;
   state: 'live' | 'shelved' | 'ended';
@@ -132,7 +132,7 @@ export interface GithubRule {
   status: { lastPolledAt: string | null; lastCheckedAt: string | null; result: string | null; found: number | null; created: number | null };
   limits: { defaultPollMinutes: number; minPollMinutes: number; maxPollMinutes: number; scanLimit: number };
 }
-export interface AutostartOption { name: string; planOwned: boolean; allowed: boolean; never?: boolean; reason: string | null }
+interface AutostartOption { name: string; planOwned: boolean; allowed: boolean; never?: boolean; reason: string | null }
 export interface GithubRuleState { rule: GithubRule | null; canConfigure: boolean; autostartOptions: AutostartOption[] }
 export interface GithubRuleInput {
   import: { mode: 'off' | 'label' | 'all'; label?: string };
