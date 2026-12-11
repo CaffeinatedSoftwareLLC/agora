@@ -397,8 +397,9 @@ export function opencodeConfig(model: string, provider: string, boxed = false): 
         permission: boxed ? { '*': 'allow', websearch: 'deny', codesearch: 'deny' } : { '*': 'ask', todowrite: 'allow', todoread: 'allow' } });
 }
 
-/** Keep the bot token out of the shell commands Codex runs on a machine (it is not a Codex shell secret: the Agora MCP server gets it through `env_vars`). */
-const CODEX_SHELL_NO_TOKEN = ['-c', 'shell_environment_policy.exclude=["AGORA_BOT_TOKEN"]'];
+/** Keep the host's secrets out of the shell commands Codex runs on a machine. Checked against codex 0.166: its default
+ * filter for names containing KEY, SECRET or TOKEN is off, and `filters` entries merge by name (a `exclude` array would replace any other). */
+const CODEX_SHELL_NO_SECRETS = ['AGORA_BOT_TOKEN', 'ACCESS_TOKEN', 'CODEX_API_KEY'].flatMap(n => ['-c', `shell_environment_policy.filters.${n}="exclude"`]);
 
 /** `prompt` replaces the wake prompt: a verify fix turn resuming the same conversation (verify.ts). */
 /**
@@ -543,9 +544,8 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
         let args: string[];
         if (local.adapter === 'codex') {
             // Codex hands the MCP server this name from its own environment (`env_vars`), so the token
-            // has to be there. Codex's shell tool inherits that environment, minus names matching
-            // *KEY*, *SECRET*, *TOKEN* by default; the explicit exclude keeps it out even if that
-            // default changes (it is not applied to the MCP server, which gets `env_vars` below).
+            // has to be there. Codex's shell tool inherits that environment, so
+            // the names in CODEX_SHELL_NO_SECRETS are excluded (codex 0.166 filters nothing by default).
             env.AGORA_BOT_TOKEN = token;
             // A top-level CLI override replaces the MCP map: inherited servers/tokens are not passed through.
             // approval_mode "approve" pre-approves a listed tool; Codex 0.163 accepts auto|prompt|writes|approve.
@@ -558,7 +558,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 // "on-request": Codex asks before anything outside its sandbox, and the host
                 // answers from the rules or a tool-request card (siwc/approvals.ts, #93)
                 args = ['app-server', '--listen', 'stdio://', ...PROVIDER_ARGS, ...(yeet ? CODEX_BOX_QUIET : []),
-                    '-c', 'approval_policy="on-request"', '-c', `mcp_servers=${mcp}`, ...(yeet ? [] : CODEX_SHELL_NO_TOKEN),
+                    '-c', 'approval_policy="on-request"', '-c', `mcp_servers=${mcp}`, ...(yeet ? [] : CODEX_SHELL_NO_SECRETS),
                     ...(perms.codex.network ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
                     ...(perms.codex.webSearch ? ['-c', 'web_search="live"'] : []),
                     ...(process.platform === 'win32' ? ['-c', `windows.sandbox=${JSON.stringify(local.windowsSandbox)}`] : [])];
@@ -577,7 +577,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             // stays off because a box has no open web (§4.2). Never on a machine.
             const codexBox = BOX_ADAPTERS.codex;
             const policy = yeet ? [...codexBox.yeet.args, '-c', `mcp_servers=${mcp}`, ...codexBox.yeet.noOpenWeb, ...codexBox.quiet.args]
-                : ['-s', perms.codex.sandbox, '-c', 'approval_policy="never"', '-c', `mcp_servers=${mcp}`, ...CODEX_SHELL_NO_TOKEN,
+                : ['-s', perms.codex.sandbox, '-c', 'approval_policy="never"', '-c', `mcp_servers=${mcp}`, ...CODEX_SHELL_NO_SECRETS,
                     ...(perms.codex.network ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
                     ...(perms.codex.webSearch ? ['-c', 'web_search="live"'] : []),
                     ...(process.platform === 'win32' ? ['-c', `windows.sandbox=${JSON.stringify(local.windowsSandbox)}`] : [])];
