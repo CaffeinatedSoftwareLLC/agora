@@ -16,8 +16,8 @@ import { utcDay, type InstallReport, type TelemetryStore } from './telemetry-sto
  */
 export const PROBLEM_MAX_BYTES = 256 * 1024;
 /** JSON escaping can grow a 256 KB report; the byte limit is checked on the decoded text. */
-export const PROBLEM_BODY_LIMIT = 6 * PROBLEM_MAX_BYTES;
-export const PROBLEM_DAYS = 90;
+const PROBLEM_BODY_LIMIT = 6 * PROBLEM_MAX_BYTES;
+const PROBLEM_DAYS = 90;
 
 export interface TelemetryOptions {
     store: TelemetryStore;
