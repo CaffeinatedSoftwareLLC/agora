@@ -283,7 +283,7 @@ export async function aiProviderRoutes(app: FastifyInstance) {
         } catch {
             return reply.send({ ok: false, error: 'Stored API key could not be decrypted' });
         }
-        const creds = { apiKey, baseUrl: row.base_url || undefined, accountId: row.account_id || undefined };
+        const creds = { apiKey, baseUrl: row.base_url || undefined, accountId: row.account_id || undefined, allowPrivate: await allowPrivateBaseUrls(db) };
         return reply.send(await adapter.testConnection(creds, testModel ?? '', testCapability));
     });
 

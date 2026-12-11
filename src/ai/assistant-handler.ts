@@ -207,6 +207,7 @@ async function streamChatReply(
             model: chat.model,
             apiKey: chat.credentials.apiKey,
             baseUrl: chat.credentials.baseUrl,
+            allowPrivate: chat.credentials.allowPrivate,
             systemPrompt,
         },
         messages,

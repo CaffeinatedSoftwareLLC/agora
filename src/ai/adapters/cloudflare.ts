@@ -55,6 +55,7 @@ async function run(creds: ProviderCredentials, model: string, body: object, time
     const json = await postDecision({
         provider: 'Cloudflare',
         url: endpoint(creds, model),
+        allowPrivate: creds.allowPrivate,
         headers: { Authorization: `Bearer ${creds.apiKey ?? ''}` },
         body: { model: MODELS[model].selector, ...body },
         timeoutMs,
