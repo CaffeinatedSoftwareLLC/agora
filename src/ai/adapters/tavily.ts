@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import type { Adapter, ProviderCredentials, SearchRequest, SearchResult } from './types';
 import { apiError, joinUrl, networkError, refuseRedirect } from './sse';
 
@@ -12,7 +13,7 @@ async function tavilySearch(creds: ProviderCredentials, depth: string, query: st
     }
     let res: Response;
     try {
-        res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/search'), {
+        res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/search'), {
             method: 'POST',
             redirect: 'manual',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey ?? ''}` },

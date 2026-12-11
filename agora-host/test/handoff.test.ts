@@ -1,7 +1,8 @@
 import { afterEach, expect, it } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { handoffNotes } from '../src/handoff.js';
 import { wakePrompt } from '../src/prompt.js';
 import { claimSchema } from '../src/types.js';
@@ -89,7 +90,7 @@ it('finds the pinned commit and gives read-only inspect and patch-file apply com
     expect(note).toContain(`handoff_accept with offer_id ${id(30)}`);
     expect(note).toContain(`git diff HEAD...${r.sha}`);
     expect(note).toContain(`git diff --binary ${r.base} ${r.sha} --output "`);
-    expect(note).toContain(`agora-handoff-${id(30)}.patch"`);
+    expect(note).toContain(`${id(30)}.patch"`);
     expect(note).toContain('git apply "');
     expect(note).not.toMatch(/\|\s*git apply/);
     expect(note).toContain("Never write to the sender's worktree");
@@ -131,10 +132,28 @@ it('asks the agent to find the merge base itself when the host could not, withou
         if (args[0] === 'merge-base') throw new Error('no base');
         return git(cwd, args);
     }) as typeof git;
-    const [note] = await handoffNotes(withOffer(r.sha), r.recipient, run);
+    const t = await tempDir(); cleanups.push(t.cleanup);
+    const [note] = await handoffNotes(withOffer(r.sha), r.recipient, run, t.dir);
     expect(note).toContain(`git merge-base HEAD ${r.sha} and use its output as <base>`);
     expect(note).toContain(`git diff --binary <base> ${r.sha} --output`);
     expect(note).not.toContain('$(');
+});
+
+it('puts the patch in a private per-offer folder, not a predictable name in the shared temp folder', async () => {
+    const r = await repo();
+    const t = await tempDir(); cleanups.push(t.cleanup);
+    const [note] = await handoffNotes(withOffer(r.sha), r.recipient, git, t.dir);
+    const patch = /--output "([^"]+)"/.exec(note)![1];
+    const folder = dirname(patch);
+    expect(folder).not.toBe(t.dir);
+    expect(dirname(folder)).toBe(t.dir);
+    expect(basename(folder)).toMatch(/^agora-handoff-.{6}$/);
+    expect(patch).not.toBe(join(t.dir, `agora-handoff-${id(30)}.patch`));
+    expect(existsSync(patch)).toBe(false);
+    if (process.platform !== 'win32') expect(statSync(folder).mode & 0o777).toBe(0o700);
+    // two calls never share a folder
+    const [again] = await handoffNotes(withOffer(r.sha), r.recipient, git, t.dir);
+    expect(dirname(/--output "([^"]+)"/.exec(again)![1])).not.toBe(folder);
 });
 
 it('says when the commit is not here, when nothing is pinned, and when the sender was mid-turn', async () => {
@@ -143,9 +162,10 @@ it('says when the commit is not here, when nothing is pinned, and when the sende
     expect(missing).toContain("not in this host's repository");
     const [none] = await handoffNotes(withOffer(null), r.recipient);
     expect(none).toContain('pins no commit');
-    const [running] = await handoffNotes(withOffer(r.sha, { senderRunning: true }), r.recipient);
+    const t = await tempDir(); cleanups.push(t.cleanup);
+    const [running] = await handoffNotes(withOffer(r.sha, { senderRunning: true }), r.recipient, git, t.dir);
     expect(running).toContain('edits from the turn the sender had in progress are not in it');
-    const [owned] = await handoffNotes(withOffer(r.sha, { status: 'accepted' }), r.recipient);
+    const [owned] = await handoffNotes(withOffer(r.sha, { status: 'accepted' }), r.recipient, git, t.dir);
     expect(owned).toContain(`You own the task of thread ${id(7)}`);
     expect(await handoffNotes(claim(), r.recipient)).toEqual([]);
 });

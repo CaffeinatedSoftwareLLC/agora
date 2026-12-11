@@ -85,6 +85,7 @@ export function systemOneAdapter(p: SystemOneProvider): Adapter {
     const call = (creds: ProviderCredentials, body: unknown, timeoutMs: number) => postDecision({
         provider: p.provider,
         url: joinUrl(creds.baseUrl || p.baseUrl, '/v1/systemone'),
+        allowPrivate: creds.allowPrivate,
         headers: { Authorization: `Bearer ${creds.apiKey ?? ''}` },
         body,
         timeoutMs,

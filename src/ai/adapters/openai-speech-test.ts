@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import type { ConnectionResult, ProviderCredentials } from './types';
 import { apiError, joinUrl, networkError, refuseRedirect } from './sse';
 
@@ -7,7 +8,7 @@ export async function testOpenAISpeechConnection(creds: ProviderCredentials, mod
     const base = creds.baseUrl || 'https://api.openai.com/v1';
     try {
         const official = new URL(base).hostname.toLowerCase().replace(/\.$/, '') === 'api.openai.com';
-        const res = await fetch(joinUrl(base, official && model ? `/models/${encodeURIComponent(model)}` : '/models'), {
+        const res = await guardedFetch(creds, joinUrl(base, official && model ? `/models/${encodeURIComponent(model)}` : '/models'), {
             method: 'GET', signal, redirect: 'manual',
             headers: creds.apiKey ? { Authorization: `Bearer ${creds.apiKey}` } : {},
         });
