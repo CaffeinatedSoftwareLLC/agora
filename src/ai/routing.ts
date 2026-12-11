@@ -70,8 +70,9 @@ export async function resolveRoute(db: Queryable, serverId: string, capability: 
         return { ok: false, error: `${adapter.label} does not support "${capability}"` };
     }
 
+    const allowPrivate = await allowPrivateBaseUrls(db);
     if (row.base_url) {
-        const check = await checkBaseUrl(row.base_url, { allowPrivate: await allowPrivateBaseUrls(db) });
+        const check = await checkBaseUrl(row.base_url, { allowPrivate });
         if (!check.ok) return { ok: false, error: check.error };
     }
 
@@ -90,7 +91,7 @@ export async function resolveRoute(db: Queryable, serverId: string, capability: 
             route: row,
             providerId: row.provider_id.trim(),
             adapter,
-            credentials: { apiKey, baseUrl: row.base_url || undefined, accountId: row.account_id || undefined },
+            credentials: { apiKey, baseUrl: row.base_url || undefined, accountId: row.account_id || undefined, allowPrivate },
             model: row.model,
         },
     };

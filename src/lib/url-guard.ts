@@ -7,8 +7,9 @@ import { BlockList, isIP } from 'node:net';
  * (Postgres, Redis, MinIO, cloud metadata). Private targets are allowed only when
  * the instance setting `ai.allow_private_base_urls` is on (e.g. local Ollama).
  *
- * Note: resolution happens before the request, so DNS rebinding between check and
- * fetch is not covered; the check runs on save and again before every call.
+ * Note: this check alone leaves a DNS-rebinding gap (fetch resolves the name again).
+ * Requests go through guardedFetch (guarded-fetch.ts), which resolves once, applies
+ * isPrivateAddress to every address and connects only to those addresses.
  */
 
 const PRIVATE = new BlockList();
@@ -57,7 +58,8 @@ export async function checkBaseUrl(
     if (url.username || url.password) {
         return { ok: false, error: 'base_url must not contain credentials' };
     }
-    if (url.search || url.hash) {
+    // url.search and url.hash are empty for a bare "?" or "#", so look at the raw text too
+    if (url.search || url.hash || /[?#]/.test(raw)) {
         return { ok: false, error: 'base_url must not contain query parameters or fragments' };
     }
     if (opts.allowPrivate) return { ok: true, url: url.toString() };

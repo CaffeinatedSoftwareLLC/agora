@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import type { Adapter, Capability, ChatRequest, MediaResult, ProviderCredentials, SpeechRequest, StreamCallbacks, ToolCall, ToolChatMessage, ToolChatRequest, ToolChatResult, TranscriptionRequest, TranscriptionResult } from './types';
 import { ProviderHttpError } from './types';
 import { apiError, joinUrl, networkError, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
@@ -118,7 +119,7 @@ export const openaiAdapter: Adapter = {
         if (req.systemPrompt) apiMessages.push({ role: 'system', content: req.systemPrompt });
         for (const m of req.messages) apiMessages.push({ role: m.role, content: m.content });
 
-        const res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/chat/completions'), {
+        const res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/chat/completions'), {
             signal: req.signal,
             redirect: 'manual',
             method: 'POST',
@@ -163,7 +164,7 @@ export const openaiAdapter: Adapter = {
         const base = creds.baseUrl || DEFAULT_BASE;
         let res: Response;
         try {
-            res = await fetch(joinUrl(base, '/chat/completions'), {
+            res = await guardedFetch(creds, joinUrl(base, '/chat/completions'), {
                 signal: req.signal,
                 redirect: 'manual',
                 method: 'POST',
@@ -196,7 +197,7 @@ export const openaiAdapter: Adapter = {
     async tts(creds: ProviderCredentials, req: SpeechRequest): Promise<MediaResult> {
         let res: Response;
         try {
-            res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/speech'), {
+            res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/speech'), {
                 signal: audioSignal(req.signal),
                 redirect: 'manual',
                 method: 'POST',
@@ -231,7 +232,7 @@ export const openaiAdapter: Adapter = {
 
         let res: Response;
         try {
-            res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/transcriptions'), {
+            res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/transcriptions'), {
                 signal: audioSignal(req.signal),
                 redirect: 'manual',
                 method: 'POST',
@@ -264,7 +265,7 @@ export const openaiAdapter: Adapter = {
             const base = creds.baseUrl || DEFAULT_BASE;
             const official = officialOpenAI(base);
             // Model metadata checks the key/model without spending reasoning tokens on a ping.
-            const res = await fetch(joinUrl(base, official ? `/models/${encodeURIComponent(model)}` : '/chat/completions'), {
+            const res = await guardedFetch(creds, joinUrl(base, official ? `/models/${encodeURIComponent(model)}` : '/chat/completions'), {
                 signal,
                 redirect: 'manual',
                 method: official ? 'GET' : 'POST',
