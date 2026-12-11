@@ -1,6 +1,5 @@
-import { guardedFetch } from '../../lib/guarded-fetch';
 import type { Adapter, ProviderCredentials, SearchRequest, SearchResult } from './types';
-import { apiError, joinUrl, networkError, refuseRedirect } from './sse';
+import { apiError, joinUrl, providerFetch, refuseRedirect } from './sse';
 
 const DEFAULT_BASE = 'https://api.tavily.com';
 
@@ -11,17 +10,12 @@ async function tavilySearch(creds: ProviderCredentials, depth: string, query: st
     if (!(TAVILY_DEPTHS as readonly string[]).includes(depth)) {
         throw new Error(`Tavily "model" must be a search depth: ${TAVILY_DEPTHS.join(', ')}`);
     }
-    let res: Response;
-    try {
-        res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/search'), {
-            method: 'POST',
-            redirect: 'manual',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey ?? ''}` },
-            body: JSON.stringify({ query, search_depth: depth, max_results: maxResults, include_answer: 'basic' }),
-        });
-    } catch (err) {
-        throw new Error(networkError(err));
-    }
+    const res = await providerFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/search'), {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${creds.apiKey ?? ''}` },
+        body: JSON.stringify({ query, search_depth: depth, max_results: maxResults, include_answer: 'basic' }),
+    });
     refuseRedirect(res, 'Tavily');
     if (!res.ok) throw new Error(await apiError('Tavily', res));
     return res.json();
