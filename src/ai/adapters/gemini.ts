@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import type {
     Adapter, ChatRequest, DialogueRequest, ImageRequest, MediaResult, ProviderCredentials, SearchRequest, SearchResult,
     SpeechRequest, StreamCallbacks, Usage, VideoRequest,
@@ -40,7 +41,7 @@ async function generate(creds: ProviderCredentials, model: string, body: Record<
     const url = joinUrl(creds.baseUrl || DEFAULT_BASE, `${modelPath(model)}:generateContent`);
     let res: Response;
     try {
-        res = await fetch(url, { method: 'POST', redirect: 'manual', headers: headers(creds), body: JSON.stringify(body) });
+        res = await guardedFetch(creds, url, { method: 'POST', redirect: 'manual', headers: headers(creds), body: JSON.stringify(body) });
     } catch (err) {
         throw new Error(networkError(err));
     }
@@ -94,7 +95,7 @@ const DEFAULT_VIDEO_POLL_MS = 10_000;
 async function getJson(url: string, creds: ProviderCredentials, label: string): Promise<any> {
     let res: Response;
     try {
-        res = await fetch(url, { redirect: 'manual', headers: headers(creds) });
+        res = await guardedFetch(creds, url, { redirect: 'manual', headers: headers(creds) });
     } catch (err) {
         throw new Error(networkError(err));
     }
@@ -132,7 +133,7 @@ async function downloadVideo(uri: string, creds: ProviderCredentials): Promise<B
     const url = new URL(uri);
     const apiHost = new URL(creds.baseUrl || DEFAULT_BASE).host;
     if (url.protocol !== 'https:' || url.host !== apiHost) throw new Error('Veo returned an unexpected download URL');
-    let res = await fetch(url, { headers: { 'x-goog-api-key': creds.apiKey ?? '' }, redirect: 'manual' });
+    let res = await guardedFetch(creds, url, { headers: { 'x-goog-api-key': creds.apiKey ?? '' }, redirect: 'manual' });
     if (res.status >= 300 && res.status < 400) {
         res.body?.cancel().catch(() => {});
         const location = res.headers.get('location');
@@ -140,7 +141,7 @@ async function downloadVideo(uri: string, creds: ProviderCredentials): Promise<B
         const next = new URL(location, url);
         if (next.protocol !== 'https:') throw new Error('Veo download redirected to a non-HTTPS URL');
         // One hop only: the storage URL must answer directly
-        res = await fetch(next, { redirect: 'error' });
+        res = await guardedFetch(creds, next, { redirect: 'error' });
     }
     if (!res.ok) throw new Error(await apiError('Veo download', res));
     return readCapped(res, MAX_VIDEO_BYTES);
@@ -192,7 +193,7 @@ export const geminiAdapter: Adapter = {
 
         let res: Response;
         try {
-            res = await fetch(joinUrl(base, `${modelPath(req.model)}:predictLongRunning`), {
+            res = await guardedFetch(creds, joinUrl(base, `${modelPath(req.model)}:predictLongRunning`), {
                 method: 'POST',
                 redirect: 'manual',
                 headers: headers(creds),
@@ -280,7 +281,7 @@ export const geminiAdapter: Adapter = {
 
     async streamChat(creds: ProviderCredentials, req: ChatRequest, callbacks: StreamCallbacks) {
         const url = joinUrl(creds.baseUrl || DEFAULT_BASE, `${modelPath(req.model)}:streamGenerateContent?alt=sse`);
-        const res = await fetch(url, {
+        const res = await guardedFetch(creds, url, {
             method: 'POST',
             headers: headers(creds),
             body: JSON.stringify(buildBody(req, req.maxTokens ?? 4096)),
@@ -324,7 +325,7 @@ export const geminiAdapter: Adapter = {
     async testConnection(creds: ProviderCredentials, model: string) {
         return testConnectionWithTimeout(async signal => {
             const url = joinUrl(creds.baseUrl || DEFAULT_BASE, `${modelPath(model)}:generateContent`);
-            const res = await fetch(url, {
+            const res = await guardedFetch(creds, url, {
                 signal,
                 redirect: 'manual',
                 method: 'POST',

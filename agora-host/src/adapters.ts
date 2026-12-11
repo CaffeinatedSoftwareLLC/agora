@@ -397,6 +397,10 @@ export function opencodeConfig(model: string, provider: string, boxed = false): 
         permission: boxed ? { '*': 'allow', websearch: 'deny', codesearch: 'deny' } : { '*': 'ask', todowrite: 'allow', todoread: 'allow' } });
 }
 
+/** Keep the host's secrets out of the shell commands Codex runs on a machine. Checked against codex 0.166: its default
+ * filter for names containing KEY, SECRET or TOKEN is off, and `filters` entries merge by name (a `exclude` array would replace any other). */
+const CODEX_SHELL_NO_SECRETS = ['AGORA_BOT_TOKEN', 'ACCESS_TOKEN', 'CODEX_API_KEY'].flatMap(n => ['-c', `shell_environment_policy.filters.${n}="exclude"`]);
+
 /** `prompt` replaces the wake prompt: a verify fix turn resuming the same conversation (verify.ts). */
 /**
  * `active` is every session this host is running (the scheduler's set), so a preview port range
@@ -443,7 +447,6 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     await mkdir(local.stateDir, { recursive: true, mode: 0o700 });
     const workspace = await ensureWorkspace(local, claim);
     // Handoff offers: is the sender's pinned commit here, and how to apply it (handoff.ts)
-    const handoffs = await handoffNotes(claim, workspace.cwd);
     const dir = await mkdtemp(join(local.stateDir, 'run-'));
     const tmpDir = join(dir, 'tmp');
     const paths = ['mcp.json', 'mcp.toml', 'schema.json', 'policy.toml', 'omp.yml', 'devin.json'].map(p => join(dir, p));
@@ -464,6 +467,8 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     const allowAll = !!box?.yeet.acpAllowAll && acp;
     try {
         await mkdir(tmpDir, { recursive: true, mode: 0o700 });
+        // The patch files go in private folders inside this run's temp folder, removed with it (handoff.ts)
+        const handoffs = await handoffNotes(claim, workspace.cwd, undefined, tmpDir);
         // This session's own preview ports: the only ones browser_preview will load
         const ports = config.preview ? await sessionPorts(config.preview, claim.session.id, new Set([...active, claim.session.id])) : undefined;
         // On a machine the bot token is not in the CLI's own environment, where a shell command
@@ -527,17 +532,12 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 lurk: isLurkRun(claim), unknownPresets: perms.unknownPresets, acp: acpPlan };
         }
         if (local.adapter === 'gemini') throw new HostConfigError(GEMINI_NOT_HOSTED);
-        await writeFile(paths[0], JSON.stringify({
-            mcpServers: {
-                agora: {
-                    ...server,
-                    env: { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId },
-                },
-            },
-        }), { mode: 0o600 });
         await writeFile(paths[2], JSON.stringify(resultSchema), { mode: 0o600 });
         let args: string[];
         if (local.adapter === 'codex') {
+            // Codex hands the MCP server this name from its own environment (`env_vars`), so the token
+            // has to be there. Codex's shell tool inherits that environment, so
+            // the names in CODEX_SHELL_NO_SECRETS are excluded (codex 0.166 filters nothing by default).
             env.AGORA_BOT_TOKEN = token;
             // A top-level CLI override replaces the MCP map: inherited servers/tokens are not passed through.
             // approval_mode "approve" pre-approves a listed tool; Codex 0.163 accepts auto|prompt|writes|approve.
@@ -550,7 +550,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 // "on-request": Codex asks before anything outside its sandbox, and the host
                 // answers from the rules or a tool-request card (siwc/approvals.ts, #93)
                 args = ['app-server', '--listen', 'stdio://', ...PROVIDER_ARGS, ...(yeet ? CODEX_BOX_QUIET : []),
-                    '-c', 'approval_policy="on-request"', '-c', `mcp_servers=${mcp}`,
+                    '-c', 'approval_policy="on-request"', '-c', `mcp_servers=${mcp}`, ...(yeet ? [] : CODEX_SHELL_NO_SECRETS),
                     ...(perms.codex.network ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
                     ...(perms.codex.webSearch ? ['-c', 'web_search="live"'] : []),
                     ...(process.platform === 'win32' ? ['-c', `windows.sandbox=${JSON.stringify(local.windowsSandbox)}`] : [])];
@@ -569,7 +569,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             // stays off because a box has no open web (§4.2). Never on a machine.
             const codexBox = BOX_ADAPTERS.codex;
             const policy = yeet ? [...codexBox.yeet.args, '-c', `mcp_servers=${mcp}`, ...codexBox.yeet.noOpenWeb, ...codexBox.quiet.args]
-                : ['-s', perms.codex.sandbox, '-c', 'approval_policy="never"', '-c', `mcp_servers=${mcp}`,
+                : ['-s', perms.codex.sandbox, '-c', 'approval_policy="never"', '-c', `mcp_servers=${mcp}`, ...CODEX_SHELL_NO_SECRETS,
                     ...(perms.codex.network ? ['-c', 'sandbox_workspace_write.network_access=true'] : []),
                     ...(perms.codex.webSearch ? ['-c', 'web_search="live"'] : []),
                     ...(process.platform === 'win32' ? ['-c', `windows.sandbox=${JSON.stringify(local.windowsSandbox)}`] : [])];
@@ -579,6 +579,15 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 ...(claim.session.nativeSessionId ? ['resume', claim.session.nativeSessionId] : []),
                 '--json', ...(!isLurkRun(claim) ? ['--output-schema', paths[2]] : []), '-'];
         } else {
+            // Only Claude reads this file, and it holds the bot token: no other adapter's run dir gets it
+            await writeFile(paths[0], JSON.stringify({
+                mcpServers: {
+                    agora: {
+                        ...server,
+                        env: { AGORA_INSTANCE: config.instance, AGORA_BOT_TOKEN: token, AGORA_DEFAULT_CHANNEL: claim.session.channelId },
+                    },
+                },
+            }), { mode: 0o600 });
             const allowed = [...new Set([...local.approvedTools.map(t => `mcp__agora__${t}`), ...perms.claude])];
             // Box mode: no permission prompts and every tool but WebSearch, which would reach the
             // open web around the edge (docs/agent-boxes.md §4.2, §8.1). Never on a machine.
