@@ -1,5 +1,6 @@
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { HANDLE_RE, hashHandle } from './crypto.js';
+import { errorCode } from './error-code.js';
 import { normalizeInstance } from './origin.js';
 import { FixedWindowLimiter } from './rate-limit.js';
 import type { HandleStore, Platform } from './store.js';
@@ -229,7 +230,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { counters: Counte
             try {
                 if ((await Promise.race([write, deadline])) === 'timeout') req.log.warn({ code: 'timeout' }, `${what} timed out`);
             } catch (err) {
-                req.log.warn({ code: (err as { code?: string }).code ?? 'unknown' }, `${what} failed`);
+                req.log.warn({ code: errorCode(err) }, `${what} failed`);
             } finally {
                 clearTimeout(timer);
             }
