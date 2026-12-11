@@ -1,3 +1,4 @@
+import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { displayName, oneLine } from './envelope.js';
@@ -22,9 +23,12 @@ async function locate(cwd: string, sha: string, run: typeof git): Promise<{ base
     } catch { return { base: null }; }
 }
 
-/** Where the agent writes the patch: the system temp folder, outside every worktree, one file per offer. */
-export function patchFile(offerId: string, dir = tmpdir()): string {
-    return join(dir, `agora-handoff-${offerId}.patch`);
+/** Where the agent writes the patch: a fresh private folder (mkdtemp, mode 0700) under `dir`, one per
+ * offer, so another local user can't pre-create or swap the file. Callers pass the run's own private
+ * temp folder, which is removed with the run; never a shared folder's predictable name. */
+export async function patchFile(offerId: string, dir = tmpdir()): Promise<string> {
+    const own = await mkdtemp(join(dir, 'agora-handoff-'));
+    return join(own, `${offerId}.patch`);
 }
 
 export async function handoffNotes(claim: Claim, cwd: string | undefined, run: typeof git = git, tmp = tmpdir()): Promise<string[]> {
@@ -46,7 +50,7 @@ export async function handoffNotes(claim: Claim, cwd: string | undefined, run: t
         // No merge base found: the agent asks git itself (no shell substitution: PowerShell has none)
         const base = found.base ?? '<base>';
         const findBase = found.base ? '' : ` First run git merge-base HEAD ${sha} and use its output as <base>.`;
-        const patch = patchFile(h.offerId, tmp);
+        const patch = await patchFile(h.offerId, tmp);
         notes.push([lead, pinned,
             `It is in your repository. Inspect it read-only: git diff HEAD...${sha} and git log --oneline -n 20 ${sha}.${findBase}`,
             // A patch file, never a pipe: Windows PowerShell 5.1 re-encodes piped native output and
