@@ -1,5 +1,6 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sameSecret } from './crypto.js';
 import { FixedWindowLimiter } from './rate-limit.js';
 import { utcDay, type InstallReport, type TelemetryStore } from './telemetry-store.js';
 
@@ -73,12 +74,6 @@ function exactKeys(allowed: Set<string>) {
     };
 }
 
-function sameToken(given: string, expected: string): boolean {
-    const a = createHash('sha256').update(given).digest();
-    const b = createHash('sha256').update(expected).digest();
-    return timingSafeEqual(a, b);
-}
-
 export function telemetryRoutes(app: FastifyInstance, opts: TelemetryOptions): void {
     const { store, now } = opts;
     const installLimiter = new FixedWindowLimiter(opts.installsPerMinute ?? 120, 60_000, now);
@@ -137,7 +132,7 @@ export function telemetryRoutes(app: FastifyInstance, opts: TelemetryOptions): v
 
     const admin = async (req: FastifyRequest, reply: FastifyReply) => {
         const m = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '');
-        if (!opts.adminToken || !m || !sameToken(m[1], opts.adminToken)) {
+        if (!opts.adminToken || !m || !sameSecret(m[1], opts.adminToken)) {
             req.outcome = 'telemetry_admin_refused';
             // Not 401: the routes don't exist for anyone without the token
             return reply.code(404).send({ error: 'not_found' });
