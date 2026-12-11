@@ -1,5 +1,6 @@
 import Fastify, { LogController, type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from 'fastify';
 import { HANDLE_RE, hashHandle } from './crypto.js';
+import { errorCode } from './error-code.js';
 import { normalizeInstance } from './origin.js';
 import { FixedWindowLimiter } from './rate-limit.js';
 import type { HandleStore, Platform } from './store.js';
@@ -7,9 +8,9 @@ import type { Sender } from './senders/types.js';
 import { telemetryRoutes, type TelemetryOptions } from './telemetry.js';
 
 /** Contract (docs/planning/mobile-apps.md section 8): 30 pushes a minute per handle. */
-export const PUSH_PER_MINUTE = 30;
+const PUSH_PER_MINUTE = 30;
 /** Request bodies are a few hundred bytes; anything near this is not a real client. */
-export const BODY_LIMIT = 8 * 1024;
+const BODY_LIMIT = 8 * 1024;
 
 export interface AppOptions {
     store: HandleStore;
@@ -30,7 +31,7 @@ export interface AppOptions {
  * Well under Heroku's 30 s router timeout and the instance's own: past it the push has
  * already gone out, and a caller that timed out would retry and send it twice.
  */
-export const WRITE_DEADLINE_MS = 2_000;
+const WRITE_DEADLINE_MS = 2_000;
 
 /** Outcome counts, the only thing the relay reports about traffic. */
 export type Counters = Record<string, number>;
@@ -96,7 +97,7 @@ function bearer(req: FastifyRequest): string | null {
  * leftmost entry, which the client chooses. Fastify 5 treats a bare number as "trust
  * nothing", hence the function. Only for a port nothing reaches except through the proxy.
  */
-export function trustHops(hops: number): (address: string, hop: number) => boolean {
+function trustHops(hops: number): (address: string, hop: number) => boolean {
     return (_address, hop) => hop < hops;
 }
 
@@ -229,7 +230,7 @@ export function buildApp(opts: AppOptions): FastifyInstance & { counters: Counte
             try {
                 if ((await Promise.race([write, deadline])) === 'timeout') req.log.warn({ code: 'timeout' }, `${what} timed out`);
             } catch (err) {
-                req.log.warn({ code: (err as { code?: string }).code ?? 'unknown' }, `${what} failed`);
+                req.log.warn({ code: errorCode(err) }, `${what} failed`);
             } finally {
                 clearTimeout(timer);
             }
