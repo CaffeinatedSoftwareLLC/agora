@@ -53,6 +53,8 @@ export async function guardedFetch(guard: GuardOptions, input: string | URL, ini
     if (override) return override(input, init);
     if (init.redirect !== 'manual' && init.redirect !== 'error') throw new Error('guardedFetch needs redirect: "manual" or "error"');
 
+    // Like fetch: an aborted signal rejects with its own reason (TimeoutError / AbortError)
+    init.signal?.throwIfAborted();
     const url = new URL(typeof input === 'string' ? input : input.href);
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Only http and https URLs are allowed');
     const host = url.hostname.replace(/^\[|\]$/g, '');
@@ -76,6 +78,7 @@ export async function guardedFetch(guard: GuardOptions, input: string | URL, ini
             method: req.method, headers, agent: false, signal: init.signal ?? undefined,
             lookup: pinnedLookup(addresses),
         }, res => {
+          try {
             const status = res.statusCode ?? 0;
             if (status >= 300 && status < 400 && init.redirect === 'error') {
                 res.destroy();
@@ -94,9 +97,30 @@ export async function guardedFetch(guard: GuardOptions, input: string | URL, ini
             }
             const noBody = status === 204 || status === 205 || status === 304 || req.method === 'HEAD';
             if (noBody) body.destroy();
-            accept(new Response(noBody ? null : (Readable.toWeb(body) as ReadableStream), { status, statusText: res.statusMessage, headers: outHeaders }));
+            accept(new Response(noBody ? null : webStream(body, init.signal), { status, statusText: res.statusMessage, headers: outHeaders }));
+          } catch (err) {
+            // e.g. a status the Response constructor refuses (600, 1xx): reject instead of throwing out of the callback
+            res.destroy();
+            reject(new TypeError('fetch failed', { cause: err }));
+          }
         });
-        out.on('error', err => reject(new TypeError('fetch failed', { cause: err })));
+        out.on('error', err => reject(init.signal?.aborted ? init.signal.reason : new TypeError('fetch failed', { cause: err })));
         out.end(payload ?? undefined);
+    });
+}
+
+/** A web stream over a node stream that errors with the signal's reason when the signal aborted (as fetch's body does). */
+function webStream(body: Readable, signal?: AbortSignal | null): ReadableStream {
+    const it = body[Symbol.asyncIterator]();
+    return new ReadableStream({
+        async pull(controller) {
+            try {
+                const r = await it.next();
+                if (r.done) controller.close(); else controller.enqueue(r.value);
+            } catch (err) {
+                controller.error(signal?.aborted ? signal.reason : err);
+            }
+        },
+        cancel() { body.destroy(); },
     });
 }
