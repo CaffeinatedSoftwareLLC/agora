@@ -22,8 +22,7 @@ on:
         required: true
         type: string
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: agora-release-${{ github.event.release.tag_name || inputs.tag }}
@@ -34,13 +33,16 @@ jobs:
     # agora-mcp releases (agora-mcp-v*) and the fixed link releases have their own handling
     if: github.event_name == 'workflow_dispatch' || (startsWith(github.event.release.tag_name, 'v') && !startsWith(github.event.release.tag_name, 'agora-mcp-'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
 
       - name: Check package version matches tag
         run: |
