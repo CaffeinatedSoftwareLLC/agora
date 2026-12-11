@@ -1,5 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { HARD_CEILINGS } from './limits';
+import { createBoxPolicy, type BodyCheck, type BoxProxyOptions } from './docker-box-policy';
 
 /**
  * Validating Docker socket proxy for the sandbox runner.
@@ -17,6 +18,11 @@ export interface DockerProxyOptions {
     allowRunc: boolean;
     /** This install's name (AGORA_INSTANCE). Run containers are `<instance>-run-<ulid>` and carry `agora.instance=<instance>` (#126). */
     instance?: string;
+    /**
+     * Box mode (boxd's proxy, docs/agent-boxes.md §7.2): the box paths and the body checks of
+     * docker-box-policy.ts replace the runner's. allowedImage and allowedNetwork are not used.
+     */
+    box?: BoxProxyOptions;
 }
 
 const DEFAULT_INSTANCE = 'agora';
@@ -325,18 +331,21 @@ function readBodyCapped(req: IncomingMessage, maxBytes: number): Promise<Buffer>
 
 export function createDockerProxyServer(opts: DockerProxyOptions): http.Server {
     const socketPath = opts.socketPath ?? '/var/run/docker.sock';
+    const boxPolicy = opts.box ? createBoxPolicy(opts.box) : null;
 
     return http.createServer(async (req, res) => {
         const method = (req.method ?? 'GET').toUpperCase();
         const rawUrl = req.url ?? '/';
-        const route = isAllowedDockerRequest(method, rawUrl, opts);
+        const route: { allowed: true; isCreate?: boolean; queryName?: string | null; validate?: (body: unknown) => BodyCheck } | { allowed: false; reason: string } =
+            boxPolicy ? boxPolicy.route(method, rawUrl) : isAllowedDockerRequest(method, rawUrl, opts);
         if (!route.allowed) {
             sendJson(res, 403, { message: `Forbidden by Agora Docker proxy: ${route.reason}` });
             return;
         }
 
         let bodyBuf: Buffer | undefined;
-        if (route.isCreate) {
+        const needsBody = route.isCreate || !!route.validate;
+        if (needsBody) {
             try {
                 bodyBuf = await readBodyCapped(req, MAX_CREATE_BODY_BYTES);
             } catch (err) {
@@ -351,7 +360,7 @@ export function createDockerProxyServer(opts: DockerProxyOptions): http.Server {
                 sendJson(res, 400, { message: 'Invalid JSON in container create request' });
                 return;
             }
-            const check = validateContainerCreate(parsedBody, {
+            const check = route.validate ? route.validate(parsedBody) : validateContainerCreate(parsedBody, {
                 allowedImage: opts.allowedImage,
                 allowedNetwork: opts.allowedNetwork,
                 allowRunc: opts.allowRunc,

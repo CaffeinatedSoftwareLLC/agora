@@ -4,6 +4,8 @@
  */
 import 'dotenv/config';
 import { createDockerProxyServer } from './runtime/docker-proxy';
+import { parsePools } from './boxes/boxd/subnets';
+import { DEFAULT_BOX_SUBNETS } from './lib/boxes/contract';
 
 const socketPath = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
 const host = process.env.DOCKER_PROXY_HOST ?? '0.0.0.0';
@@ -17,11 +19,22 @@ const instance = (process.env.AGORA_INSTANCE ?? '').trim() || 'agora';
 const allowedNetwork = process.env.AGORA_SANDBOX_NETWORK ?? `${instance}_sandbox`;
 const allowRunc = process.env.AGORA_SANDBOX_INSECURE_DEV === '1';
 
-const server = createDockerProxyServer({ socketPath, allowedImage, allowedNetwork, allowRunc, instance });
+// AGORA_PROXY_MODE=box: boxd's proxy (docs/agent-boxes.md §7.2). It reads boxd's own settings, the
+// same variables docker-compose.prod.yml gives boxd, and refuses any create body boxd would not send.
+const boxMode = process.env.AGORA_PROXY_MODE === 'box';
+const box = boxMode ? {
+    instance,
+    image: process.env.AGORA_BOX_IMAGE || 'agora/box:5',
+    pools: parsePools(process.env.AGORA_BOX_SUBNETS || DEFAULT_BOX_SUBNETS),
+    allowRunc: process.env.AGORA_BOX_INSECURE_DEV === '1',
+    edgeContainer: process.env.AGORA_EDGE_CONTAINER || `${instance}-box-edge-1`,
+} : undefined;
+
+const server = createDockerProxyServer({ socketPath, allowedImage, allowedNetwork, allowRunc: box ? box.allowRunc : allowRunc, instance, box });
 
 server.listen(port, host, () => {
     console.log(
-        `Agora Docker proxy listening on ${host}:${port} (socket=${socketPath}, image=${allowedImage}, network=${allowedNetwork}, instance=${instance}, allowRunc=${allowRunc})`,
+        `Agora Docker proxy listening on ${host}:${port} (${box ? `box mode, image=${box.image}, edge=${box.edgeContainer}` : 'runner mode'}, socket=${socketPath}, image=${allowedImage}, network=${allowedNetwork}, instance=${instance}, allowRunc=${allowRunc})`,
     );
 });
 
