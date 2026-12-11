@@ -1,4 +1,5 @@
 import { lookup } from 'node:dns/promises';
+import { pinnedLookup } from './guarded-fetch';
 import { request } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { createHash } from 'node:crypto';
@@ -40,8 +41,7 @@ const resolve: TermsResolver = async host => (await lookup(host, { all: true, ve
 const transport: TermsTransport = (url, address, signal) => new Promise((accept, reject) => {
     const req = request(url, {
         agent: false, signal,
-        lookup: ((_host: string, opts: { all?: boolean }, cb: Function) => opts.all
-            ? cb(null, [{ address, family: isIP(address) }]) : cb(null, address, isIP(address))) as any,
+        lookup: pinnedLookup([address]),
         headers: { 'User-Agent': 'Agora-Terms-Watcher/1.0 (daily provider compliance monitoring)', Accept: 'text/html,text/plain,text/markdown', 'Accept-Encoding': 'identity' },
     }, res => accept({ status: res.statusCode ?? 0, location: res.headers.location,
         contentType: res.headers['content-type'], contentEncoding: res.headers['content-encoding'], body: res, close: () => res.destroy() }));

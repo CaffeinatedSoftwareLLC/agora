@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import { DecideError } from './types';
 import { redirectError } from './sse';
 import { CREDENTIAL_CHARS, redact } from '../credentials';
@@ -42,6 +43,8 @@ function networkFailure(provider: string, err: unknown): string {
 }
 
 export interface DecidePost {
+    /** The instance setting that lets a base URL point at a private address. */
+    allowPrivate?: boolean;
     /** Provider name for messages ("TypeSafe", "Cloudflare"). */
     provider: string;
     url: string;
@@ -73,7 +76,7 @@ export async function postDecision(p: DecidePost): Promise<any> {
 
         let res: Response;
         try {
-            res = await fetch(p.url, {
+            res = await guardedFetch({ allowPrivate: p.allowPrivate }, p.url, {
                 method: 'POST',
                 redirect: 'manual',
                 headers: { 'Content-Type': 'application/json', ...p.headers },
