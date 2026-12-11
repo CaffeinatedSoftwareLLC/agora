@@ -282,3 +282,24 @@ describe('session worktree commits (#113)', () => {
         expect(await commitRun(w, bot, 'again')).toBeUndefined();
     });
 });
+
+describe('read-only Claude runs: git hook', () => {
+    async function claudeRun(presets: string[]) {
+        const { c, delivery } = await setup();
+        c.profiles.builder.adapter = 'claude'; delivery.profile.adapter = 'claude';
+        delivery.profile.toolPresets = presets;
+        const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
+        return launch;
+    }
+    it('passes a settings file with a Bash PreToolUse hook and the rules, 0600, only when read-only', async () => {
+        const ro = await claudeRun(['readonly']);
+        const file = ro.args[ro.args.indexOf('--settings') + 1];
+        const settings = JSON.parse(await readFile(file, 'utf8'));
+        const entry = settings.hooks.PreToolUse[0];
+        expect(entry.matcher).toBe('Bash');
+        expect(entry.hooks[0].command).toContain('claude-readonly-hook');
+        expect(JSON.parse(await readFile(file.replace('claude-settings', 'claude-rules'), 'utf8'))).toContain('Bash(git diff:*)');
+        if (process.platform !== 'win32') expect((await (await import('node:fs/promises')).stat(file)).mode & 0o777).toBe(0o600);
+        for (const preset of [['dev'], ['research']]) expect((await claudeRun(preset)).args).not.toContain('--settings');
+    });
+});
