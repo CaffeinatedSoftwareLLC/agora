@@ -337,6 +337,8 @@ async function setupProd() {
         AGORA_ENCRYPTION_KEY: hexSecret(),
         // Signs what the box edge forwards to the API (§4.1)
         AGORA_EDGE_SECRET: hexSecret(),
+        // Redis asks for it (docker-compose.prod.yml); hex, because it goes into REDIS_URL
+        REDIS_PASSWORD: hexSecret(),
         AGORA_BOX_VERSION: boxVersion,
         DOMAIN: domain,
         AGORA_HTTP_PORT: String(httpPort),
