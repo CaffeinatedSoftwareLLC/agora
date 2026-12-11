@@ -13,7 +13,7 @@ import { generateUlid } from '../utils/ulid';
 
 const ID = { type: 'string', minLength: 26, maxLength: 26, pattern: '^[0-9A-Z]{26}$' } as const;
 /** Most push devices one account can register. */
-export const MAX_DEVICES = 20;
+const MAX_DEVICES = 20;
 
 async function humansOnly(request: FastifyRequest, reply: FastifyReply) {
     if (request.isBot) return reply.status(403).send({ error: 'humans_only' });

@@ -30,7 +30,7 @@ const NAME = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]*$', minLength: 1, m
 const REPO = { type: 'string', pattern: REPO_PATTERN, maxLength: 140 } as const;
 const DOMAIN = { type: 'string', pattern: DOMAIN_ENTRY.source, maxLength: 255 } as const;
 /** How long a login's URL, code and pasted code may live in Agora (§8.2). */
-export const LOGIN_TTL_MINUTES = 10;
+const LOGIN_TTL_MINUTES = 10;
 const OPEN_LOGIN = `('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')`;
 
 const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
@@ -47,7 +47,7 @@ const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
  * `loginBlockedHosts`, what the login needs allowed first (loginBlockedHosts), so a box that runs
  * but can't log in says so instead of only "running".
  */
-export function boxJson(r: any, loginBlocked: string[] = []) {
+function boxJson(r: any, loginBlocked: string[] = []) {
     return {
         id: r.id.trim(), name: r.name, adapter: r.adapter, auth: r.auth_mode, state: r.state, desiredState: r.desired_state,
         // Whose box it is: the one person who opens its terminals and decides its edge requests. null:
@@ -77,7 +77,7 @@ async function boxLoginBlocked(db: any, r: any): Promise<string[]> {
 }
 
 /** Rows to JSON, with each failed or running login's blocked hosts. */
-export async function boxesJson(db: any, rows: any[]): Promise<any[]> {
+async function boxesJson(db: any, rows: any[]): Promise<any[]> {
     const out = [];
     for (const r of rows) out.push(boxJson(r, await boxLoginBlocked(db, r)));
     return out;

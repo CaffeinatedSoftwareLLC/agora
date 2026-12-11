@@ -25,12 +25,12 @@ import { asService } from '../lib/agent-sessions';
  */
 
 /** The host polls every few seconds: a request it hasn't picked up after this, it isn't running or can't. */
-export const REQUEST_TIMEOUT_SECONDS = 120;
+const REQUEST_TIMEOUT_SECONDS = 120;
 /** The host's own sign-in times out after 5 minutes; this is the server's backstop. */
-export const SIGN_IN_TIMEOUT_SECONDS = 600;
+const SIGN_IN_TIMEOUT_SECONDS = 600;
 
 /** Fail this server's stale plan requests (#115). */
-export async function expireStalePlanRequests(db: any, serverId: string): Promise<void> {
+async function expireStalePlanRequests(db: any, serverId: string): Promise<void> {
     await db.query(
         `UPDATE agent_plan_connections SET status = 'failed', updated_at = NOW(),
              error = CASE WHEN status = 'in_progress' THEN 'sign_in_timeout' ELSE 'request_timed_out' END

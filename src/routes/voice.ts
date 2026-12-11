@@ -22,19 +22,19 @@ import {
  */
 
 /** The Audio API's upload limit; a 10-minute Opus clip is a few MB. */
-export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 /**
  * Upper bound on the audio a recording of `seconds` can need: 128 KB/s covers 48 kHz 16-bit
  * mono WAV, far above the Opus/AAC a browser records (~4-16 KB/s), plus room for container headers.
  */
 const AUDIO_BYTES_PER_SECOND = 128 * 1024;
 const AUDIO_MARGIN_BYTES = 256 * 1024;
-export function audioByteCap(maxRecordingSeconds: number): number {
+function audioByteCap(maxRecordingSeconds: number): number {
     return Math.min(MAX_AUDIO_BYTES, maxRecordingSeconds * AUDIO_BYTES_PER_SECOND + AUDIO_MARGIN_BYTES);
 }
 
 /** The container the first bytes say this is (webm, ogg, wav, mp3, m4a/aac, flac), or null. */
-export function sniffAudio(b: Buffer): string | null {
+function sniffAudio(b: Buffer): string | null {
     if (b.length < 12) return null;
     if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'webm';
     if (b.toString('latin1', 0, 4) === 'OggS') return 'ogg';

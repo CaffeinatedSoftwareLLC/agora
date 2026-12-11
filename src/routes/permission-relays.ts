@@ -19,9 +19,9 @@ import { notifyApproval } from '../lib/notifications';
 
 const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 /** How long a card can be answered. Claude Code has usually moved on long before. */
-export const RELAY_TTL_HOURS = 24;
+const RELAY_TTL_HOURS = 24;
 
-export function relayCardText(bot: string, tool: string, status: string, who?: string): string {
+function relayCardText(bot: string, tool: string, status: string, who?: string): string {
     if (status === 'allow') return `${who ?? 'The owner'} allowed \`${tool}\` for ${bot}.`;
     if (status === 'deny') return `${who ?? 'The owner'} denied \`${tool}\` for ${bot}.`;
     return `${bot} (own Claude Code session) asks to use \`${tool}\`. Only the server owner can allow or deny it.`;

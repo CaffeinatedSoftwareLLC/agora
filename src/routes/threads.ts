@@ -853,7 +853,7 @@ const CLOSE_WORDS: Record<string, string> = {
 };
 
 /** "Closed by codex as superseded. The work continues in thread 01H…; don't resume it here." */
-export function closedNotice(closer: string, reason: string | null, successorId: string | null): string {
+function closedNotice(closer: string, reason: string | null, successorId: string | null): string {
     const how = reason ? ` ${CLOSE_WORDS[reason]}` : '';
     const next = successorId ? ` The work continues in thread ${successorId}; don't resume it here.` : '';
     return `Closed by ${closer}${how}.${next}`;

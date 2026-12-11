@@ -22,7 +22,7 @@ export interface ProblemReportOptions {
     collectorUrl?: string;
 }
 
-export function collectorBase(env: NodeJS.ProcessEnv = process.env): string {
+function collectorBase(env: NodeJS.ProcessEnv = process.env): string {
     return (env.AGORA_TELEMETRY_URL || 'https://push.agora.host').replace(/\/+$/, '');
 }
 
