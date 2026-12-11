@@ -1,8 +1,29 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { configSchema, loadConfig } from '../src/config.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { configSchema, loadConfig, resetInsecureWarning, warnIfInsecureInstance } from '../src/config.js';
 import { config, tempDir } from './helpers.js';
+
+describe('instance address transport', () => {
+    afterEach(() => { vi.restoreAllMocks(); resetInsecureWarning(); });
+    it('warns once for plain http to another host, and not for https, loopback or when silenced', () => {
+        const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+        expect(warnIfInsecureInstance('https://agora.example.com/', {})).toBe(false);
+        expect(warnIfInsecureInstance('http://localhost:3000/', {})).toBe(false);
+        expect(warnIfInsecureInstance('http://127.0.0.1:3000/', {})).toBe(false);
+        expect(warnIfInsecureInstance('http://[::1]:3000/', {})).toBe(false);
+        expect(warnIfInsecureInstance('http://agora-api:3000/', { AGORA_ALLOW_INSECURE_HTTP: '1' })).toBe(false);
+        expect(warn).not.toHaveBeenCalled();
+        expect(warnIfInsecureInstance('http://192.168.1.5:3000/', {})).toBe(true);
+        expect(warnIfInsecureInstance('http://192.168.1.5:3000/', {})).toBe(false);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(String(warn.mock.calls[0][0])).toContain('AGORA_ALLOW_INSECURE_HTTP=1');
+    });
+    it('still refuses other schemes in the schema', async () => {
+        const temp = await tempDir();
+        try { expect(configSchema.safeParse({ ...config(temp.dir), instance: 'ftp://agora.example.com/' }).success).toBe(false); } finally { await temp.cleanup(); }
+    });
+});
 
 describe('local JSON configuration', () => {
     it('explains the batch executable rule when loading an old verify command (#142)', async () => {
