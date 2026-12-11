@@ -177,16 +177,24 @@ describe('terminal session lifecycle', () => {
     test('an attach racing a removal waits for it and creates nothing (access row is locked)', async () => {
         // The removal's transaction: the row is deleted but not yet committed
         const removal = await ctx.db.connect();
-        await removal.query('BEGIN');
-        await removal.query('DELETE FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [claude.id, channelId]);
-        let done = false;
-        const attach = attachTerminal(ctx.db, claude.id, [channelId], 'mcp').then(r => { done = true; return r; });
-        await new Promise(r => setTimeout(r, 400));
-        expect(done, 'attach must wait for the uncommitted removal').toBe(false);
-        await endTerminalForChannel(removal, claude.id, channelId);
-        await removal.query('COMMIT');
-        removal.release();
-        expect((await attach).attached).toEqual([]);
+        let committed = false;
+        let attach: ReturnType<typeof attachTerminal> | undefined;
+        try {
+            await removal.query('BEGIN');
+            await removal.query('DELETE FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [claude.id, channelId]);
+            let done = false;
+            attach = attachTerminal(ctx.db, claude.id, [channelId], 'mcp').then(r => { done = true; return r; });
+            await new Promise(r => setTimeout(r, 400));
+            expect(done, 'attach must wait for the uncommitted removal').toBe(false);
+            await endTerminalForChannel(removal, claude.id, channelId);
+            await removal.query('COMMIT');
+            committed = true;
+        } finally {
+            // A failed step must not leave the row lock held: afterEach re-inserts that row
+            if (!committed) await removal.query('ROLLBACK').catch(() => {});
+            removal.release();
+        }
+        expect((await attach!).attached).toEqual([]);
         expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
     });
 
