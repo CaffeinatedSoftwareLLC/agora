@@ -1177,7 +1177,7 @@ export class LiveHub {
                 `SELECT h.id, h.revoked_at, b.id AS box_id, b.generation, b.desired_state
                  FROM agent_hosts h LEFT JOIN agent_boxes b ON b.id = h.box_id WHERE h.id = ANY($1)`, [hostIds])).rows;
             const byHost = new Map<string, any>(rows.map((r: any) => [r.id.trim(), r]));
-            for (const [boxId, h] of [...this.hosts]) {
+            for (const h of [...this.hosts.values()]) {
                 const r = byHost.get(h.info.hostId);
                 if (!r || r.revoked_at || !r.box_id || Number(r.generation) !== h.info.generation || r.desired_state !== 'running') {
                     this.dropHost(h, 'host_changed');
