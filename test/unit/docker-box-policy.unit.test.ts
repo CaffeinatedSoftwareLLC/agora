@@ -1,4 +1,6 @@
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import Docker from 'dockerode';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -6,7 +8,7 @@ import { BoxDocker } from '../../src/boxes/boxd/docker';
 import { containerSpec, networkSpec, volumeSpec, type BoxSpecInput, INIT_CAPS, TMPFS } from '../../src/boxes/boxd/spec';
 import { boxContainerName, boxNetworkName, boxVolumeName } from '../../src/lib/boxes/contract';
 import { parsePools } from '../../src/boxes/boxd/subnets';
-import { createBoxPolicy, type BoxProxyOptions } from '../../src/runtime/docker-box-policy';
+import { createBoxPolicy, hasCaseCollision, type BoxProxyOptions } from '../../src/runtime/docker-box-policy';
 import { createDockerProxyServer } from '../../src/runtime/docker-proxy';
 import { generateUlid } from '../../src/utils/ulid';
 
@@ -97,6 +99,13 @@ describe('box proxy: every body boxd sends is accepted', () => {
         const w = await createWire(containerSpec(input(id, { instance: 'agora_2-x' })));
         expect(p.validateContainerCreate(w.body, w.name)).toEqual({ ok: true });
         expect(policy.validateContainerCreate(w.body, w.name).ok).toBe(false);
+    });
+});
+
+describe('box proxy: case collisions', () => {
+    it('hasCaseCollision sees a twin at any depth', () => {
+        expect(hasCaseCollision({ a: 1, B: { c: [{ x: 1, X: 2 }] } })).toBe(true);
+        expect(hasCaseCollision({ a: 1, B: { c: [{ x: 1, y: 2 }] } })).toBe(false);
     });
 });
 
@@ -363,6 +372,34 @@ describe('box proxy over HTTP', () => {
         expect((await post(port, '/networks/create', { ...networkSpec(INSTANCE, id, '10.213.4.32/28'), Driver: 'host' })).status).toBe(403);
         expect((await post(port, `/containers/${name}/exec`, {})).status).toBe(403);
         expect((await post(port, `/containers/create?name=${name}`, 'not json')).status).toBe(400);
+    });
+
+    it('forwards what it checked, and refuses case twins, in box mode', async () => {
+        const sock = process.platform === 'win32' ? `\\\\.\\pipe\\agora-boxproxy-test-${process.pid}` : path.join(os.tmpdir(), `agora-boxproxy-test-${process.pid}.sock`);
+        const got: string[] = [];
+        const up = http.createServer((req, res) => {
+            const chunks: Buffer[] = [];
+            req.on('data', c => chunks.push(c));
+            req.on('end', () => { got.push(Buffer.concat(chunks).toString('utf8')); res.writeHead(201, { 'Content-Type': 'application/json' }); res.end('{"Id":"x"}'); });
+        });
+        servers.push(up);
+        await new Promise<void>(r => up.listen(sock, r));
+        const s = createDockerProxyServer({ socketPath: sock, allowedImage: '', allowedNetwork: '', allowRunc: false, instance: INSTANCE, box: opts() });
+        servers.push(s);
+        await new Promise<void>(r => s.listen(0, '127.0.0.1', r));
+        const port = (s.address() as AddressInfo).port;
+        const id = generateUlid();
+        const name = boxContainerName(INSTANCE, id);
+        const good = JSON.stringify(containerSpec(input(id)));
+        const dup = good.replace('{', '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},');
+        const ok = await post(port, `/containers/create?name=${name}`, dup);
+        expect(ok.status).toBe(201);
+        expect(got.join('')).not.toContain('VolumesFrom');
+        expect(JSON.parse(got[0])).toEqual(JSON.parse(good));
+        for (const twin of [good.replace('"Privileged":false', '"Privileged":false,"privileged":true'), good.replace('"Binds":[]', '"Binds":[],"binds":["/:/h"]')]) {
+            expect((await post(port, `/containers/create?name=${name}`, twin)).status).toBe(403);
+        }
+        expect(got).toHaveLength(1);
     });
 
     it('a body over the cap is refused, not buffered', async () => {

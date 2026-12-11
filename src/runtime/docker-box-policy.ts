@@ -56,6 +56,23 @@ function canon(v: unknown): string {
     if (isObj(v)) return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
     return JSON.stringify(v) ?? 'null';
 }
+/**
+ * True when some object, at any depth, has two keys equal ignoring case. Docker's Go decoder matches
+ * field names without regard to case, so `{"Privileged":false,"privileged":true}` would be read by the
+ * proxy as one thing and by Docker as another.
+ */
+export function hasCaseCollision(v: unknown): boolean {
+    if (Array.isArray(v)) return v.some(hasCaseCollision);
+    if (!isObj(v)) return false;
+    const seen = new Set<string>();
+    for (const k of Object.keys(v)) {
+        const l = k.toLowerCase();
+        if (seen.has(l)) return true;
+        seen.add(l);
+    }
+    return Object.values(v).some(hasCaseCollision);
+}
+
 /** What the object looks like after JSON, which is what reaches the proxy (undefined fields vanish). */
 const wire = (v: unknown): any => JSON.parse(JSON.stringify(v));
 

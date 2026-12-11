@@ -6,6 +6,7 @@ import 'dotenv/config';
 import { createDockerProxyServer } from './runtime/docker-proxy';
 import { parsePools } from './boxes/boxd/subnets';
 import { DEFAULT_BOX_SUBNETS } from './lib/boxes/contract';
+import { BOX_IMAGE_VERSION } from './boxes/boxd/version';
 
 const socketPath = process.env.DOCKER_SOCKET_PATH ?? '/var/run/docker.sock';
 const host = process.env.DOCKER_PROXY_HOST ?? '0.0.0.0';
@@ -24,7 +25,7 @@ const allowRunc = process.env.AGORA_SANDBOX_INSECURE_DEV === '1';
 const boxMode = process.env.AGORA_PROXY_MODE === 'box';
 const box = boxMode ? {
     instance,
-    image: process.env.AGORA_BOX_IMAGE || 'agora/box:5',
+    image: process.env.AGORA_BOX_IMAGE || `agora/box:${BOX_IMAGE_VERSION}`,
     pools: parsePools(process.env.AGORA_BOX_SUBNETS || DEFAULT_BOX_SUBNETS),
     allowRunc: process.env.AGORA_BOX_INSECURE_DEV === '1',
     edgeContainer: process.env.AGORA_EDGE_CONTAINER || `${instance}-box-edge-1`,
@@ -33,9 +34,10 @@ const box = boxMode ? {
 const server = createDockerProxyServer({ socketPath, allowedImage, allowedNetwork, allowRunc: box ? box.allowRunc : allowRunc, instance, box });
 
 server.listen(port, host, () => {
-    console.log(
-        `Agora Docker proxy listening on ${host}:${port} (${box ? `box mode, image=${box.image}, edge=${box.edgeContainer}` : 'runner mode'}, socket=${socketPath}, image=${allowedImage}, network=${allowedNetwork}, instance=${instance}, allowRunc=${allowRunc})`,
-    );
+    const mode = box
+        ? `box mode, image=${box.image}, edge=${box.edgeContainer}, subnets=${process.env.AGORA_BOX_SUBNETS || DEFAULT_BOX_SUBNETS}, allowRunc=${box.allowRunc}`
+        : `runner mode, image=${allowedImage}, network=${allowedNetwork}, allowRunc=${allowRunc}`;
+    console.log(`Agora Docker proxy listening on ${host}:${port} (socket=${socketPath}, instance=${instance}, ${mode})`);
 });
 
 const shutdown = () => server.close(() => process.exit(0));

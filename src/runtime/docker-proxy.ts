@@ -1,6 +1,6 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import { HARD_CEILINGS } from './limits';
-import { createBoxPolicy, type BodyCheck, type BoxProxyOptions } from './docker-box-policy';
+import { createBoxPolicy, hasCaseCollision, type BodyCheck, type BoxProxyOptions } from './docker-box-policy';
 
 /**
  * Validating Docker socket proxy for the sandbox runner.
@@ -43,6 +43,20 @@ const VERSION_PREFIX_RE = /^\/v1\.\d+(?=\/)/;
 const EXTRA_HOST_RE = /^[a-zA-Z0-9.-]+:(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const MAX_CREATE_BODY_BYTES = 512 * 1024;
 const SANDBOX_USER = '65532:65532';
+/**
+ * Exactly the fields the runner's create body has (src/runtime/container-spec.ts buildContainerSpec),
+ * matched case-sensitively. Docker matches field names ignoring case, so a key the validator does not
+ * look for under its exact name (`binds`) would still be applied; anything outside this list is refused.
+ */
+const RUNNER_TOP_KEYS = new Set([
+    'name', 'Image', 'Cmd', 'Env', 'User', 'WorkingDir', 'AttachStdin', 'AttachStdout', 'AttachStderr', 'OpenStdin', 'Tty',
+    'NetworkDisabled', 'Labels', 'HostConfig',
+]);
+const RUNNER_HOST_KEYS = new Set([
+    'Runtime', 'NetworkMode', 'Privileged', 'ReadonlyRootfs', 'Tmpfs', 'Binds', 'Mounts', 'CapDrop', 'CapAdd', 'SecurityOpt',
+    'PidsLimit', 'Memory', 'MemorySwap', 'NanoCpus', 'Ulimits', 'LogConfig', 'AutoRemove', 'RestartPolicy', 'PortBindings',
+    'PublishAllPorts', 'Devices', 'IpcMode', 'PidMode', 'UsernsMode', 'ExtraHosts',
+]);
 
 function fail(error: string): { ok: false; error: string } {
     return { ok: false, error };
@@ -90,6 +104,13 @@ export function validateContainerCreate(
         return fail('Container create body must be a JSON object');
     }
     const spec = body as Record<string, unknown>;
+
+    if (hasCaseCollision(body)) return fail('Container create body has two keys that differ only in case');
+    const stray = Object.keys(spec).find(k => !RUNNER_TOP_KEYS.has(k));
+    if (stray) return fail(`Container create field ${stray} is not one the runner sends`);
+    const strayHost = spec.HostConfig && typeof spec.HostConfig === 'object' && !Array.isArray(spec.HostConfig)
+        ? Object.keys(spec.HostConfig).find(k => !RUNNER_HOST_KEYS.has(k)) : undefined;
+    if (strayHost) return fail(`HostConfig.${strayHost} is not a field the runner sends`);
 
     if (!opts.queryName || !new RegExp(`^${runName(instance)}$`).test(opts.queryName)) {
         return fail(`Container name query parameter must match ${instance}-run-<ulid>`);
@@ -360,7 +381,8 @@ export function createDockerProxyServer(opts: DockerProxyOptions): http.Server {
                 sendJson(res, 400, { message: 'Invalid JSON in container create request' });
                 return;
             }
-            const check = route.validate ? route.validate(parsedBody) : validateContainerCreate(parsedBody, {
+            // Docker's decoder merges duplicate objects and ignores case; this one keeps the last duplicate and is exact
+            const check = hasCaseCollision(parsedBody) ? { ok: false as const, error: 'Request body has two keys that differ only in case' } : route.validate ? route.validate(parsedBody) : validateContainerCreate(parsedBody, {
                 allowedImage: opts.allowedImage,
                 allowedNetwork: opts.allowedNetwork,
                 allowRunc: opts.allowRunc,
@@ -371,6 +393,9 @@ export function createDockerProxyServer(opts: DockerProxyOptions): http.Server {
                 sendJson(res, 403, { message: `Forbidden by Agora Docker proxy: ${check.error}` });
                 return;
             }
+            // Forward what was checked, not the bytes received: with a duplicate key JSON.parse keeps the last copy
+            // while Docker's decoder merges them, so the original bytes could carry fields this check never saw
+            bodyBuf = Buffer.from(JSON.stringify(parsedBody), 'utf8');
         }
 
         const headers = { ...req.headers };
