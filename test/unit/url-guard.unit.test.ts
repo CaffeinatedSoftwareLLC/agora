@@ -13,6 +13,17 @@ describe('isPrivateAddress', () => {
         expect(isPrivateAddress(addr)).toBe(true);
     });
 
+    it.each([
+        '64:ff9b::808:808', '64:ff9b:1::1', '2002:808:808::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2',
+        '100.64.0.0', '100.100.100.100', '100.127.255.255',
+    ])('%s (NAT64, 6to4, Teredo, CGNAT) is refused even when the embedded address is public', addr => {
+        expect(isPrivateAddress(addr)).toBe(true);
+    });
+
+    it.each(['100.63.255.255', '100.128.0.0'])('%s sits just outside CGNAT and is public', addr => {
+        expect(isPrivateAddress(addr)).toBe(false);
+    });
+
     it.each(['8.8.8.8', '142.250.72.14', '172.32.0.1', '2607:f8b0:4005:80a::200e'])('%s is public', (addr) => {
         expect(isPrivateAddress(addr)).toBe(false);
     });
@@ -52,6 +63,11 @@ describe('checkBaseUrl', () => {
         expect((await checkBaseUrl('https://example.com/v1?foo=bar', { allowPrivate: true })).ok).toBe(false);
         expect((await checkBaseUrl('https://example.com/v1#frag', { allowPrivate: true })).ok).toBe(false);
         expect((await checkBaseUrl('not a url', { allowPrivate: true })).ok).toBe(false);
+    });
+
+    it.each(['https://example.com/v1?key=abc', 'https://example.com/v1?', 'https://example.com/v1#', 'https://example.com/v1#frag'])('rejects %s (query or fragment)', async url => {
+        const res = await checkBaseUrl(url, { allowPrivate: false, resolve: resolveTo('104.18.2.3') });
+        expect(res.ok).toBe(false);
     });
 
     it('rejects unresolvable hosts', async () => {

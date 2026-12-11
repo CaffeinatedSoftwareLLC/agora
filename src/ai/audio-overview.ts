@@ -279,7 +279,7 @@ export async function createAudioOverview(db: Queryable, input: OverviewInput): 
     await streamCompletion(
         {
             provider: chat.value.adapter.id, model: chat.value.model,
-            apiKey: chat.value.credentials.apiKey, baseUrl: chat.value.credentials.baseUrl,
+            apiKey: chat.value.credentials.apiKey, baseUrl: chat.value.credentials.baseUrl, allowPrivate: chat.value.credentials.allowPrivate,
             // Thinking models (Gemini 3.x) spend part of this on reasoning; 2048 cut scripts off mid-line
             systemPrompt: SCRIPT_SYSTEM_PROMPT, maxTokens: 8192,
         },

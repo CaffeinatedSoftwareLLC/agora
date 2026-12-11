@@ -1,3 +1,4 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
 import type { Adapter, ChatRequest, ProviderCredentials, StreamCallbacks } from './types';
 import { apiError, joinUrl, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
 
@@ -29,7 +30,7 @@ export const anthropicAdapter: Adapter = {
         };
         if (req.systemPrompt) body.system = req.systemPrompt;
 
-        const res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/v1/messages'), {
+        const res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/v1/messages'), {
             signal: req.signal,
             redirect: 'manual',
             method: 'POST',
@@ -67,7 +68,7 @@ export const anthropicAdapter: Adapter = {
 
     async testConnection(creds: ProviderCredentials, model: string) {
         return testConnectionWithTimeout(async signal => {
-            const res = await fetch(joinUrl(creds.baseUrl || DEFAULT_BASE, '/v1/messages'), {
+            const res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/v1/messages'), {
                 signal,
                 redirect: 'manual',
                 method: 'POST',

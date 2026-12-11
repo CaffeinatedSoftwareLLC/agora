@@ -14,6 +14,7 @@ export interface AIProviderConfig {
     model: string;
     apiKey?: string;
     baseUrl?: string;
+    allowPrivate?: boolean;
     systemPrompt?: string;
     maxTokens?: number;
 }
@@ -42,7 +43,7 @@ export async function streamCompletion(
     }
     try {
         await adapter.streamChat(
-            { apiKey: config.apiKey, baseUrl: config.baseUrl },
+            { apiKey: config.apiKey, baseUrl: config.baseUrl, allowPrivate: config.allowPrivate },
             { model: config.model, messages, systemPrompt: config.systemPrompt, maxTokens: config.maxTokens },
             callbacks,
         );
@@ -55,7 +56,7 @@ export async function streamCompletion(
 
 export async function testConnection(config: AIProviderConfig): Promise<ConnectionResult> {
     try {
-        return await resolve(config.provider).testConnection({ apiKey: config.apiKey, baseUrl: config.baseUrl }, config.model);
+        return await resolve(config.provider).testConnection({ apiKey: config.apiKey, baseUrl: config.baseUrl, allowPrivate: config.allowPrivate }, config.model);
     } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
