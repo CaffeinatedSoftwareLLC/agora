@@ -57,7 +57,11 @@ export async function claudeReadonlyHook(settingsFile: string, rulesFile: string
     await writeFile(rulesFile, JSON.stringify(rules), { mode: 0o600 });
     const command = `"${process.execPath}" "${script}" "${rulesFile}"`;
     await writeFile(settingsFile, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 10 }] }] } }), { mode: 0o600 });
-    return ['--settings', settingsFile];
+    // A read-only claim may still grant Edit/Write (allowedTools): keep those tools away from the hook's own files.
+    // Edit rules cover Write, NotebookEdit and MultiEdit; `//` anchors at the filesystem root and Windows paths
+    // are matched in POSIX form (https://code.claude.com/docs/en/permissions, "Read and Edit"). A deny beats an allow.
+    const posix = dirname(settingsFile).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+    return ['--settings', settingsFile, '--disallowedTools', `Edit(/${posix}/**)`];
 }
 
 /** A fresh access token for a siwc profile; sign-in problems become terms refusals with their code. */

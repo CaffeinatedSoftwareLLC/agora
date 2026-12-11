@@ -284,8 +284,10 @@ describe('session worktree commits (#113)', () => {
 });
 
 describe('read-only Claude runs: git hook', () => {
-    async function claudeRun(presets: string[]) {
+    const claudeRun = (presets: string[]) => claudeRunWith(presets, []);
+    async function claudeRunWith(presets: string[], tools: string[]) {
         const { c, delivery } = await setup();
+        delivery.profile.allowedTools = tools;
         c.profiles.builder.adapter = 'claude'; delivery.profile.adapter = 'claude';
         delivery.profile.toolPresets = presets;
         const launch = await prepare(c, delivery); cleanups.push(launch.cleanup);
@@ -300,6 +302,12 @@ describe('read-only Claude runs: git hook', () => {
         expect(entry.hooks[0].command).toContain('claude-readonly-hook');
         expect(JSON.parse(await readFile(file.replace('claude-settings', 'claude-rules'), 'utf8'))).toContain('Bash(git diff:*)');
         if (process.platform !== 'win32') expect((await (await import('node:fs/promises')).stat(file)).mode & 0o777).toBe(0o600);
+        // Edit/Write granted on top of read-only must not reach the hook's files: Claude denies edits under the run folder
+        const granted = await claudeRunWith(['readonly'], ['Edit', 'Write']);
+        const deny = granted.args[granted.args.indexOf('--disallowedTools') + 1];
+        const runDir = dirname(granted.args[granted.args.indexOf('--settings') + 1]).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
+        expect(deny).toBe(`Edit(/${runDir}/**)`);
+        expect(granted.args[granted.args.indexOf('--allowedTools') + 1]).toContain('Edit');
         for (const preset of [['dev'], ['research']]) expect((await claudeRun(preset)).args).not.toContain('--settings');
     });
 });
