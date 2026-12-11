@@ -23,7 +23,7 @@ export interface Palette {
   warn: string;
 }
 
-export const AEGEAN: Palette = {
+const AEGEAN: Palette = {
   bg: '#241623',
   surface: '#332838',
   surfaceHover: '#3E3345',
@@ -44,7 +44,7 @@ export const AEGEAN: Palette = {
   warn: '#FBBF24',
 };
 
-export const TERRACOTTA: Palette = {
+const TERRACOTTA: Palette = {
   bg: '#1C1410',
   surface: '#2A2018',
   surfaceHover: '#362A20',

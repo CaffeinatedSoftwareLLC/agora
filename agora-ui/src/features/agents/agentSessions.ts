@@ -16,7 +16,7 @@ export interface AgentRun {
   changedPaths: string[];
 }
 
-export interface AgentCommandInfo { name: string; summary: string; ownerOnly: boolean }
+interface AgentCommandInfo { name: string; summary: string; ownerOnly: boolean }
 
 export interface AgentSession {
   /**
@@ -114,7 +114,7 @@ export interface AgentSession {
   tokensMeasured?: boolean;
 }
 
-export type OwnerTokenReason = 'mixed' | 'other_maker' | 'other_bot_owner' | 'started_by_other' | 'no_token' | 'agent_token' | 'owner_only_token';
+type OwnerTokenReason = 'mixed' | 'other_maker' | 'other_bot_owner' | 'started_by_other' | 'no_token' | 'agent_token' | 'owner_only_token';
 
 const OWNER_TOKEN_REASON: Record<OwnerTokenReason, string> = {
   mixed: 'two different tokens share this terminal session',
@@ -316,7 +316,7 @@ function byRecent(a: AgentSession, b: AgentSession): number {
 }
 
 /** Bots with a live terminal session in this list. */
-export function terminalBots(sessions: AgentSession[]): Set<string> {
+function terminalBots(sessions: AgentSession[]): Set<string> {
   return new Set(sessions.filter(s => s.kind === 'terminal' && s.state === 'live' && s.botId).map(s => s.botId!.trim()));
 }
 
@@ -480,17 +480,17 @@ export function ownSessionChips(
 }
 
 /** A terminal agent idle this long is "not listening", in amber (#230). */
-export const NOT_LISTENING_MINUTES = 20;
+const NOT_LISTENING_MINUTES = 20;
 
 /** 0 → "", 12 → "12m", 125 → "2h", 3000 → "2d". */
-export function shortDuration(minutes: number): string {
+function shortDuration(minutes: number): string {
   if (minutes < 1) return '';
   if (minutes < 60) return `${minutes}m`;
   if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h`;
   return `${Math.floor(minutes / (24 * 60))}d`;
 }
 
-export type TerminalActivity = 'working' | 'listening' | 'idle' | 'not_listening';
+type TerminalActivity = 'working' | 'listening' | 'idle' | 'not_listening';
 
 export interface TerminalLabel {
   /** "working", "listening", "idle 12m" or "not listening 2h", then " · context 87%" when known. */
