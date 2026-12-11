@@ -60,8 +60,14 @@ export async function claudeReadonlyHook(settingsFile: string, rulesFile: string
     // A read-only claim may still grant Edit/Write (allowedTools): keep those tools away from the hook's own files.
     // Edit rules cover Write, NotebookEdit and MultiEdit; `//` anchors at the filesystem root and Windows paths
     // are matched in POSIX form (https://code.claude.com/docs/en/permissions, "Read and Edit"). A deny beats an allow.
-    const posix = dirname(settingsFile).replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`);
-    return ['--settings', settingsFile, '--disallowedTools', `Edit(/${posix}/**)`];
+    return ['--settings', settingsFile, '--disallowedTools', claudeEditDeny(dirname(settingsFile))];
+}
+
+/** An Edit deny rule for everything under `dir`, as an absolute Claude path pattern: `//` plus the path in POSIX
+ * form (`C:\a` is `//c/a`, `/home/a` is `//home/a`, a UNC `\\host\share` is already `//host/share`). */
+export function claudeEditDeny(dir: string): string {
+    const posix = dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`).replace(/\/+$/, '');
+    return `Edit(${posix.startsWith('//') ? posix : `/${posix}`}/**)`;
 }
 
 /** A fresh access token for a siwc profile; sign-in problems become terms refusals with their code. */

@@ -43,3 +43,13 @@ describe('claude read-only hook', () => {
         } finally { rmSync(dir, { recursive: true, force: true }); }
     });
 });
+
+describe('claudeEditDeny', () => {
+    it('anchors POSIX, drive-letter and UNC folders the way Claude path patterns expect', async () => {
+        const { claudeEditDeny } = await import('../src/adapters.js');
+        expect(claudeEditDeny('/home/a/run-1')).toBe('Edit(//home/a/run-1/**)');
+        expect(claudeEditDeny('C:\\Users\\a\\run-1')).toBe('Edit(//c/Users/a/run-1/**)');
+        expect(claudeEditDeny('\\\\server\\share\\run-1')).toBe('Edit(//server/share/run-1/**)');
+        expect(claudeEditDeny('/home/a/run-1/')).toBe('Edit(//home/a/run-1/**)');
+    });
+});
