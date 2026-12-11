@@ -1,5 +1,6 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { sameSecret } from './crypto.js';
 import { FixedWindowLimiter } from './rate-limit.js';
 import { utcDay, type InstallReport, type TelemetryStore } from './telemetry-store.js';
 
@@ -15,8 +16,8 @@ import { utcDay, type InstallReport, type TelemetryStore } from './telemetry-sto
  */
 export const PROBLEM_MAX_BYTES = 256 * 1024;
 /** JSON escaping can grow a 256 KB report; the byte limit is checked on the decoded text. */
-export const PROBLEM_BODY_LIMIT = 6 * PROBLEM_MAX_BYTES;
-export const PROBLEM_DAYS = 90;
+const PROBLEM_BODY_LIMIT = 6 * PROBLEM_MAX_BYTES;
+const PROBLEM_DAYS = 90;
 
 export interface TelemetryOptions {
     store: TelemetryStore;
@@ -71,12 +72,6 @@ function exactKeys(allowed: Set<string>) {
             return reply.code(400).send({ error: 'invalid_body' });
         }
     };
-}
-
-function sameToken(given: string, expected: string): boolean {
-    const a = createHash('sha256').update(given).digest();
-    const b = createHash('sha256').update(expected).digest();
-    return timingSafeEqual(a, b);
 }
 
 export function telemetryRoutes(app: FastifyInstance, opts: TelemetryOptions): void {
@@ -137,7 +132,7 @@ export function telemetryRoutes(app: FastifyInstance, opts: TelemetryOptions): v
 
     const admin = async (req: FastifyRequest, reply: FastifyReply) => {
         const m = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '');
-        if (!opts.adminToken || !m || !sameToken(m[1], opts.adminToken)) {
+        if (!opts.adminToken || !m || !sameSecret(m[1], opts.adminToken)) {
             req.outcome = 'telemetry_admin_refused';
             // Not 401: the routes don't exist for anyone without the token
             return reply.code(404).send({ error: 'not_found' });

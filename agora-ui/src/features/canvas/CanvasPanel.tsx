@@ -200,7 +200,7 @@ function Rendered({ doc, network }: { doc: ArtifactVersion; network: boolean }) 
  * it away, and the frame is reset instead of showing the other page. Known limitation,
  * stated in the Network button and docs/canvas-and-preview.md.
  */
-export function SandboxFrame({ title, kind, srcDoc }: { title: string; kind: 'html' | 'svg' | 'mermaid'; srcDoc: string }) {
+function SandboxFrame({ title, kind, srcDoc }: { title: string; kind: 'html' | 'svg' | 'mermaid'; srcDoc: string }) {
   const P = usePalette();
   const loads = useRef({ doc: '', count: 0 });
   const [navigatedDoc, setNavigatedDoc] = useState<string | null>(null);

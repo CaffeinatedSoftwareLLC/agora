@@ -19,7 +19,7 @@ export interface PgStoreOptions {
 /** Arbitrary constant for pg_advisory_xact_lock, so two relays starting at once create the table once. */
 const SCHEMA_LOCK = 0x61677270; // "agrp"
 /** Longest any one query may take. The writes after a send have a shorter bound in app.ts. */
-export const QUERY_TIMEOUT_MS = 10_000;
+const QUERY_TIMEOUT_MS = 10_000;
 
 /**
  * Postgres, chosen when DATABASE_URL is set: for hosts without a lasting disk (Heroku

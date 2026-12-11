@@ -14,7 +14,7 @@ export interface Budget {
   unpricedTokens: number;
   exhausted: boolean;
 }
-export interface BudgetPerson { userId: string; username: string; budget: Budget | null }
+interface BudgetPerson { userId: string; username: string; budget: Budget | null }
 interface BudgetsResponse { isOwner: boolean; mine: Budget | null; people?: BudgetPerson[] }
 
 const dollars = (micros: number) => `$${(micros / 1_000_000).toFixed(2)}`;

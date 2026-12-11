@@ -7,7 +7,7 @@ import type { TerminalStatus } from '../api';
  */
 
 /** Why a terminal ended, as the server names it (src/lib/boxes/shell.ts CLOSE_REASONS). */
-export const CLOSE_TEXT: Record<string, string> = {
+const CLOSE_TEXT: Record<string, string> = {
   closed_by_owner: 'You closed the terminal.',
   shell_exited: 'The shell exited.',
   browser_gone: 'This page disconnected.',
