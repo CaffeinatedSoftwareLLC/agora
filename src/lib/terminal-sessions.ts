@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 import { generateUlid } from '../utils/ulid';
 import { postNotice, sessionUpdate, type Notice } from './agent-runs';
+import { canViewChannel } from './channel-access';
 
 /**
  * Terminal sessions (#112, docs/agent-sessions.md "Terminal sessions"): an agent the user
@@ -88,14 +89,16 @@ export async function noticeStandby(c: PoolClient | any, channelId: string, botI
  * for it until it ends.
  */
 export async function attachTerminal(pool: Pool, botId: string, channelIds: string[], mode: TerminalMode, listening = mode === 'channel', tokenId: string | null = null): Promise<{ attached: Attached[]; notices: Notice[] }> {
-    if (channelIds.length === 0) return { attached: [], notices: [] };
     return tx(pool, async (c) => {
         const attached: Attached[] = [];
-        const notices: Notice[] = [];
+        // Access is read here, not taken from the caller's list (a socket's list is from when it
+        // connected): a session in a channel the bot has lost ends, and none is made there.
+        const notices: Notice[] = await endWithoutAccess(c, botId);
         const owner = (await c.query('SELECT bot_owner_id FROM users WHERE id = $1', [botId])).rows[0]?.bot_owner_id ?? null;
         for (const channelId of channelIds) {
             const channel = (await c.query('SELECT server_id FROM channels WHERE id = $1', [channelId])).rows[0];
             if (!channel) continue;
+            if (!(await canViewChannel(c, channelId, botId, true)).allowed) continue;
             const existing = (await c.query(
                 // A new socket on a row kept through the grace period may be a fresh CLI (a restart,
                 // /clear): what the old one reported about itself, and its one limit warning, go
@@ -257,7 +260,7 @@ export async function heartbeatTerminals(pool: Pool, botIds: string[]): Promise<
 }
 
 /** Why a terminal session ended: its socket went away, or Claude Code's SessionEnd hook said so. */
-export type TerminalEndReason = 'disconnected' | 'session_end';
+export type TerminalEndReason = 'disconnected' | 'session_end' | 'access_lost';
 
 async function endWhere(c: PoolClient, where: string, params: unknown[], reason: TerminalEndReason = 'disconnected'): Promise<Notice[]> {
     const rows = await c.query(
@@ -281,13 +284,31 @@ export function endTerminalSessionNow(c: PoolClient | any, botId: string): Promi
 }
 
 /**
+ * The bot lost access to a channel (DELETE /channels/:id/bots/:botId): end its terminal session
+ * there, in the caller's transaction (as the table owner). The caller queues the notices.
+ */
+export function endTerminalForChannel(c: PoolClient | any, botId: string, channelId: string): Promise<Notice[]> {
+    return endWhere(c, 'bot_id = $1 AND channel_id = $2', [botId, channelId], 'access_lost');
+}
+
+/** End the bot's live terminal sessions in channels it no longer has access to (bot_channel_access). */
+async function endWithoutAccess(c: PoolClient, botId: string): Promise<Notice[]> {
+    return endWhere(c, `bot_id = $1 AND NOT EXISTS (
+        SELECT 1 FROM bot_channel_access a WHERE a.bot_id = agent_sessions.bot_id AND a.channel_id = agent_sessions.channel_id)`,
+        [botId], 'access_lost');
+}
+
+/**
  * A still-connected presence socket reported Listening or Activity: if the bot has no live
  * terminal session (the SessionEnd hook ended it), attach one again. Null when one is live.
  */
 export async function reattachTerminal(pool: Pool, botId: string, channelIds: string[], mode: TerminalMode, listening = mode === 'channel', tokenId: string | null = null): Promise<{ attached: Attached[]; notices: Notice[] } | null> {
+    // Access is checked now: a session the bot no longer has the right to ends here, whatever path removed it
+    const revoked = await tx(pool, c => endWithoutAccess(c, botId));
     const live = await pool.query(`SELECT 1 FROM agent_sessions WHERE bot_id = $1 AND kind = 'terminal' AND state = 'live' LIMIT 1`, [botId]);
-    if (live.rows.length > 0) return null;
-    return attachTerminal(pool, botId, channelIds, mode, listening, tokenId);
+    if (live.rows.length > 0) return revoked.length > 0 ? { attached: [], notices: revoked } : null;
+    const again = await attachTerminal(pool, botId, channelIds, mode, listening, tokenId);
+    return { attached: again.attached, notices: [...revoked, ...again.notices] };
 }
 
 /** Presence dropped and the grace period passed: end the bot's terminal sessions. */

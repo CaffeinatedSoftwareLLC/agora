@@ -7,7 +7,7 @@ import { getRedis } from '../auth/token-blacklist';
 import { usernameTaken } from '../lib/usernames';
 import { canViewChannel, checkChannelPermissions } from '../lib/channel-access';
 import { asService } from '../lib/agent-sessions';
-import { endTerminalSessionNow, limitNotice, storeTerminalStatus, type LimitWarning } from '../lib/terminal-sessions';
+import { endTerminalForChannel, endTerminalSessionNow, limitNotice, storeTerminalStatus, type LimitWarning } from '../lib/terminal-sessions';
 import { postNotice, postSessionNotice, sessionUpdate, type Notice } from '../lib/agent-runs';
 import { agentPresence } from '../lib/agent-presence';
 import { MAX_LIMIT, hopLimitOf } from '../lib/agent-budget-notice';
@@ -764,8 +764,13 @@ export async function botRoutes(app: FastifyInstance) {
             return reply.status(404).send({ error: 'Bot does not have access to this channel' });
         }
 
-        // Eject bot sockets from the channel room after commit
+        // End the bot's terminal session here (agent_sessions is written as the table owner), and
+        // tell the channel's viewers; queued before the room leave so the bot's socket hears it too
+        const ended = await asService(db, () => endTerminalForChannel(db, botId, channelId));
         request.pendingEvents = request.pendingEvents || [];
+        for (const n of ended) request.pendingEvents.push({ room: `channel:${n.channelId}`, event: n.eventName ?? 'Message', data: n.event });
+
+        // Eject bot sockets from the channel room after commit
         request.pendingEvents.push({
             event: '_leaveRoom',
             room: `user:${botId.trim()}`,
