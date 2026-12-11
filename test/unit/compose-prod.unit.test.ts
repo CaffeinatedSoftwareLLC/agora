@@ -61,3 +61,11 @@ describe(`${FILE}: Redis password`, () => {
         expect(fs.readFileSync(path.join(ROOT, '.env.prod.example'), 'utf8')).toMatch(/^REDIS_PASSWORD=/m);
     });
 });
+
+describe(`${FILE}: mcp service`, () => {
+    test('silences agora-mcp\'s plain-http warning for the private compose network', () => {
+        const mcp = (services(FILE).get('mcp') ?? []).join('\n');
+        expect(mcp).toMatch(/AGORA_API_URL:\s*http:\/\/api:3000/);
+        expect(mcp).toMatch(/AGORA_ALLOW_INSECURE_HTTP:\s*"1"/);
+    });
+});
