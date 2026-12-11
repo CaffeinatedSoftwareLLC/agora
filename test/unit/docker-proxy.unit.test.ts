@@ -283,7 +283,7 @@ describe('docker-proxy HTTP server', () => {
         const { name, body } = validCreatePayload();
         const good = JSON.stringify(body);
         // A second HostConfig first: JSON.parse keeps the last, Go's decoder would merge both
-        const dup = good.replace('{', '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},');
+        const dup = '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},' + good.slice(1);
         expect(JSON.parse(dup).HostConfig.VolumesFrom).toBeUndefined();
         const res = await fetch(`http://127.0.0.1:${port}/containers/create?name=${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: dup });
         expect(got.join('')).not.toContain('VolumesFrom');

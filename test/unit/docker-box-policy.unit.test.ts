@@ -391,7 +391,7 @@ describe('box proxy over HTTP', () => {
         const id = generateUlid();
         const name = boxContainerName(INSTANCE, id);
         const good = JSON.stringify(containerSpec(input(id)));
-        const dup = good.replace('{', '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},');
+        const dup = '{"HostConfig":{"VolumesFrom":["agora-postgres-1"]},' + good.slice(1);
         const ok = await post(port, `/containers/create?name=${name}`, dup);
         expect(ok.status).toBe(201);
         expect(got.join('')).not.toContain('VolumesFrom');
