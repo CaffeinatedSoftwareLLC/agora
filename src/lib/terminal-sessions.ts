@@ -1,7 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { generateUlid } from '../utils/ulid';
 import { postNotice, sessionUpdate, type Notice } from './agent-runs';
-import { canViewChannel } from './channel-access';
 
 /**
  * Terminal sessions (#112, docs/agent-sessions.md "Terminal sessions"): an agent the user
@@ -98,7 +97,12 @@ export async function attachTerminal(pool: Pool, botId: string, channelIds: stri
         for (const channelId of channelIds) {
             const channel = (await c.query('SELECT server_id FROM channels WHERE id = $1', [channelId])).rows[0];
             if (!channel) continue;
-            if (!(await canViewChannel(c, channelId, botId, true)).allowed) continue;
+            // Lock the access row for the rest of this transaction, so a removal (which deletes it, then
+            // ends the session) either commits first and this sees no row, or waits for this session to
+            // exist and then ends it. Lock order everywhere: bot_channel_access, then agent_sessions.
+            const access = await c.query(
+                'SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2 FOR KEY SHARE', [botId, channelId]);
+            if (access.rows.length === 0) continue;
             const existing = (await c.query(
                 // A new socket on a row kept through the grace period may be a fresh CLI (a restart,
                 // /clear): what the old one reported about itself, and its one limit warning, go

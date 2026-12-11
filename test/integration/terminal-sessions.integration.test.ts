@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { setupTestApp, authedUser, createServer, joinViaInvite, cleanDatabase } from '../helpers';
-import { sweepStaleTerminals } from '../../src/lib/terminal-sessions';
+import { attachTerminal, endTerminalForChannel, sweepStaleTerminals } from '../../src/lib/terminal-sessions';
 
 /**
  * Terminal sessions (#112, src/lib/terminal-sessions.ts): an agent connected from its user's
@@ -172,6 +172,22 @@ describe('terminal session lifecycle', () => {
         await new Promise(r => setTimeout(r, 200));
         expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
         expect((await sessionRow(sessionId)).end_reason).toBe('access_lost');
+    });
+
+    test('an attach racing a removal waits for it and creates nothing (access row is locked)', async () => {
+        // The removal's transaction: the row is deleted but not yet committed
+        const removal = await ctx.db.connect();
+        await removal.query('BEGIN');
+        await removal.query('DELETE FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2', [claude.id, channelId]);
+        let done = false;
+        const attach = attachTerminal(ctx.db, claude.id, [channelId], 'mcp').then(r => { done = true; return r; });
+        await new Promise(r => setTimeout(r, 400));
+        expect(done, 'attach must wait for the uncommitted removal').toBe(false);
+        await endTerminalForChannel(removal, claude.id, channelId);
+        await removal.query('COMMIT');
+        removal.release();
+        expect((await attach).attached).toEqual([]);
+        expect((await ctx.db.query(`SELECT 1 FROM agent_sessions WHERE kind = 'terminal' AND state = 'live'`)).rows).toEqual([]);
     });
 
     test('a bot socket without presence (a hosted run, --no-presence) makes no terminal session', async () => {
