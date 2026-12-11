@@ -139,8 +139,9 @@ async function resolveAgentProvider(db: Queryable, agent: ModelAgentRow): Promis
     if (!agent.provider_enabled) return { ok: false, error: 'its provider is disabled' };
     const adapter = getAdapter(agent.adapter);
     if (!adapter?.chatWithTools) return { ok: false, error: `${adapter?.label ?? agent.adapter} can't run model agents` };
+    const allowPrivate = await allowPrivateBaseUrls(db);
     if (agent.base_url) {
-        const check = await checkBaseUrl(agent.base_url, { allowPrivate: await allowPrivateBaseUrls(db) });
+        const check = await checkBaseUrl(agent.base_url, { allowPrivate });
         if (!check.ok) return { ok: false, error: check.error };
     }
     let apiKey: string | undefined;
@@ -149,7 +150,7 @@ async function resolveAgentProvider(db: Queryable, agent: ModelAgentRow): Promis
     } catch {
         return { ok: false, error: 'the stored API key could not be decrypted' };
     }
-    return { ok: true, adapter, credentials: { apiKey, baseUrl: agent.base_url || undefined, accountId: agent.account_id || undefined } };
+    return { ok: true, adapter, credentials: { apiKey, baseUrl: agent.base_url || undefined, accountId: agent.account_id || undefined, allowPrivate } };
 }
 
 /** Agora's REST API as the agent's bot, in process. */
