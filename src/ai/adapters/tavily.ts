@@ -59,7 +59,7 @@ export const tavilyAdapter: Adapter = {
     /** Costs one search credit (basic depth, one result). */
     async testConnection(creds: ProviderCredentials, model: string) {
         try {
-            await tavilySearch(creds, TAVILY_DEPTHS.includes(model as any) ? model : 'basic', 'agora connection test', 1);
+            await tavilySearch(creds, (TAVILY_DEPTHS as readonly string[]).includes(model) ? model : 'basic', 'agora connection test', 1);
             return { ok: true };
         } catch (err) {
             return { ok: false, error: err instanceof Error ? err.message : String(err) };

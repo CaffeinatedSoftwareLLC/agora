@@ -10,6 +10,7 @@ import { readAuthorities } from '../lib/direct-agents';
 import { checkBaseUrl } from '../lib/url-guard';
 import { decryptString } from '../lib/encryption';
 import { config } from '../config';
+import { consoleLogger } from './console-logger';
 
 /**
  * Model agents (docs/model-agents.md): when a person @mentions an agent's bot, run a
@@ -34,13 +35,7 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const MAX_CONCURRENT_PER_AGENT = 2;
 const MAX_REPLY_CHARS = 4000;
 
-const noopLogger = {
-    info: () => {}, debug: () => {}, trace: () => {}, silent: () => {},
-    error: (...args: any[]) => console.error('[Model agent]', ...args),
-    warn: (...args: any[]) => console.warn('[Model agent]', ...args),
-    fatal: (...args: any[]) => console.error('[Model agent FATAL]', ...args),
-    child: () => noopLogger, level: 'error',
-} as unknown as FastifyBaseLogger;
+const noopLogger = consoleLogger('Model agent');
 
 let log: FastifyBaseLogger = noopLogger;
 let listener: ((event: AssistantMentionEvent) => void) | null = null;
