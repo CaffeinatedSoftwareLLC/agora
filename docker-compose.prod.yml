@@ -71,7 +71,11 @@ services:
       AGORA_API_PORT: ${AGORA_API_PORT:-3000}
       # The browser's origin. Follows DOMAIN unless CORS_ORIGIN is set explicitly.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://${DOMAIN:-localhost}}
-      TRUST_PROXY: "true"
+      # Believe X-Forwarded-For only from private addresses (Caddy, nginx and the mcp service are
+      # on the compose network); the first address that is not private is the client. nginx
+      # sends the address Caddy saw as the only entry (agora-ui/nginx.conf), so a client's own
+      # X-Forwarded-For does not change the address the rate limits key on.
+      TRUST_PROXY: "loopback,uniquelocal"
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Passkeys: origins they may be registered/used from (default: CORS_ORIGIN + https://localhost)
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}

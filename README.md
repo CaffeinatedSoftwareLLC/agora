@@ -633,7 +633,7 @@ cd e2e && npm test               # Playwright, against a disposable instance (se
 | `AGORA_SETUP_TOKEN` | Pre-configured setup token for initial instance setup | Auto-generated on first boot |
 | `AGORA_DATA_DIR` | Directory for persistent data (e.g., setup token file) | `.agora/` in project root |
 | `CORS_ORIGIN` | Allowed origin for Socket.IO connections. In the production compose file it follows `DOMAIN`; set it only if the browser's origin differs from `https://<DOMAIN>`. | Disabled (same-origin only); `https://<DOMAIN>` in Docker |
-| `TRUST_PROXY` | Set to `true` when behind a reverse proxy (nginx, Caddy, etc.) | `false` |
+| `TRUST_PROXY` | Which proxies' `X-Forwarded-*` headers to believe: `true` (every hop; a client can then write its own address), a hop count, or a comma-separated list of addresses, CIDR ranges or `loopback`, `linklocal`, `uniquelocal`. The Docker install sets `loopback,uniquelocal` | `false` |
 | `STORAGE_DRIVER` | Where uploaded files are stored: `disk` or `s3` | `disk` |
 | `STORAGE_DIR` | Disk driver: directory for uploaded files (a volume in Docker) | `data/files` (`/data/files` in Docker) |
 | `S3_ENDPOINT` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | S3 driver: any S3-compatible service. The old `MINIO_ENDPOINT` / `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` names are still read as fallbacks. | — |
