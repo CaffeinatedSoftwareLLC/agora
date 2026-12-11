@@ -7,13 +7,13 @@
 > - **Validating Docker proxy.** The runner's Docker proxy is now `src/docker-proxy-main.ts`
 >   (`src/runtime/docker-proxy.ts`), the `socket-proxy` service of `docker-compose.prod.yml`, built
 >   from the same image as the backend. It reads the body of every container create as well as the
->   path, and shares an internal network (`runner-docker`) with the runner only. **boxd still uses the
->   path-matching `wollomatic/socket-proxy` (`box-socket-proxy`)**: a box needs a home volume,
->   its own network and the init capabilities `KILL`, `SETGID`, `SETPCAP`, `SETUID` (`INIT_CAPS`, `src/boxes/boxd/spec.ts`), a mount, `RestartPolicy`, a 10m x 3 log and a user other than 65532, which
->   the runner's policy refuses by design. A body policy for boxes is open work. Until then a
->   compromised boxd can still ask Docker for a privileged container; `test/unit/docker-socket-holders.unit.test.ts`
->   names `box-socket-proxy` as the one allowed exception, so no other service can take the socket
->   without that test failing.
+>   path, and shares an internal network (`runner-docker`) with the runner only. **boxd's
+>   `box-socket-proxy` is the same proxy in box mode** (`AGORA_PROXY_MODE=box`,
+>   `src/runtime/docker-box-policy.ts`, network `boxd-docker`): it reads the body of every container,
+>   network and volume create and of the edge's connect, and accepts only what `src/boxes/boxd/spec.ts`
+>   builds (a home volume mount, its own network, the init capabilities, `unless-stopped`, a 10m x 3 log,
+>   no privilege, bind, device, host namespace or volume driver option). `test/unit/docker-socket-holders.unit.test.ts`
+>   allows no other holder of the socket and no exception.
 > - **Reverse proxy caps.** nginx refuses a request body over `2m` on every route except four that
 >   stream straight to the API: `/files/upload`, an agent host's images, a browser preview's result
 >   (no cap there: the admin's upload setting is the only size limit, `src/routes/files.ts`, #157)
@@ -39,7 +39,7 @@ Under Hetzner's GTC and System Policies:
 | Layer | Control in Repo | Protects Against |
 |---|---|---|
 | Kernel isolation | `runsc` (gVisor) enforced by `SandboxDocker.preflight` (`src/runtime/docker.ts`) and the `socket-proxy` service (`src/runtime/docker-proxy.ts`) | Kernel container escapes |
-| Validating Docker proxy (runner) | The `socket-proxy` service of `docker-compose.prod.yml` runs `src/docker-proxy-main.ts`: it inspects `POST /containers/create` (`runsc`, `ReadonlyRootfs: true`, `CapDrop: ['ALL']`, `User: 65532:65532`, no mounts/host namespaces, bounded CPU/RAM/PIDs) and passes only this install's `<instance>-run-<ulid>` names | Runner-to-host root escalation. Not covering boxd: `box-socket-proxy` still filters paths only |
+| Validating Docker proxy (runner) | The `socket-proxy` service of `docker-compose.prod.yml` runs `src/docker-proxy-main.ts`: it inspects `POST /containers/create` (`runsc`, `ReadonlyRootfs: true`, `CapDrop: ['ALL']`, `User: 65532:65532`, no mounts/host namespaces, bounded CPU/RAM/PIDs) and passes only this install's `<instance>-run-<ulid>` names | Runner-to-host root escalation. boxd's `box-socket-proxy` runs the same proxy in box mode, with bodies checked against `src/boxes/boxd/spec.ts` |
 | Internal sandbox network | `agora_sandbox` (`internal: true` in `docker-compose.prod.yml`); no default route and no DNS resolver | Direct outbound netscans, DNS tunneling, internet/RFC 1918 egress from sandboxes |
 | Deno + `agora:std` | `--deny-import`, `--cached-only`, `--allow-net=cap-gateway:8080`; `sandbox/entry.ts` scrubs `AGORA_RUN_TOKEN`/`AGORA_CAP_URL`; `sandbox/std.ts` pins `nativeFetch` | Accidental host/network calls, token theft |
 | `cap-gateway` + SSRF guard | Run token IP binding (`bound_ip`), live `runtime_access` & `bot_channel_access` + `UploadFiles` re-checks, `consumeOrTrip` on `/v1/files`, `src/lib/url-guard.ts` blocking RFC 1918/6598/NAT64/link-local | SSRF to Hetzner/cloud metadata or internal nets, unmetered OOM loops, stale-permission abuse |

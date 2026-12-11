@@ -4,15 +4,16 @@ import { describe, expect, test } from 'vitest';
 
 /**
  * Only the validating Docker proxy (src/docker-proxy-main.ts: it reads the body of every container
- * create, spec §5) may hold the Docker socket for the sandbox runner. A path-matching proxy cannot
- * stop a compromised runner asking for a privileged or host-mounted container. This reads the compose
- * files as text (the repository has no YAML parser) and fails if another service mounts the socket.
+ * create, spec §5) may hold the Docker socket, for the sandbox runner (`socket-proxy`) and for boxd
+ * (`box-socket-proxy`, AGORA_PROXY_MODE=box). A path-matching proxy cannot stop a compromised
+ * client asking for a privileged or host-mounted container. This reads the compose files as text
+ * (the repository has no YAML parser) and fails if another service mounts the socket.
  */
 
 const ROOT = path.join(__dirname, '..', '..');
 
-/** The one service allowed to hold the socket and not be the validating proxy yet: boxd's. */
-const PATH_FILTERING_EXCEPTIONS = [{ file: 'docker-compose.prod.yml', service: 'box-socket-proxy' }];
+/** Services allowed to hold the socket without being the validating proxy: none. */
+const PATH_FILTERING_EXCEPTIONS: { file: string; service: string }[] = [];
 
 function composeFiles(): string[] {
     const files = fs.readdirSync(ROOT).filter(f => /^docker-compose.*\.ya?ml$/.test(f));
@@ -51,7 +52,7 @@ describe('who holds the Docker socket', () => {
         ]);
     });
 
-    test('every service that mounts it is the validating proxy, or a named exception', () => {
+    test('every service that mounts it is the validating proxy', () => {
         for (const h of holders) {
             const validating = h.block.some(l => l.includes('dist/src/docker-proxy-main.js'));
             const excepted = PATH_FILTERING_EXCEPTIONS.some(e => e.file === h.file && e.service === h.service);
@@ -66,7 +67,7 @@ describe('who holds the Docker socket', () => {
     });
 
     test('the runner proxy is hardened and reachable only from where it should be', () => {
-        for (const h of holders.filter(x => x.service === 'socket-proxy')) {
+        for (const h of holders.filter(x => x.service === 'socket-proxy' || x.service === 'box-socket-proxy')) {
             const text = h.block.join('\n');
             expect(text, h.file).toMatch(/cap_drop: \[ALL\]/);
             expect(text, h.file).toMatch(/security_opt: \[no-new-privileges\]/);
@@ -82,5 +83,11 @@ describe('who holds the Docker socket', () => {
         const prod = services('docker-compose.prod.yml');
         const onRunnerNet = [...prod].filter(([, b]) => b.some(l => /^\s+networks:.*runner-docker/.test(l))).map(([n]) => n).sort();
         expect(onRunnerNet).toEqual(['runner', 'socket-proxy']);
+        // boxd's proxy is in box mode, on a network of its own that only boxd shares
+        const box = prod.get('box-socket-proxy')!.join('\n');
+        expect(box).toContain('AGORA_PROXY_MODE: box');
+        expect(box).toMatch(/networks: \[boxd-docker\]/);
+        const onBoxdNet = [...prod].filter(([, b]) => b.some(l => /^\s+networks:.*boxd-docker/.test(l))).map(([n]) => n).sort();
+        expect(onBoxdNet).toEqual(['box-socket-proxy', 'boxd']);
     });
 });
