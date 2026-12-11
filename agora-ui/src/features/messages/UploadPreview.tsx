@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PendingUpload } from '../../stores/uploadStore';
 import { usePalette } from '../../theme';
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
+import { formatFileSize } from '../../lib/format';
 
 export function UploadPreview({ upload, onRemove }: { upload: PendingUpload; onRemove: (id: string) => void }) {
   const P = usePalette();
