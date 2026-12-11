@@ -227,7 +227,7 @@ export function summaryPrompt(r: TestResults, title: string): string {
 }
 
 /** Full report as Markdown (attached to the card; `.md` is an allowed file type by default). */
-export function reportMarkdown(r: TestResults, title: string, summary: string, allFailures: Failure[] = r.failures): string {
+export function reportMarkdown(r: TestResults, title: string, summary: string): string {
     const { passed, failed, skipped, durationMs } = r.totals;
     const total = passed + failed + skipped;
     const pct = total ? Math.round((passed / total) * 1000) / 10 : 0;
@@ -245,9 +245,9 @@ export function reportMarkdown(r: TestResults, title: string, summary: string, a
         '|---|---:|---:|---:|---:|',
         ...r.suites.map(s => `| ${cell(s.name)} | ${s.passed} | ${s.failed} | ${s.skipped} | ${formatDuration(s.durationMs)} |`),
     ];
-    if (allFailures.length) {
+    if (r.failures.length) {
         lines.push('', '## Failures', '');
-        for (const f of allFailures) {
+        for (const f of r.failures) {
             lines.push(`### ${f.suite ? `${f.suite} › ` : ''}${f.name}`, '', '```', f.message.replace(/```/g, "'''"), '```', '');
         }
     }
