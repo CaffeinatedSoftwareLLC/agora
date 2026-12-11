@@ -1,3 +1,5 @@
+import type { PoolClient } from 'pg';
+
 /**
  * Shared route utilities used across multiple route modules.
  */
@@ -19,7 +21,7 @@ export function mentionsEveryoneIn(content: string | null): boolean {
  * handle @everyone. Returns the resolved mention data for event payloads.
  */
 export async function resolveMentions(
-    db: any,
+    db: PoolClient,
     messageId: string,
     channelId: string,
     serverId: string | null,
@@ -123,7 +125,7 @@ export async function resolveMentions(
  * - Server channels: user must be a server member
  * - DM channels: user must be a channel member
  */
-export async function checkChannelMembership(db: any, channelId: string, userId: string, isBot?: boolean): Promise<boolean> {
+export async function checkChannelMembership(db: PoolClient, channelId: string, userId: string, isBot?: boolean): Promise<boolean> {
     if (isBot) {
         const result = await db.query(
             'SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2',

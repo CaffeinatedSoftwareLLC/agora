@@ -11,6 +11,7 @@ import {
     RECEIPT_KINDS, attachEvidence, listChannelReceipts, listThreadReceipts, readReceipt, receiptUpdate, setVerdict, settleFinishedRuns,
     type Receipt, type SelfReport,
 } from '../lib/receipts';
+import type { PoolClient } from 'pg';
 
 /**
  * The receipts ledger over HTTP (docs/receipts.md, src/lib/receipts.ts).
@@ -48,7 +49,7 @@ export interface DisputeWake { woke: boolean; sessionId?: string; reason?: 'no_l
  * a plan-owned agent only from its plan owner, in a session that owner started. A refused wake
  * gets the usual notice. Runs as the service role.
  */
-async function postDispute(db: any, receipt: Receipt, userId: string, note: string, notices: Notice[]): Promise<{ messageId: string; wake: DisputeWake }> {
+async function postDispute(db: PoolClient, receipt: Receipt, userId: string, note: string, notices: Notice[]): Promise<{ messageId: string; wake: DisputeWake }> {
     const channelId = receipt.channelId;
     const parent = (await db.query(`SELECT thread_closed_at FROM messages WHERE id = $1 AND channel_id = $2`, [receipt.threadId, channelId])).rows[0];
     // A closed thread takes no replies: the dispute goes to the channel
@@ -83,7 +84,7 @@ async function postDispute(db: any, receipt: Receipt, userId: string, note: stri
 }
 
 /** The message this person's dispute of the receipt was posted as, the latest if there are several. */
-async function disputeMessageOf(db: any, receiptId: string, userId: string): Promise<string | null> {
+async function disputeMessageOf(db: PoolClient, receiptId: string, userId: string): Promise<string | null> {
     const row = (await db.query(
         `SELECT btrim(id) AS id FROM messages WHERE system_event = 'receipt_verdict' AND author_id = $2 AND system_data->>'receiptId' = $1
          ORDER BY id DESC LIMIT 1`,
@@ -92,7 +93,7 @@ async function disputeMessageOf(db: any, receiptId: string, userId: string): Pro
     return row?.id ?? null;
 }
 
-async function wakeAuthor(db: any, receipt: Receipt, userId: string, messageId: string, threadId: string | null,
+async function wakeAuthor(db: PoolClient, receipt: Receipt, userId: string, messageId: string, threadId: string | null,
                           say: (text: string) => Promise<void>): Promise<DisputeWake> {
     if (!receipt.author?.bot) return { woke: false, reason: 'not_an_agent' };
     const botId = receipt.author.id;

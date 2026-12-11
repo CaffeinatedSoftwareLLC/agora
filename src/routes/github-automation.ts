@@ -7,6 +7,7 @@ import {
     autostartOptions, autostartVerdict, queueLinkInfo, queueScan, ruleJson, volumeNotice,
 } from '../lib/github-rules';
 import { CommandError, botInChannel, profileByName } from './agent-commands';
+import type { PoolClient } from 'pg';
 
 /**
  * Automatic import of GitHub issues (docs/github-issues.md "Automatic import").
@@ -31,7 +32,7 @@ export async function githubAutomationRoutes(app: FastifyInstance) {
     }
 
     /** `lock`: the link row is held until the transaction ends, so a scan's answer sees either the old rule or the new one, never half. */
-    const read = (db: any, channelId: string, lock = false) => db.query(
+    const read = (db: PoolClient, channelId: string, lock = false) => db.query(
         `SELECT g.*, p.name AS autostart_profile_name, g.server_id AS sid, s.owner_id FROM channel_github_repos g JOIN servers s ON s.id = g.server_id
          LEFT JOIN agent_profiles p ON p.id = g.autostart_profile_id WHERE g.channel_id = $1${lock ? ' FOR UPDATE OF g' : ''}`, [channelId]).then((r: any) => r.rows[0]);
 

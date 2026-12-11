@@ -7,6 +7,7 @@ import { hashClaimToken, postNotice } from '../lib/agent-runs';
 import { generateUlid } from '../utils/ulid';
 import { trackWorkspaceResult } from '../lib/task-cards';
 import { expireStaleChecks, settle as settleCommitCheck } from '../lib/commit-check';
+import type { PoolClient } from 'pg';
 
 const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const SHA = { type: 'string', pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$' } as const;
@@ -26,7 +27,7 @@ function emit(request: FastifyRequest, n: Awaited<ReturnType<typeof postNotice>>
 async function access(request: FastifyRequest, channelId: string) {
     return (await canViewChannel(request.dbClient!, channelId, request.userId, !!request.isBot)).allowed;
 }
-async function boundSession(db: any, channelId: string, sessionId: string) {
+async function boundSession(db: PoolClient, channelId: string, sessionId: string) {
     // Same lock order as run completion and profile edits.
     const meta = await db.query('SELECT profile_id FROM agent_sessions WHERE id=$1 AND channel_id=$2', [sessionId, channelId]);
     if (!meta.rows[0]) return null;

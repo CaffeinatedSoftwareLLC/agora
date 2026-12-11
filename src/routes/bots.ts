@@ -10,6 +10,7 @@ import { asService } from '../lib/agent-sessions';
 import { endTerminalForChannel } from '../lib/terminal-sessions';
 import { MAX_LIMIT, hopLimitOf } from '../lib/agent-budget-notice';
 import { botSelfRoutes } from './bot-self';
+import type { PoolClient } from 'pg';
 
 const AVATAR_URL_MAX_LENGTH = 50_000; // 50KB string limit
 const AVATAR_DATA_URI_RE = /^data:image\/(png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
@@ -37,7 +38,7 @@ function isValidAvatarUrl(value: string): boolean {
  * Load permission context and compute permissions for a user in a server.
  * Same pattern used in files.ts.
  */
-export async function loadAndComputePermissions(db: any, userId: string, serverId: string): Promise<bigint> {
+export async function loadAndComputePermissions(db: PoolClient, userId: string, serverId: string): Promise<bigint> {
     // Check server ownership first
     const serverRow = await db.query(
         'SELECT owner_id, everyone_role_id FROM servers WHERE id = $1',

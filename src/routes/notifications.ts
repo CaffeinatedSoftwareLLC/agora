@@ -4,6 +4,7 @@ import { decryptString, encryptString } from '../lib/encryption';
 import { allowedRelays, handleHash, isHttpsOrigin, notificationJson, NOTIFICATION_TYPES, withService } from '../lib/notifications';
 import { relayForget } from '../lib/push-relay';
 import { generateUlid } from '../utils/ulid';
+import type { PoolClient } from 'pg';
 
 /**
  * The signed-in person's notifications, notification preferences and push devices
@@ -19,7 +20,7 @@ async function humansOnly(request: FastifyRequest, reply: FastifyReply) {
     if (request.isBot) return reply.status(403).send({ error: 'humans_only' });
 }
 
-async function unreadCount(db: any, userId: string): Promise<number> {
+async function unreadCount(db: PoolClient, userId: string): Promise<number> {
     const res = await db.query('SELECT COUNT(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [userId]);
     return res.rows[0].n;
 }

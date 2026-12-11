@@ -8,6 +8,7 @@ import { shellHub } from '../lib/boxes/shell-hub';
 import {
     SHELL_PROTOCOL, TICKET_TTL_SECONDS, activeRunOf, issueTicket, limitsOf, openSessionOf, recentSessions, shellBox, shellRefusal,
 } from '../lib/boxes/shell';
+import type { PoolClient } from 'pg';
 
 /**
  * The owner's side of the terminal in a box (docs/box-terminal.md). People only: a bot token or a
@@ -28,7 +29,7 @@ type Out = { status: number; body?: object };
  * it: sending commits the request's transaction, and asService still has its savepoint to release.
  * A refusal is a returned value, not a throw, so the audit row written for it is kept.
  */
-async function serve(request: FastifyRequest, reply: FastifyReply, fn: (db: any) => Promise<Out>) {
+async function serve(request: FastifyRequest, reply: FastifyReply, fn: (db: PoolClient) => Promise<Out>) {
     const db = request.dbClient!;
     const out = await asService(db, () => fn(db));
     return out.body === undefined ? reply.status(out.status).send() : reply.status(out.status).send(out.body);
@@ -40,7 +41,7 @@ async function serve(request: FastifyRequest, reply: FastifyReply, fn: (db: any)
  * through as well: they see that a terminal is open and its history, and can end it, without ever
  * seeing the screen.
  */
-async function ownedShellBox(request: FastifyRequest, db: any, record = false): Promise<{ box: any } | { refusal: Out }> {
+async function ownedShellBox(request: FastifyRequest, db: PoolClient, record = false): Promise<{ box: any } | { refusal: Out }> {
     if (!request.userId || request.isBot) return { refusal: { status: 403, body: { error: 'forbidden' } } };
     const { boxId } = request.params as { boxId: string };
     const box = await shellBox(db, boxId);

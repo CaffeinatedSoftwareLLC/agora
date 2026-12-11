@@ -14,6 +14,7 @@ import {
     VOICE_COLUMNS, cacheSpeech, cachedSpeech, loadVoiceSettings, mentionedIds, speakableText,
     voiceEngines, voiceRouteStates, voiceSettingsFromRow, type VoiceSettings,
 } from '../ai/voice';
+import type { PoolClient } from 'pg';
 
 /**
  * Voice in and out (docs/voice.md). Admins choose the engines (the `stt` and `tts`
@@ -66,7 +67,7 @@ const settingsSchema = {
     },
 };
 
-async function adminView(db: any, serverId: string, settings: VoiceSettings) {
+async function adminView(db: PoolClient, serverId: string, settings: VoiceSettings) {
     const routes = await voiceRouteStates(db, serverId);
     const warnings: string[] = [];
     if (settings.readAloudServer && !routes.tts.enabled) {
@@ -92,7 +93,7 @@ async function channelForVoice(request: FastifyRequest, reply: FastifyReply, per
 }
 
 /** Resolve a voice route and its budget; replies with the refusal when it can't be used. */
-async function voiceRoute(db: any, reply: FastifyReply, serverId: string, capability: 'stt' | 'tts', opts: { budget?: boolean } = {}): Promise<ResolvedRoute | null> {
+async function voiceRoute(db: PoolClient, reply: FastifyReply, serverId: string, capability: 'stt' | 'tts', opts: { budget?: boolean } = {}): Promise<ResolvedRoute | null> {
     const resolved = await resolveRoute(db, serverId, capability);
     if (!resolved.ok) { reply.status(503).send({ error: resolved.error, code: 'voice_unavailable' }); return null; }
     if (opts.budget !== false && !(await withinBudget(db, reply, resolved.value))) return null;
@@ -100,7 +101,7 @@ async function voiceRoute(db: any, reply: FastifyReply, serverId: string, capabi
 }
 
 /** The route's daily limits; replies 429 when one is spent. */
-async function withinBudget(db: any, reply: FastifyReply, resolved: ResolvedRoute): Promise<boolean> {
+async function withinBudget(db: PoolClient, reply: FastifyReply, resolved: ResolvedRoute): Promise<boolean> {
     const budget = await checkBudget(db, resolved.route);
     if (!budget.ok) { reply.status(429).send({ error: budget.error, code: 'budget_exceeded' }); return false; }
     return true;

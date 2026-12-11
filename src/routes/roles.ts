@@ -4,6 +4,7 @@ import { Permissions, KNOWN_PERMS_MASK } from '../permissions';
 import { loadAndComputePermissions } from './bots';
 import { DIRECTOR_ROLE_ERROR, isServerOwner, OWNER_ONLY_ERROR, roleCarriesDirectAgents, touchesDirectAgents } from '../lib/direct-agents';
 import { loadChannelPermissions } from '../lib/channel-access';
+import type { PoolClient } from 'pg';
 
 declare module 'fastify' {
     interface FastifyRequest {
@@ -22,13 +23,13 @@ function parsePerms(value: unknown): bigint | null {
 }
 
 /** Assigning, unassigning, deleting or editing a role that carries DirectAgents in any way: owner only. */
-async function directorRoleGuard(db: any, serverId: string, callerId: string, roleId: string): Promise<string | null> {
+async function directorRoleGuard(db: PoolClient, serverId: string, callerId: string, roleId: string): Promise<string | null> {
     if (!await roleCarriesDirectAgents(db, roleId)) return null;
     return await isServerOwner(db, serverId, callerId) ? null : OWNER_ONLY_ERROR;
 }
 
 /** DirectAgents changes are the owner's alone (src/lib/direct-agents.ts). */
-async function directorGuard(db: any, serverId: string, callerId: string, before: bigint, after: bigint): Promise<string | null> {
+async function directorGuard(db: PoolClient, serverId: string, callerId: string, before: bigint, after: bigint): Promise<string | null> {
     if (!touchesDirectAgents(before, after)) return null;
     return await isServerOwner(db, serverId, callerId) ? null : OWNER_ONLY_ERROR;
 }
@@ -62,7 +63,7 @@ async function requireManageRoles(request: FastifyRequest, reply: FastifyReply) 
  * the caller doesn't have (unless caller is server owner or Administrator).
  */
 async function checkEscalation(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     rolePermissions: bigint,
     serverId: string,
@@ -82,7 +83,7 @@ async function checkEscalation(
 }
 
 /** A user's permissions in a channel; none when they can't be worked out (no access). */
-async function channelPermsOf(db: any, channelId: string, userId: string): Promise<bigint> {
+async function channelPermsOf(db: PoolClient, channelId: string, userId: string): Promise<bigint> {
     const result = await loadChannelPermissions(db, channelId, userId);
     return 'perms' in result ? result.perms : 0n;
 }
@@ -95,7 +96,7 @@ async function channelPermsOf(db: any, channelId: string, userId: string): Promi
  * roles carrying Administrator, or granting a bit the caller lacks anywhere, out of reach.
  */
 async function checkRoleHierarchy(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     roleId: string,
     currentRolePermissions: bigint,
@@ -121,7 +122,7 @@ async function checkRoleHierarchy(
  * they hold in each of those channels. That keeps a muted member from unmuting themselves (or
  * everyone) by removing the role that mutes them. Assigning a role only adds denies.
  */
-async function checkLiftedRoleDenies(db: any, callerPerms: bigint, roleId: string, callerId: string): Promise<string | null> {
+async function checkLiftedRoleDenies(db: PoolClient, callerPerms: bigint, roleId: string, callerId: string): Promise<string | null> {
     if (callerPerms & Permissions.Administrator) return null;
     const overrides = await db.query(
         'SELECT channel_id, deny FROM channel_role_overrides WHERE role_id = $1 AND deny <> 0',
@@ -153,7 +154,7 @@ function checkChannelGrant(channelPerms: bigint, prevDeny: bigint, allowBits: bi
  * "Muted") is within anyone's reach, so the target is what keeps it off a more powerful member.
  */
 async function checkMemberTarget(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     serverId: string,
     targetUserId: string,

@@ -10,6 +10,7 @@ import { sanitizeMessageText } from '../lib/sanitize-text';
 import {
     CommandError, SESSION_SELECT, announce, botInChannel, profileByName, refuseAtLimit, requireBoxCli, requireOwnerForSubscription,
 } from './agent-commands';
+import type { PoolClient } from 'pg';
 
 /**
  * Task board (docs/task-board.md): cards per channel with a title, a description, an
@@ -39,7 +40,7 @@ function emit(request: FastifyRequest, notices: Array<Notice | null>) {
 /** One line, control characters out: a title is shown in notices and wake prompts. */
 export const cleanTitle = (t: string) => sanitizeMessageText(t).replace(/[\x00-\x1f\x7f]+/g, ' ').trim();
 
-async function resolveProfile(db: any, channelId: string, name: string | null | undefined): Promise<string | null | undefined> {
+async function resolveProfile(db: PoolClient, channelId: string, name: string | null | undefined): Promise<string | null | undefined> {
     if (name === undefined || name === null) return name;
     return (await profileByName(db, channelId, name)).id.trim();
 }
@@ -48,7 +49,7 @@ async function resolveProfile(db: any, channelId: string, name: string | null | 
  * Start (or resume) the card's session. Lock order is profile → session → card, as in
  * workspace results; the card is read first without a lock and rechecked after.
  */
-export async function startCard(db: any, channelId: string, taskId: string, userId: string, who: string, notices: Notice[]) {
+export async function startCard(db: PoolClient, channelId: string, taskId: string, userId: string, who: string, notices: Notice[]) {
     const peek = (await db.query('SELECT profile_id, session_id FROM task_cards WHERE id = $1 AND channel_id = $2', [taskId, channelId])).rows[0];
     if (!peek) throw new CommandError(404, { error: 'card_not_found' });
     if (!peek.profile_id) throw new CommandError(400, { error: 'no_assignee' });
@@ -125,11 +126,11 @@ export async function taskBoardRoutes(app: FastifyInstance) {
         if (manage && !await stampAuthority(db, channelId, request.userId, !!request.isBot)) return { status: 403, body: await cannotDirect(db, channelId, request.userId) };
         return null;
     }
-    async function whoIs(db: any, userId: string): Promise<string> {
+    async function whoIs(db: PoolClient, userId: string): Promise<string> {
         return (await db.query('SELECT username FROM users WHERE id = $1', [userId])).rows[0]?.username ?? 'someone';
     }
     /** Run as the service role; CommandErrors become replies, the events go out after commit. */
-    async function act(request: FastifyRequest, fn: (db: any, notices: Notice[]) => Promise<{ status: number; body: any }>) {
+    async function act(request: FastifyRequest, fn: (db: PoolClient, notices: Notice[]) => Promise<{ status: number; body: any }>) {
         const db = request.dbClient!, notices: Notice[] = [];
         try {
             const result = await asService(db, () => fn(db, notices));

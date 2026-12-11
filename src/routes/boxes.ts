@@ -14,6 +14,7 @@ import { getRedis } from '../auth/token-blacklist';
 import { boxHasLogin } from '../lib/boxes/adapters';
 import { decideEdgeRequest, EdgeDecisionError, loginBlockedHosts, refreshCard } from '../lib/boxes/edge-requests';
 import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, changeBoxOwner, createBox, deleteBox, patchBox, purgeBox, restoreBox } from '../lib/boxes/service';
+import type { PoolClient } from 'pg';
 
 /**
  * Agent boxes, owner API (docs/agent-boxes.md, docs/api-reference.md "Boxes").
@@ -71,13 +72,13 @@ function boxJson(r: any, loginBlocked: string[] = []) {
 }
 
 /** The hosts a box's login waits on or failed on: only asked when that is the box's state. */
-async function boxLoginBlocked(db: any, r: any): Promise<string[]> {
+async function boxLoginBlocked(db: PoolClient, r: any): Promise<string[]> {
     const waiting = r.login_state === 'pending' || (r.login_state === 'failed' && r.login_error === 'needs_domain');
     return waiting ? loginBlockedHosts(db, r.id.trim(), r.adapter) : [];
 }
 
 /** Rows to JSON, with each failed or running login's blocked hosts. */
-async function boxesJson(db: any, rows: any[]): Promise<any[]> {
+async function boxesJson(db: PoolClient, rows: any[]): Promise<any[]> {
     const out = [];
     for (const r of rows) out.push(boxJson(r, await boxLoginBlocked(db, r)));
     return out;
@@ -93,7 +94,7 @@ function loginJson(r: any, blockedHosts: string[] = []) {
 }
 
 /** Logins past their 10 minutes end, and their URL, code and pasted code go with them. */
-export async function expireBoxLogins(db: any, boxId: string): Promise<void> {
+export async function expireBoxLogins(db: PoolClient, boxId: string): Promise<void> {
     const r = await db.query(
         `UPDATE box_login_requests SET status = 'expired', verification_url = NULL, user_code = NULL,
                 pasted_code_enc = NULL, pasted_code_iv = NULL, pasted_code_tag = NULL, updated_at = NOW()
@@ -477,7 +478,7 @@ export async function boxRoutes(app: FastifyInstance) {
     });
 }
 
-async function audit(db: any, box: any, userId: string, action: string) {
+async function audit(db: PoolClient, box: any, userId: string, action: string) {
     await db.query(
         `INSERT INTO audit_log (id, server_id, actor_id, action, target_type, target_id, changes) VALUES ($1, $2, $3, $4, 'box', $5, $6)`,
         [generateUlid(), box.server_id, userId, action, box.id, JSON.stringify({ name: box.name })]
@@ -486,7 +487,7 @@ async function audit(db: any, box: any, userId: string, action: string) {
 
 /** Run `fn` as the table owner on a box the caller owns (the box tables aren't visible to app_user). */
 async function owned(request: FastifyRequest, reply: FastifyReply, lock: boolean,
-                     fn: (db: any, box: any) => Promise<{ status: number; body?: any }>, by: 'server' | 'box' = 'server') {
+                     fn: (db: PoolClient, box: any) => Promise<{ status: number; body?: any }>, by: 'server' | 'box' = 'server') {
     const db = request.dbClient!;
     return run(reply, () => asService(db, async () => fn(db, await ownedBox(request, lock, by))));
 }

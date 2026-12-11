@@ -12,6 +12,7 @@ import { decryptFile } from '../lib/encryption';
 import { config } from '../config';
 import { generateUlid } from '../utils/ulid';
 import { PLAN_OWNER_ONLY, PLAN_OWNER_SQL, SUBSCRIPTION_OWNER_ONLY, WAKE_AUTH_SQL } from '../lib/provider-terms';
+import type { PoolClient } from 'pg';
 
 const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 /** Seconds the host has to screenshot and upload before the claim expires. */
@@ -37,7 +38,7 @@ function emit(request: FastifyRequest, room: string, event: string, data: unknow
 }
 
 /** Fail previews nobody claimed and claims whose lease ran out (no screenshot is replayed). */
-async function expireStale(db: any, where: string, args: unknown[]) {
+async function expireStale(db: PoolClient, where: string, args: unknown[]) {
     await db.query(`UPDATE browser_previews SET status = 'failed', finished_at = NOW(),
             result = jsonb_build_object('error', CASE WHEN status = 'queued' THEN 'host_did_not_claim' ELSE 'host_timeout' END)
         WHERE ${where} AND ((status = 'queued' AND created_at < NOW() - make_interval(secs => ${UNCLAIMED_SECONDS}))

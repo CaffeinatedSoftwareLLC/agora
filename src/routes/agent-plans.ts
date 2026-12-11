@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { isServerOwner } from '../lib/direct-agents';
 import { asService } from '../lib/agent-sessions';
+import type { PoolClient } from 'pg';
 
 /**
  * ChatGPT plan connections for 'siwc' profiles (docs/codex-chatgpt-plan.md).
@@ -30,7 +31,7 @@ const REQUEST_TIMEOUT_SECONDS = 120;
 const SIGN_IN_TIMEOUT_SECONDS = 600;
 
 /** Fail this server's stale plan requests (#115). */
-async function expireStalePlanRequests(db: any, serverId: string): Promise<void> {
+async function expireStalePlanRequests(db: PoolClient, serverId: string): Promise<void> {
     await db.query(
         `UPDATE agent_plan_connections SET status = 'failed', updated_at = NOW(),
              error = CASE WHEN status = 'in_progress' THEN 'sign_in_timeout' ELSE 'request_timed_out' END

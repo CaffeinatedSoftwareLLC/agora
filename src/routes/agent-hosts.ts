@@ -23,6 +23,7 @@ import { usageSchema } from '../lib/agent-usage';
 import { budgetOf } from '../lib/person-budget';
 import { BOX_APPROVER_SQL } from '../lib/boxes/owner';
 import { serverSubscriptionWakes, SUBSCRIPTION_WAKES, type SubscriptionWakes } from '../lib/provider-terms';
+import type { Pool, PoolClient } from 'pg';
 
 /**
  * Agent hosts and profiles (docs/planning/agent-sessions-wbs.md).
@@ -124,7 +125,7 @@ const OPENCODE_MODEL_REQUIRED = 'An opencode or omp profile needs a model, e.g. 
 const missingModel = (adapter: string, model: string | null | undefined) => (adapter === 'opencode' || adapter === 'omp') && !model;
 
 /** The bot belongs to this server and the host is this server's and not revoked. */
-async function checkRefs(db: any, serverId: string, botId?: string, hostId?: string): Promise<string | null> {
+async function checkRefs(db: PoolClient, serverId: string, botId?: string, hostId?: string): Promise<string | null> {
     if (botId) {
         const bot = await db.query(`SELECT 1 FROM users WHERE id = $1 AND bot = true AND server_id = $2`, [botId, serverId]);
         if (bot.rows.length === 0) return 'Unknown bot';
@@ -140,7 +141,7 @@ async function checkRefs(db: any, serverId: string, botId?: string, hostId?: str
 const BOX_PROFILE = 'This profile belongs to a box; change it in the box settings';
 /** What Settings → Agents may still change on a box's profile: its session limits. */
 const BOX_PROFILE_FIELDS: ReadonlySet<string> = new Set(['wakeBudget', 'tokenBudget', 'runTimeoutSec', 'showLiveOutput', 'sessionMode']);
-async function isBoxProfile(db: any, profileId: string): Promise<boolean> {
+async function isBoxProfile(db: PoolClient, profileId: string): Promise<boolean> {
     return (await db.query(`SELECT 1 FROM agent_boxes WHERE profile_id = $1`, [profileId])).rows.length > 0;
 }
 
@@ -154,7 +155,7 @@ function queueNotices(request: FastifyRequest, notices: Notice[]) {
 }
 
 /** The run is over: drop its live-output tail and tell the channel's viewers to remove the block. */
-async function endStream(request: FastifyRequest, db: any, runId: string) {
+async function endStream(request: FastifyRequest, db: Pool | PoolClient, runId: string) {
     endRunStream(runId);
     const r = await db.query(`SELECT s.channel_id, s.id AS session_id FROM agent_runs r JOIN agent_sessions s ON s.id = r.session_id WHERE r.id = $1`, [runId]);
     if (!r.rows[0]) return;

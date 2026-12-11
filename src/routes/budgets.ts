@@ -3,6 +3,7 @@ import { asService } from '../lib/agent-sessions';
 import { isServerOwner } from '../lib/direct-agents';
 import { boxLive } from '../lib/boxes/adapters';
 import { budgetOf, budgetsOf, liveBoxesOf, MAX_BUDGET_MICROS, removeBudget, setBudget, type BudgetState } from '../lib/person-budget';
+import type { PoolClient } from 'pg';
 
 /**
  * A budget per person (docs/budgets.md). The server's owner sets, changes, resets and removes
@@ -19,7 +20,7 @@ const view = (b: BudgetState) => ({
 });
 
 /** The caller, if a person and a member of the server; else the 403 was sent. */
-async function member(request: any, reply: any): Promise<{ db: any; serverId: string; userId: string; owner: boolean } | null> {
+async function member(request: any, reply: any): Promise<{ db: PoolClient; serverId: string; userId: string; owner: boolean } | null> {
     const { serverId } = request.params as { serverId: string };
     if (!request.userId || request.isBot) { reply.status(403).send({ error: 'forbidden' }); return null; }
     const db = request.dbClient!;
