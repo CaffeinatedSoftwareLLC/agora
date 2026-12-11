@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile, unlink, rmdir } from 'node:fs/promises';
 import { dirname, join, posix, resolve, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Config, LocalProfile } from './config.js';
@@ -45,6 +46,29 @@ export interface Launch {
 
 /** Where this host keeps Sign in with ChatGPT state (config `siwc.dir`). */
 export const siwcDir = (config: Config) => config.siwc?.dir ?? DEFAULT_DIR;
+
+/**
+ * The `--settings` argument that runs claude-readonly-hook.js before every Bash call of a read-only
+ * Claude run. The rules go in a private file (0600) next to the settings file; both are removed with the run.
+ */
+export async function claudeReadonlyHook(settingsFile: string, rulesFile: string, rules: string[]): Promise<string[]> {
+    const ext = import.meta.url.endsWith('.ts') ? 'ts' : 'js';
+    const script = join(dirname(fileURLToPath(import.meta.url)), `claude-readonly-hook.${ext}`);
+    await writeFile(rulesFile, JSON.stringify(rules), { mode: 0o600 });
+    const command = `"${process.execPath}" "${script}" "${rulesFile}"`;
+    await writeFile(settingsFile, JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command, timeout: 10 }] }] } }), { mode: 0o600 });
+    // A read-only claim may still grant Edit/Write (allowedTools): keep those tools away from the hook's own files.
+    // Edit rules cover Write, NotebookEdit and MultiEdit; `//` anchors at the filesystem root and Windows paths
+    // are matched in POSIX form (https://code.claude.com/docs/en/permissions, "Read and Edit"). A deny beats an allow.
+    return ['--settings', settingsFile, '--disallowedTools', claudeEditDeny(dirname(settingsFile))];
+}
+
+/** An Edit deny rule for everything under `dir`, as an absolute Claude path pattern: `//` plus the path in POSIX
+ * form (`C:\a` is `//c/a`, `/home/a` is `//home/a`, a UNC `\\host\share` is already `//host/share`). */
+export function claudeEditDeny(dir: string): string {
+    const posix = dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`).replace(/\/+$/, '');
+    return `Edit(${posix.startsWith('//') ? posix : `/${posix}`}/**)`;
+}
 
 /** A fresh access token for a siwc profile; sign-in problems become terms refusals with their code. */
 async function siwcToken(config: Config, profile: string, force = false): Promise<AccessToken> {
@@ -449,7 +473,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     // Handoff offers: is the sender's pinned commit here, and how to apply it (handoff.ts)
     const dir = await mkdtemp(join(local.stateDir, 'run-'));
     const tmpDir = join(dir, 'tmp');
-    const paths = ['mcp.json', 'mcp.toml', 'schema.json', 'policy.toml', 'omp.yml', 'devin.json'].map(p => join(dir, p));
+    const paths = ['mcp.json', 'mcp.toml', 'schema.json', 'policy.toml', 'omp.yml', 'devin.json', 'claude-settings.json', 'claude-rules.json'].map(p => join(dir, p));
     const cleanup = async () => {
         // Remove the private temp dir and known config files inside our run-* dir, then rmdir.
         await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
@@ -589,13 +613,16 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 },
             }), { mode: 0o600 });
             const allowed = [...new Set([...local.approvedTools.map(t => `mcp__agora__${t}`), ...perms.claude])];
+            // A read-only run: Claude's `Bash(git diff:*)` accepts any arguments, so a hook checks every Bash call
+            // with the same rules as the ACP layer (claude-readonly-hook.ts). Never in a box or for other presets.
+            const hookArgs = !yeet && perms.codex.sandbox === 'read-only' && perms.claude.some(r => /^Bash\(git (?:status|diff|log|show):\*\)$/.test(r)) ? await claudeReadonlyHook(paths[6], paths[7], perms.claude) : [];
             // Box mode: no permission prompts and every tool but WebSearch, which would reach the
             // open web around the edge (docs/agent-boxes.md §4.2, §8.1). Never on a machine.
             const claudeBox = BOX_ADAPTERS.claude;
             const policy = yeet ? [...claudeBox.yeet.args, ...claudeBox.yeet.noOpenWeb, ...claudeBox.quiet.args]
                 : ['--permission-mode', 'manual', '--permission-prompts', 'none'];
             args = ['-p', '--output-format', 'stream-json', '--verbose', ...(claim.profile.liveOutput !== false ? ['--include-partial-messages'] : []), ...policy,
-                '--strict-mcp-config', '--mcp-config', paths[0],
+                '--strict-mcp-config', '--mcp-config', paths[0], ...hookArgs,
                 ...(model !== null ? ['--model', model] : []),
                 ...(effort !== null ? ['--effort', effort] : []),
                 ...(!isLurkRun(claim) ? ['--json-schema', JSON.stringify(resultSchema)] : []),
