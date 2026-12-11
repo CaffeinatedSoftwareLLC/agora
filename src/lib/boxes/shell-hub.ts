@@ -495,7 +495,7 @@ export interface ShellAuthDeps {
  * is hopeless whatever the hash costs, and a fast hash means a wrong guess costs the hub nothing, so
  * there is no per-id failure limit for the agent (which knows its own host id) to use against the owner.
  */
-export const relaySecretDigest = (secret: string): string => createHash('sha256').update(secret).digest('hex');
+const relaySecretDigest = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 const relaySecretMatches = (secret: string, stored: string): boolean => {
     const a = Buffer.from(relaySecretDigest(secret), 'hex');
     const b = Buffer.from(stored, 'hex');

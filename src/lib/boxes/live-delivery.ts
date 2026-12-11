@@ -1,7 +1,7 @@
 /** One plain line: no control characters (C0, DEL, C1), no line or paragraph separators, none of the brackets the header is written in */
 const oneLine = (v: unknown, max = 200) => String(v ?? '').replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029<>\[\]]+/g, ' ').trim().slice(0, max);
 /** The most of a message's text that is handed to a CLI through the host: the host takes at most 64 KiB in all, header included */
-export const HOST_DELIVERY_MAX_CONTENT = 60 * 1024;
+const HOST_DELIVERY_MAX_CONTENT = 60 * 1024;
 
 /**
  * The text a `delivery: 'host'` CLI gets as its user turn for one chat message: one header line the server

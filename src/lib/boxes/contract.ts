@@ -84,7 +84,7 @@ export const EDGE_HEADERS = {
     sig: 'x-agora-edge-sig',
 } as const;
 /** How far an edge timestamp may be from the API's clock. */
-export const EDGE_SKEW_SECONDS = 60;
+const EDGE_SKEW_SECONDS = 60;
 
 function edgeMac(secret: string, boxId: string, generation: number, ts: number): string {
     return createHmac('sha256', secret).update(`agora-edge/v1\n${boxId}\n${generation}\n${ts}`).digest('hex');

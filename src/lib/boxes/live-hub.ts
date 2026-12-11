@@ -71,7 +71,7 @@ const MAX_DB_IN_FLIGHT = 8;
 
 const intEnv = (name: string, fallback: number) => { const v = Number(process.env[name]); return Number.isFinite(v) && v >= 0 ? v : fallback; };
 /** The owner's keyboard counts as "having the controls" this long after the last keystroke. */
-export const controlIdleMs = () => intEnv('AGORA_LIVE_CONTROL_IDLE_MS', 20_000);
+const controlIdleMs = () => intEnv('AGORA_LIVE_CONTROL_IDLE_MS', 20_000);
 const syncMs = () => intEnv('AGORA_LIVE_SYNC_MS', 3_000);
 const dispatchMs = () => intEnv('AGORA_LIVE_DISPATCH_MS', 1_000);
 /** A session with a connected host but no channel connection after this long is reported. */
