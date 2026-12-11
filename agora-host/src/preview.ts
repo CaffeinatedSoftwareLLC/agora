@@ -13,7 +13,10 @@ import type { Config } from './config.js';
  * The allowlist is a port range per session: the host hands each session its own range
  * (AGORA_PREVIEW_PORTS and the wake prompt) and only loopback URLs on those ports are
  * loaded. Every request the page makes is checked against the same range, and the browser
- * runs behind a dead proxy so nothing off this machine is reachable.
+ * runs behind a dead proxy (127.0.0.1:9, deliberate: nothing listens there, so anything not
+ * listed as a direct session port fails to connect) so nothing off this machine is reachable.
+ * Popups, iframes and workers the page opens are attached before they run (Target.setAutoAttach
+ * with waitForDebuggerOnStart) and get the same request interception; if that fails, they are closed.
  */
 export type PreviewConfig = NonNullable<Config['preview']>;
 export interface PortRange { first: number; last: number }
@@ -142,6 +145,23 @@ export function browserArgs(userDataDir: string, root = process.getuid?.() === 0
         ...(root ? ['--no-sandbox'] : []), 'about:blank'];
 }
 
+/**
+ * Put a target the page opened (popup, out-of-process iframe, worker) under the same interception
+ * as the main page before it runs. Fails closed: if interception cannot be enabled, the target is
+ * closed and never resumed.
+ */
+export async function guardTarget(cdp: Pick<CdpPipe, 'send'>, sessionId: string, targetId: string, waiting: boolean): Promise<boolean> {
+    try { await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, sessionId); }
+    catch { await cdp.send('Target.closeTarget', { targetId }).catch(() => {}); return false; }
+    // Children of this target (its iframes and workers) are guarded the same way; these are best effort
+    // for target types that lack the domain (a worker has no Page)
+    await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId).catch(() => {});
+    await cdp.send('Runtime.enable', {}, sessionId).catch(() => {});
+    await cdp.send('Log.enable', {}, sessionId).catch(() => {});
+    if (waiting) await cdp.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => {});
+    return true;
+}
+
 /** Load the URL, wait for it to settle, and take the screenshot and console log. */
 export async function capture(browser: string, url: string, options: PreviewCommand['options'], range: PortRange, signal: AbortSignal): Promise<Capture> {
     if (!allowedUrl(url, range)) throw new Error('port_not_in_session_range');
@@ -161,14 +181,21 @@ export async function capture(browser: string, url: string, options: PreviewComm
 
         const lines: ConsoleLine[] = [];
         const log = (level: ConsoleLine['level'], text: string) => { if (lines.length < MAX_LINES) lines.push({ level, text: clean(text) }); };
-        let session = '';
+        let session = '', mainTarget = '';
+        const guarded = new Set<string>();
         const events = new Map<string, () => void>();
         cdp.on((method, params, sessionId) => {
-            if (sessionId !== session) return;
+            if (method === 'Target.attachedToTarget' && typeof params.sessionId === 'string' && params.targetInfo?.targetId !== mainTarget) {
+                const child: string = params.sessionId;
+                guarded.add(child);
+                void guardTarget(cdp, child, String(params.targetInfo?.targetId ?? ''), params.waitingForDebugger === true).then(ok => { if (!ok) guarded.delete(child); });
+                return;
+            }
+            if (sessionId !== session && !(sessionId && guarded.has(sessionId))) return;
             if (method === 'Fetch.requestPaused') {
                 const ok = allowedUrl(params.request?.url ?? '', range);
                 if (!ok) log('warning', `Blocked request outside this session's ports: ${String(params.request?.url ?? '').slice(0, 300)}`);
-                void cdp.send(ok ? 'Fetch.continueRequest' : 'Fetch.failRequest', ok ? { requestId: params.requestId } : { requestId: params.requestId, errorReason: 'BlockedByClient' }, session).catch(() => {});
+                void cdp.send(ok ? 'Fetch.continueRequest' : 'Fetch.failRequest', ok ? { requestId: params.requestId } : { requestId: params.requestId, errorReason: 'BlockedByClient' }, sessionId).catch(() => {});
             } else if (method === 'Runtime.consoleAPICalled') {
                 log(LEVELS[params.type] ?? 'log', (params.args ?? []).map(remoteText).join(' '));
             } else if (method === 'Runtime.exceptionThrown') {
@@ -185,12 +212,17 @@ export async function capture(browser: string, url: string, options: PreviewComm
         });
 
         const { targetId } = await step(cdp.send('Target.createTarget', { url: 'about:blank' }));
+        mainTarget = targetId;
         session = (await step(cdp.send('Target.attachToTarget', { targetId, flatten: true }))).sessionId;
         for (const [method, params] of [
             ['Fetch.enable', { patterns: [{ urlPattern: '*' }] }], ['Page.enable', {}], ['Runtime.enable', {}], ['Log.enable', {}],
             ['Page.setLifecycleEventsEnabled', { enabled: true }],
             ['Emulation.setDeviceMetricsOverride', { width: options.width, height: options.height, deviceScaleFactor: 1, mobile: options.width < 600 }],
         ] as const) await step(cdp.send(method, params, session));
+        // Popups and other new targets (browser level), and this page's iframes and workers (page level),
+        // are held at start until guardTarget has put them under the same interception
+        await step(cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }));
+        await step(cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session));
 
         const loaded = waitFor('load', 15000), idle = waitFor('idle', 18000);
         const nav = await step(cdp.send('Page.navigate', { url }, session));

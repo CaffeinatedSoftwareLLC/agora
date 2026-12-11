@@ -21,7 +21,7 @@ it('old Test clients infer speech capability from the configured provider route'
     const f = await fixture([{ capability: 'tts', model: 'kokoro' }]);
     try {
         expect((await f.post({ model: 'kokoro' })).json()).toEqual({ ok: true });
-        expect(spy).toHaveBeenCalledWith({ apiKey: undefined, baseUrl: undefined }, 'kokoro', 'tts');
+        expect(spy).toHaveBeenCalledWith({ apiKey: undefined, baseUrl: undefined, allowPrivate: false }, 'kokoro', 'tts');
     } finally { await f.app.close(); }
 });
 

@@ -344,7 +344,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                             const reopened = await reattachTerminal(db, botId, channelIds, mode, isListening(), socket.data.botTokenId ?? null);
                             if (!reopened) return;
                             emitNotices(reopened.notices);
-                            if (socket.connected) socket.emit('TerminalSession', { sessions: reopened.attached });
+                            if (socket.connected && reopened.attached.length > 0) socket.emit('TerminalSession', { sessions: reopened.attached });
                         }).catch(() => {});
                         return terminalQueue;
                     };
