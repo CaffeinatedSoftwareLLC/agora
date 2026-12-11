@@ -209,6 +209,54 @@ describe('rotateEncryptionKey', () => {
         await expect(rotateEncryptionKey(ctx.db, store, oldKey, oldKey)).rejects.toThrow(/same as the current key/);
         await expect(rotateEncryptionKey(ctx.db, store, oldKey, Buffer.alloc(16))).rejects.toThrow(/32 bytes/);
     });
+
+    test('re-encrypts box keys, box GitHub tokens, pending login codes and model agent tokens', async () => {
+        const seal = (v: string) => { const e = encryptString(v, oldKey); return [e.encrypted, e.iv, e.authTag]; };
+        const boxId = generateUlid();
+        const loginId = generateUlid();
+        const agentId = generateUlid();
+        // Foreign keys are skipped on this connection: the rows only need to exist for the rotation to find them
+        const c = await ctx.db.connect();
+        try {
+            await c.query('SET session_replication_role = replica');
+            await c.query(
+                `INSERT INTO agent_boxes (id, server_id, profile_id, host_id, api_key_enc, api_key_iv, api_key_tag)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [boxId, serverId, generateUlid(), generateUlid(), ...seal('box-api-key')]);
+            await c.query(
+                `INSERT INTO box_github_credentials (server_id, token_enc, token_iv, token_tag) VALUES ($1, $2, $3, $4)`,
+                [serverId, ...seal('ghp_boxtoken')]);
+            await c.query(
+                `INSERT INTO box_login_requests (id, box_id, expires_at, pasted_code_enc, pasted_code_iv, pasted_code_tag)
+                 VALUES ($1, $2, NOW() + interval '10 minutes', $3, $4, $5)`,
+                [loginId, boxId, ...seal('login-code-123')]);
+            await c.query(
+                `INSERT INTO model_agents (id, server_id, bot_id, provider_id, model, token_enc, token_iv, token_tag)
+                 VALUES ($1, $2, $3, $4, 'm', $5, $6, $7)`,
+                [agentId, serverId, generateUlid(), generateUlid(), ...seal('agent-bot-token')]);
+            // A box without a key and a login without a code stay empty
+            await c.query(
+                `INSERT INTO agent_boxes (id, server_id, profile_id, host_id) VALUES ($1, $2, $3, $4)`,
+                [generateUlid(), serverId, generateUlid(), generateUlid()]);
+        } finally {
+            c.release();
+        }
+
+        const result = await rotateEncryptionKey(ctx.db, store, oldKey, newKey);
+        expect(result.otherSecrets).toBe(4);
+
+        const open = async (sql: string, id: string, prefix: string) => {
+            const r = (await ctx.db.query(sql, [id])).rows[0];
+            expect(() => decryptString(r[`${prefix}_enc`], oldKey, r[`${prefix}_iv`], r[`${prefix}_tag`])).toThrow();
+            return decryptString(r[`${prefix}_enc`], newKey, r[`${prefix}_iv`], r[`${prefix}_tag`]);
+        };
+        expect(await open('SELECT * FROM agent_boxes WHERE id = $1', boxId, 'api_key')).toBe('box-api-key');
+        expect(await open('SELECT * FROM box_github_credentials WHERE server_id = $1', serverId, 'token')).toBe('ghp_boxtoken');
+        expect(await open('SELECT * FROM box_login_requests WHERE id = $1', loginId, 'pasted_code')).toBe('login-code-123');
+        expect(await open('SELECT * FROM model_agents WHERE id = $1', agentId, 'token')).toBe('agent-bot-token');
+        const keyless = await ctx.db.query('SELECT 1 FROM agent_boxes WHERE api_key_enc IS NULL');
+        expect(keyless.rows).toHaveLength(1);
+    });
 });
 
 describe('new uploads', () => {

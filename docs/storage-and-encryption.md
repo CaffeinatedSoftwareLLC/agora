@@ -200,7 +200,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
   - The fix is to restore the original key in `.env.prod`.
   - If the original key is gone for good, start once with `AGORA_ACCEPT_NEW_ENCRYPTION_KEY=1` in `.env.prod`, then remove it. This only records the new key: files and provider keys written under the old one stay unreadable.
 - **In production the server also refuses** a missing or all-zero `AGORA_ENCRYPTION_KEY` and a placeholder `JWT_SECRET`. The Docker image runs in production mode.
-- **Rotating the key** re-encrypts every file, every stored provider key and every push relay handle. See [Rotating the encryption key](#rotating-the-encryption-key).
+- **Rotating the key** re-encrypts every file and every other sealed value: provider keys, push relay handles, box API keys and box GitHub tokens, pending box login codes, and model agent tokens. See [Rotating the encryption key](#rotating-the-encryption-key).
 - Keys live in `.env.prod` on the host and in the environment of the `api`, `runner` and `cap-gateway` containers. Sandbox containers receive no keys: only the gateway's address, a per-run token and the run's own code.
 
 ## Rotating the encryption key
@@ -217,7 +217,7 @@ Do this when the key may have been exposed, or on a schedule if your policy asks
    ```
 4. When it reports success, put the new key in `AGORA_ENCRYPTION_KEY` in `.env.prod` and start the stack. Keep the old key until you have opened a few files.
 
-What it does: each file is decrypted with the current key, encrypted with the new one, written under a new storage name, and only then is its row updated and the old blob deleted. Provider keys and the key fingerprint switch together at the end, in one transaction. If the run is interrupted, run it again with the same two keys; it skips the files it already did. Until it finishes, the instance still belongs to the old key. After it finishes, the server refuses to start with the old key.
+What it does: each file is decrypted with the current key, encrypted with the new one, written under a new storage name, and only then is its row updated and the old blob deleted. Every other sealed value (provider keys, push handles, box keys and tokens, login codes, model agent tokens) and the key fingerprint switch together at the end, in one transaction. If the run is interrupted, run it again with the same two keys; it skips the files it already did. Until it finishes, the instance still belongs to the old key. After it finishes, the server refuses to start with the old key.
 
 Outside Docker: `AGORA_NEW_ENCRYPTION_KEY=<new key> npm run key:rotate`.
 
