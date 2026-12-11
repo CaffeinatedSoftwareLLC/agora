@@ -6,12 +6,12 @@ import { useVoiceStore } from '../features/voice/voiceStore';
 
 type ConnectionStatus = 'connected' | 'reconnecting' | 'disconnected';
 
-export type AuxView = 'thread' | 'files' | 'members' | 'project' | 'tasks' | 'canvas';
+type AuxView = 'thread' | 'files' | 'members' | 'project' | 'tasks' | 'canvas';
 /** The thread panel shows the replies or the thread's receipts (docs/receipts.md). */
-export type ThreadView = 'replies' | 'receipts';
+type ThreadView = 'replies' | 'receipts';
 /** What the canvas pane shows: an artifact (a version, or the latest when null), or the channel's list. */
-export interface CanvasTarget { channelId: string; artifactId: string | null; version: number | null }
-export interface Overlay {
+interface CanvasTarget { channelId: string; artifactId: string | null; version: number | null }
+interface Overlay {
   kind: 'session-sheet' | 'message-actions' | 'modal' | 'notifications';
   id: string;
   onClose: () => void;

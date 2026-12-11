@@ -1,5 +1,6 @@
 import { ProbeError, errorDetail } from './errors';
 import { jsonBody, type HttpClient, type HttpResponse } from './http';
+import { serverName } from './servers';
 
 export { ProbeError } from './errors';
 
@@ -40,5 +41,5 @@ export async function probeInstance(origin: string, http: HttpClient): Promise<{
     ) {
         throw new ProbeError('not_agora', `/instance/status returned ${status.status} without Agora's shape`);
     }
-    return { name: body.instanceName.trim().slice(0, 80) || new URL(origin).host };
+    return { name: serverName(body.instanceName, origin) };
 }
