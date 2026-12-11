@@ -111,6 +111,25 @@ export function validateContainerCreate(
     const strayHost = spec.HostConfig && typeof spec.HostConfig === 'object' && !Array.isArray(spec.HostConfig)
         ? Object.keys(spec.HostConfig).find(k => !RUNNER_HOST_KEYS.has(k)) : undefined;
     if (strayHost) return fail(`HostConfig.${strayHost} is not a field the runner sends`);
+    // The same for each nested object the runner's body has (a lower-case `name` would still be read as Name)
+    const hcObj = spec.HostConfig as Record<string, unknown> | undefined;
+    if (hcObj && typeof hcObj === 'object' && !Array.isArray(hcObj)) {
+        const nestedKeys = (v: unknown, allowed: string[], what: string) => {
+            if (v === undefined || v === null) return null;
+            if (typeof v !== 'object' || Array.isArray(v)) return `${what} must be an object`;
+            const k = Object.keys(v).find(x => !allowed.includes(x));
+            return k ? `${what}.${k} is not a field the runner sends` : null;
+        };
+        const log = hcObj.LogConfig as Record<string, unknown> | undefined;
+        const problems = [
+            nestedKeys(hcObj.RestartPolicy, ['Name'], 'HostConfig.RestartPolicy'),
+            nestedKeys(log, ['Type', 'Config'], 'HostConfig.LogConfig'),
+            log && typeof log === 'object' ? nestedKeys(log.Config, ['max-size', 'max-file', 'compress'], 'HostConfig.LogConfig.Config') : null,
+            ...(Array.isArray(hcObj.Ulimits) ? hcObj.Ulimits : hcObj.Ulimits === undefined ? [] : [null])
+                .map((u, i) => u === null ? 'HostConfig.Ulimits must be a list' : nestedKeys(u, ['Name', 'Soft', 'Hard'], `HostConfig.Ulimits[${i}]`)),
+        ].filter((x): x is string => !!x);
+        if (problems.length) return fail(problems[0]);
+    }
 
     if (!opts.queryName || !new RegExp(`^${runName(instance)}$`).test(opts.queryName)) {
         return fail(`Container name query parameter must match ${instance}-run-<ulid>`);

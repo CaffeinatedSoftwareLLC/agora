@@ -197,8 +197,29 @@ describe('docker-proxy: case and duplicate keys (Docker decodes field names igno
         expect(check({}, { image: 'alpine' })).toBe(false);
         expect(check({}, { Volumes: {} })).toBe(false);
         expect(check({}, { NetworkingConfig: {} })).toBe(false);
-        expect(check({ Ulimits: [{ Name: 'nofile', Soft: 1, Hard: 1 }, { name: 'x' }] })).toBe(true);
+        expect(check({ Ulimits: [{ Name: 'nofile', Soft: 1, Hard: 1 }, { name: 'x' }] })).toBe(false);
         expect(check({ Ulimits: [{ Name: 'nofile', name: 'x' }] })).toBe(false);
+    });
+
+    it('refuses a lower-case key inside each nested object (Docker reads names ignoring case)', () => {
+        const { name, body } = validCreatePayload();
+        const hc = (body as any).HostConfig;
+        expect(hc.RestartPolicy).toEqual({ Name: 'no' });
+        expect(Object.keys(hc.LogConfig)).toEqual(['Type', 'Config']);
+        expect(hc.Ulimits).toHaveLength(1);
+        const check = (patch: Record<string, unknown>) =>
+            validateContainerCreate({ ...body, HostConfig: { ...hc, ...patch } }, { ...opts, queryName: name }).ok;
+        expect(check({ RestartPolicy: { name: 'always' } })).toBe(false);
+        expect(check({ RestartPolicy: { Name: 'no', MaximumRetryCount: 3 } })).toBe(false);
+        expect(check({ LogConfig: { ...hc.LogConfig, type: 'syslog' } })).toBe(false);
+        expect(check({ LogConfig: { Type: 'local', config: hc.LogConfig.Config } })).toBe(false);
+        expect(check({ LogConfig: { Type: 'local', Config: { ...hc.LogConfig.Config, 'syslog-address': 'tcp://x' } } })).toBe(false);
+        expect(check({ Ulimits: [{ name: 'nofile', Soft: 256, Hard: 256 }] })).toBe(false);
+        expect(check({ Ulimits: [{ Name: 'nofile', Soft: 256, Hard: 256, soft: 1 }] })).toBe(false);
+        expect(check({ Ulimits: 'x' })).toBe(false);
+        expect(check({ PortBindings: { '22/tcp': [{ HostPort: '22' }] } })).toBe(false);
+        expect(check({ Tmpfs: { ...hc.Tmpfs, '/TMP': 'rw' } })).toBe(false);
+        expect(check({})).toBe(true);
     });
 
     it('every field of a real runner body is in the allowlist', () => {
