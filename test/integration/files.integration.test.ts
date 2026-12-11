@@ -4,6 +4,7 @@ import { setupTestApp, authedUser, createServer, cleanDatabase, joinViaInvite } 
 import { generateUlid } from '../../src/utils/ulid';
 import { hashPassword } from '../../src/auth/passwords';
 import { generateToken } from '../../src/auth/tokens';
+import { storage } from '../../src/lib/storage';
 import { invalidateSettingsCache } from '../../src/lib/settings';
 import { OOXML_MIME_BY_EXTENSION } from '../../src/lib/file-validation';
 import { makeDocx, makePptx, makeXlsx, makeZip } from '../ooxml-helper';
@@ -673,6 +674,18 @@ describe('File download liveness for people', () => {
         expect(del.status, JSON.stringify(del.body)).toBeLessThan(300);
         expect((await ctx.request.get(`/files/${id}`).set(member.auth)).status).toBe(404);
         expect((await ctx.request.get(`/files/${id}`).set(owner.auth)).status).toBe(404);
+    });
+
+    test('deleting a message soft-deletes its files in the same request and removes the stored bytes', async () => {
+        const id = await upload(owner, 'gone.txt', Buffer.from('bytes to remove'));
+        const messageId = await attach(owner, id);
+        const key = (await ctx.db.query('SELECT storage_key FROM files WHERE id = $1', [id])).rows[0].storage_key.trim();
+        expect(await storage.get(key)).not.toBeNull();
+        const del = await ctx.request.delete(`/channels/${channelId}/messages/${messageId}`).set(owner.auth);
+        expect(del.status, JSON.stringify(del.body)).toBe(200);
+        const row = (await ctx.db.query('SELECT deleted_at FROM files WHERE id = $1', [id])).rows[0];
+        expect(row.deleted_at).not.toBeNull();
+        expect(await storage.get(key)).toBeNull();
     });
 
     test('files made by the platform (a bot upload or a posted file) are attached and still download', async () => {
