@@ -21,8 +21,7 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
 
 # One at a time, and never cancelled: a run stopped while it replaces the files could leave the
 # archive and its SHA-256 from different commits. Runs that queue up behind one collapse to the
@@ -35,10 +34,12 @@ jobs:
   edge:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build the assets
         run: |

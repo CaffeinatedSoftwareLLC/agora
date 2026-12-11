@@ -2,7 +2,7 @@ import { access, readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { allowedUrl, browserArgs, capture, CdpPipe, runPreview, sessionPorts, type PreviewCommand } from '../src/preview.js';
+import { allowedUrl, browserArgs, capture, CdpPipe, guardTarget, runPreview, sessionPorts, type PreviewCommand } from '../src/preview.js';
 import { Client } from '../src/client.js';
 import { Scheduler } from '../src/scheduler.js';
 import type { HostApi } from '../src/types.js';
@@ -87,6 +87,23 @@ describe('URL allowlist', () => {
         expect(args).toContain('--remote-debugging-pipe');
         expect(args).not.toContain('--no-sandbox');
         expect(browserArgs('/tmp/profile', true)).toContain('--no-sandbox');
+    });
+});
+
+describe('new targets (popups, iframes, workers)', () => {
+    it('enables request interception before the target resumes, and recurses into its children', async () => {
+        const calls: string[] = [];
+        const cdp = { send: async (method: string, _p?: object, session?: string) => { calls.push(`${method}@${session ?? ''}`); return {}; } };
+        expect(await guardTarget(cdp as any, 'S2', 'T2', true)).toBe(true);
+        expect(calls[0]).toBe('Fetch.enable@S2');
+        expect(calls).toContain('Target.setAutoAttach@S2');
+        expect(calls.at(-1)).toBe('Runtime.runIfWaitingForDebugger@S2');
+    });
+    it('closes the target and never resumes it when interception cannot be enabled', async () => {
+        const calls: string[] = [];
+        const cdp = { send: async (method: string) => { calls.push(method); if (method === 'Fetch.enable') throw new Error('cdp_nope'); return {}; } };
+        expect(await guardTarget(cdp as any, 'S2', 'T2', true)).toBe(false);
+        expect(calls).toEqual(['Fetch.enable', 'Target.closeTarget']);
     });
 });
 

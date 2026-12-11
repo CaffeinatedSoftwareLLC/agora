@@ -11,7 +11,7 @@ import { cannotDirect, readAuthorities, stampAuthority } from '../lib/direct-age
 import { directingActor } from '../lib/owner-bot-authority';
 import { findClientKey, insertWithClientKey } from '../lib/client-key';
 import { handleControlMessage } from '../lib/session-commands';
-import { routeMessage, wakePreflight } from '../lib/agent-sessions';
+import { asService, routeMessage, wakePreflight } from '../lib/agent-sessions';
 import { markSourceEdited, markSourceRemoved, recordMessage } from '../lib/receipts';
 import { sanitizeMessageText } from '../lib/sanitize-text';
 import { notifyMentions } from '../lib/notifications';
@@ -521,6 +521,15 @@ export async function messageRoutes(app: FastifyInstance) {
 
         const deleted = result.rows[0];
         const threadId = msg.rows[0].thread_id?.trim() || undefined;
+        // Its attachments go with it, as DELETE /files/:fileId would: soft-deleted here, blobs
+        // removed after COMMIT (pendingBlobRemovals). DELETE /files/:fileId queues no socket event.
+        const attached = await asService(db, () => db.query(
+            'UPDATE files SET deleted_at = NOW() WHERE message_id = $1 AND deleted_at IS NULL RETURNING storage_key',
+            [msgId]
+        ));
+        for (const f of attached.rows) {
+            if (f.storage_key) (request.pendingBlobRemovals ??= []).push(f.storage_key.trim());
+        }
         // The artifact version this post carried goes with it
         await removeArtifactVersion(db, msgId);
         // So does the text its receipts copied from it (src/lib/receipts.ts); the receipts stay

@@ -59,6 +59,8 @@ Windows account. Do not commit it. `host.local.json` is ignored here.
 }
 ```
 
+The `instance` address should be `https://`, or `http://` on `localhost`, `127.0.0.1` or `[::1]`: the host and bot tokens are sent with every request. Plain `http://` to another host (a private Docker network, a LAN address) still works, but the host prints one warning line to stderr at start saying the tokens travel unencrypted. Set `AGORA_ALLOW_INSECURE_HTTP=1` to silence it when you have chosen plain http on a trusted network.
+
 ### How each CLI signs in (provider terms)
 
 Every profile declares `auth` (see [docs/provider-terms.md](../docs/provider-terms.md)):
