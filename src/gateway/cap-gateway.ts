@@ -25,7 +25,7 @@ import { postBotMessage, postSystemMessage, PostError } from './post-message';
  * calls providers on the run's behalf — provider keys never enter the sandbox.
  */
 
-export interface GatewayRun {
+interface GatewayRun {
     runId: string;
     serverId: string;
     channelId: string | null;
@@ -51,11 +51,11 @@ type HandlerCtx = {
 };
 type Handler = (ctx: HandlerCtx) => Promise<{ status?: number; body: unknown }>;
 
-export const IMAGE_ASPECT_RATIOS = ['1:1', '1:4', '4:1', '1:8', '8:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
-export const IMAGE_SIZES = ['512', '1K', '2K', '4K'];
-export const VIDEO_ASPECT_RATIOS = ['16:9', '9:16'];
-export const VIDEO_DURATIONS = [4, 6, 8];
-export const VIDEO_RESOLUTIONS = ['720p', '1080p', '4k'];
+const IMAGE_ASPECT_RATIOS = ['1:1', '1:4', '4:1', '1:8', '8:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+const IMAGE_SIZES = ['512', '1K', '2K', '4K'];
+const VIDEO_ASPECT_RATIOS = ['16:9', '9:16'];
+const VIDEO_DURATIONS = [4, 6, 8];
+const VIDEO_RESOLUTIONS = ['720p', '1080p', '4k'];
 
 /** Shared shape checks: a plain object with only `allowed` keys. */
 function objectWith(input: any, allowed: string[]): string | null {

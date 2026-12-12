@@ -68,8 +68,8 @@ export interface RunnerDeps {
     publish?: (events: BridgedEvent[]) => Promise<void>;
 }
 
-export type FinalStatus = 'succeeded' | 'failed' | 'timeout' | 'killed' | 'error';
-export type ProcessResult = { kind: 'ran'; status: FinalStatus } | { kind: 'skipped'; reason: string } | { kind: 'deferred' };
+type FinalStatus = 'succeeded' | 'failed' | 'timeout' | 'killed' | 'error';
+type ProcessResult = { kind: 'ran'; status: FinalStatus } | { kind: 'skipped'; reason: string } | { kind: 'deferred' };
 
 export function hashToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');

@@ -11,7 +11,7 @@ import { createBoxPolicy, hasCaseCollision, type BodyCheck, type BoxProxyOptions
  * host-mounted, host-networked, or runc (in prod) containers.
  */
 
-export interface DockerProxyOptions {
+interface DockerProxyOptions {
     socketPath?: string;
     allowedImage: string;
     allowedNetwork: string;

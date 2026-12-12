@@ -15,10 +15,10 @@ import type { BridgedEvent } from '../lib/event-bridge';
  * the decider denies new submissions. A member with Manage Bots resumes it.
  */
 
-export type TripwireKind = 'repeated_failures' | 'token_misuse' | 'call_cap';
+type TripwireKind = 'repeated_failures' | 'token_misuse' | 'call_cap';
 
-export const FAILURE_THRESHOLD = 3;
-export const FAILURE_WINDOW_MINUTES = 10;
+const FAILURE_THRESHOLD = 3;
+const FAILURE_WINDOW_MINUTES = 10;
 
 const REASONS: Record<TripwireKind, string> = {
     repeated_failures: `${FAILURE_THRESHOLD} failed or timed-out runs within ${FAILURE_WINDOW_MINUTES} minutes`,
@@ -26,7 +26,7 @@ const REASONS: Record<TripwireKind, string> = {
     call_cap: 'a run hit its capability-call limit',
 };
 
-export interface TripResult {
+interface TripResult {
     /** False if the bot was already paused (or isn't a bot); no notice is posted then. */
     paused: boolean;
     events: BridgedEvent[];

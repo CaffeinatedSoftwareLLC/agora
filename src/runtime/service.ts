@@ -19,7 +19,7 @@ import { RulesDecider, MAX_QUEUED_PER_SERVER, type Decider, type Decision } from
  * (autocommit) so a job is only enqueued after its row is committed.
  */
 
-export const APPROVAL_TTL_MS = 30 * 60 * 1000;
+const APPROVAL_TTL_MS = 30 * 60 * 1000;
 const TERMINAL = ['succeeded', 'failed', 'timeout', 'killed', 'error', 'denied'];
 
 let queue: Queue | null = null;
@@ -41,7 +41,7 @@ export function runtimeQueue(): Queue {
     return queue;
 }
 
-export function runtimeRedis(): Redis {
+function runtimeRedis(): Redis {
     redis ??= new Redis(config.redisUrl, { maxRetriesPerRequest: null });
     return redis;
 }
@@ -53,9 +53,8 @@ export async function closeRuntimeClients(): Promise<void> {
     redis = null;
 }
 
-let decider: Decider = new RulesDecider();
-/** Swap the decider (webhook / Jev in WBS 2.2–2.3; tests). */
-export function setDecider(d: Decider) { decider = d; }
+// The default decider; webhook / Jev deciders (WBS 2.2–2.3) would replace it here.
+const decider: Decider = new RulesDecider();
 
 export async function codeRetentionDays(db: Pool): Promise<number | null> {
     const res = await db.query("SELECT value FROM instance_settings WHERE key = 'runtime.code_retention_days'");
@@ -75,7 +74,7 @@ async function enqueue(runId: string) {
     await runtimeQueue().add('run', { runId }, { jobId: runId, removeOnComplete: true, removeOnFail: 100, attempts: 1 });
 }
 
-export interface SubmitInput {
+interface SubmitInput {
     serverId: string;
     channelId: string;
     threadId: string | null;
@@ -85,7 +84,7 @@ export interface SubmitInput {
     limits?: Partial<RunLimits>;
 }
 
-export interface SubmitResult {
+interface SubmitResult {
     id: string;
     status: string;
     gate: Decision;

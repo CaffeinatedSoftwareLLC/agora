@@ -16,7 +16,7 @@ export interface RunLimits {
     artifacts: number;
 }
 
-export type TimeProfile = 'standard' | 'generation' | 'video';
+type TimeProfile = 'standard' | 'generation' | 'video';
 
 export const DEFAULT_LIMITS: Omit<RunLimits, 'wallClockMs'> = {
     cpus: 1,
@@ -39,7 +39,7 @@ export const HARD_CEILINGS: Omit<RunLimits, 'wallClockMs'> = {
 };
 
 /** Wall clock follows what the run declares it will use (§8.1). */
-export const TIME_PROFILES: Record<TimeProfile, { defaultMs: number; ceilingMs: number }> = {
+const TIME_PROFILES: Record<TimeProfile, { defaultMs: number; ceilingMs: number }> = {
     standard: { defaultMs: 60_000, ceilingMs: 300_000 },
     generation: { defaultMs: 180_000, ceilingMs: 600_000 },
     // Veo takes 11 s to 6 min per video (Google's docs, 2026-09); leave room for the download
@@ -54,7 +54,7 @@ export function timeProfileFor(capabilities: readonly string[]): TimeProfile {
 }
 
 /** Instance-level overrides of the defaults (instance_settings `runtime.*`); clamped to ceilings. */
-export interface LimitOverrides {
+interface LimitOverrides {
     defaults?: Partial<Omit<RunLimits, 'wallClockMs'>>;
     profiles?: Partial<Record<TimeProfile, Partial<{ defaultMs: number; ceilingMs: number }>>>;
 }
