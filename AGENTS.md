@@ -47,7 +47,7 @@ Socket.IO events are queued during the request (`(request as any).pendingEvents`
 
 ### Row Level Security (RLS)
 
-Multi-tenant tables have RLS policies enforced at the DB level. The `app_user` role (set per-request) is subject to RLS; the table owner `accord` bypasses it. The `is_server_member()` helper is `SECURITY DEFINER` to avoid circular RLS lookups.
+Multi-tenant tables have RLS policies enforced at the DB level. The `app_user` role (set per-request) is subject to RLS; the table owner `accord` bypasses it. In production the services log in as `agora_runtime` (no superuser, owns nothing, `BYPASSRLS`; created by `migrate` from `RUNTIME_DB_PASSWORD`, `src/db/runtime-role.ts`): a new table is covered by re-running `migrate`, and a service must never need DDL, `TRUNCATE` or `schema_migrations` writes. The `is_server_member()` helper is `SECURITY DEFINER` to avoid circular RLS lookups.
 
 Routes still perform explicit authorization checks (membership queries returning 403) as defense-in-depth.
 

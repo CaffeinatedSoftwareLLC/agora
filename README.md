@@ -421,7 +421,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod down -v
 
 Back up three things together: Postgres (`pgdata`, or `pg_dumpall --roles-only` plus `pg_dump -Fc`), the `files-data` volume, and `.env.prod`. The database holds the per-file decryption parameters, the volume holds the encrypted files, and `.env.prod` holds the key; any two without the third cannot restore files.
 
-For a logical restore into an empty cluster, apply `roles.sql` before `pg_restore`: `pg_dump` excludes roles, and Agora's row-level security policies are `TO app_user`. Without a roles backup, create the default role first with `CREATE ROLE app_user NOLOGIN; GRANT app_user TO accord;`. See [Storage and Encryption](docs/storage-and-encryption.md#backups) for the backup and restore commands.
+For a logical restore into an empty cluster, apply `roles.sql` before `pg_restore`: `pg_dump` excludes roles, and Agora's row-level security policies are `TO app_user`. Without a roles backup, create the default roles first with `CREATE ROLE app_user NOLOGIN; GRANT app_user TO accord; CREATE ROLE agora_runtime NOLOGIN BYPASSRLS;`. See [Storage and Encryption](docs/storage-and-encryption.md#backups) for the backup and restore commands.
 
 ## Local Development Setup
 
@@ -643,6 +643,7 @@ cd e2e && npm test               # Playwright, against a disposable instance (se
 | `API_BIND` | Production compose: host address the API's plain-HTTP port 3000 is published on. `0.0.0.0` opens it to the network. | `127.0.0.1` |
 | `DOMAIN` | Production compose: your domain, without `https://`. Caddy gets a certificate for it and the API allows `https://<DOMAIN>` as origin | `localhost` |
 | `DOCKER_GID` | Production compose: the host's docker group id, for the sandbox's socket proxy | — (required) |
+| `RUNTIME_DB_PASSWORD` | Production compose: password of the `agora_runtime` database login the services use (not a superuser, owns nothing). The `migrate` service, which still logs in as `accord`, creates the role with it. 32 to 200 characters of `A-Za-z0-9._~-`; `setup-env.js` makes 64 hex. | Generated (required) |
 
 The sandbox runner has its own variables (`AGORA_SANDBOX_IMAGE`, `AGORA_DOCKER_HOST`, concurrency limits); see `.env.example`, `.env.prod.example` and [Getting Started](docs/getting-started.md#sandbox-runner-development).
 
