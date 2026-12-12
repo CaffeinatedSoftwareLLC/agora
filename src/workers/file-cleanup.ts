@@ -40,7 +40,7 @@ export async function startFileCleanupWorker(opts: {
         }
     }
 
-    const worker = new Worker('file-cleanup', async (job) => {
+    const worker = new Worker('file-cleanup', async () => {
         // 1. Delete expired files
         const expired = await db.query(`
             SELECT id, storage_key FROM files

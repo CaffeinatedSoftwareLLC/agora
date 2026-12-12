@@ -31,7 +31,7 @@ import { generateUlid, ulidFloor } from '../utils/ulid';
  */
 
 export const NUDGE_SETTING = 'threads.nudge_minutes';
-export const DEFAULT_NUDGE_MINUTES = 15;
+const DEFAULT_NUDGE_MINUTES = 15;
 /** An owner hears about the same quiet bot at most this often. */
 const OWNER_NOTICE_MINUTES = 60;
 const BATCH = 50;

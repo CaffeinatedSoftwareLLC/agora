@@ -14,7 +14,7 @@ import { getRedis } from './token-blacklist';
  */
 
 /** How long a registration or sign-in ceremony may take. */
-export const CHALLENGE_TTL_SECONDS = 5 * 60;
+const CHALLENGE_TTL_SECONDS = 5 * 60;
 const CHALLENGE_PREFIX = 'webauthn:flow:';
 
 export interface Ceremony {

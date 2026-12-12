@@ -12,8 +12,8 @@
  * YIELD the last) so prose that merely mentions the syntax isn't misread.
  */
 
-export const PROTOCOL_MODES = ['plan', 'review', 'fix', 'discuss'] as const;
-export const PROTOCOL_STATES = ['START', 'ACK', 'TURN', 'CHECKPOINT', 'DECIDE', 'DONE', 'BLOCK', 'CANCEL', 'WAIT'] as const;
+const PROTOCOL_MODES = ['plan', 'review', 'fix', 'discuss'] as const;
+const PROTOCOL_STATES = ['START', 'ACK', 'TURN', 'CHECKPOINT', 'DECIDE', 'DONE', 'BLOCK', 'CANCEL', 'WAIT'] as const;
 
 export type ProtocolMode = typeof PROTOCOL_MODES[number];
 export type ProtocolState = typeof PROTOCOL_STATES[number];

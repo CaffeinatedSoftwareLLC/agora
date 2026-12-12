@@ -122,7 +122,7 @@ export function s3Store(opts: S3Options): ObjectStore {
     };
 }
 
-export function storeFromConfig(): ObjectStore {
+function storeFromConfig(): ObjectStore {
     return config.storage.driver === 's3' ? s3Store(config.storage.s3) : diskStore(config.storage.dir);
 }
 

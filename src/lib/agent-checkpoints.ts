@@ -1,12 +1,13 @@
 import { generateUlid } from '../utils/ulid';
 import { postNotice, type Notice } from './agent-runs';
+import type { Queryable } from './db-types';
 
 export interface CheckpointReport { sha: string; ref: string }
 export const checkpointSchema = { type: 'object', additionalProperties: false, required: ['sha','ref'], properties: {
     sha: { type: 'string', pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$' },
     ref: { type: 'string', pattern: '^refs/agora/checkpoints/[0-9A-HJKMNP-TV-Z]{26}/[1-9][0-9]*$', maxLength: 128 },
 } } as const;
-export async function recordCheckpoint(db: any, run: any, cp: CheckpointReport | undefined, notices: Notice[]) {
+export async function recordCheckpoint(db: Queryable, run: any, cp: CheckpointReport | undefined, notices: Notice[]) {
     if (!cp) return true;
     const sessionId = run.session_id.trim();
     if (!new RegExp(`^refs/agora/checkpoints/${sessionId}/[1-9][0-9]*$`).test(cp.ref)) return false;

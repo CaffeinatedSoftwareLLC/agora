@@ -45,7 +45,7 @@ const CLIENT_FAMILIES = new Map([
 ]);
 
 /** Two client names that count as the same client for a binding. */
-export function sameClient(a: string, b: string): boolean {
+function sameClient(a: string, b: string): boolean {
     if (a === b) return true;
     const family = (name: string) => CLIENT_FAMILIES.get(name.toLowerCase()) ?? null;
     return family(a) !== null && family(a) === family(b);
@@ -59,7 +59,7 @@ export function decideTokenUse(boundClient: string | null, presented: string | n
     return presented !== null && sameClient(presented, boundClient) ? { action: 'allow' } : { action: 'deny', boundClient };
 }
 
-export function refusalMessage(boundClient: string, presented: string | null): string {
+function refusalMessage(boundClient: string, presented: string | null): string {
     return `This bot token belongs to ${boundClient}${presented ? `, not ${presented}` : ''}. `
         + 'Use the Agora connection set up for you; if this agent has none, stop and ask your user. '
         + 'A bot owner or admin can clear the binding in the bot\'s settings.';

@@ -3,6 +3,7 @@ import { limitOf } from './agent-budget-notice';
 import type { Notice } from './agent-runs';
 import { notifyReview } from './notifications';
 import { reportToIssue } from './github-issues';
+import type { Queryable } from './db-types';
 
 /**
  * Task cards (docs/task-board.md): one board per channel. A card names an assignee agent;
@@ -56,7 +57,7 @@ export function cardJson(r: any) {
 export type TaskCard = ReturnType<typeof cardJson>;
 
 /** The card as the board shows it, as a socket event to emit after commit. */
-export async function cardUpdate(c: any, cardId: string): Promise<Notice | null> {
+export async function cardUpdate(c: Queryable, cardId: string): Promise<Notice | null> {
     const row = (await c.query(`${CARD_SELECT} WHERE t.id = $1`, [cardId])).rows[0];
     if (!row) return null;
     const card = cardJson(row);
@@ -64,7 +65,7 @@ export async function cardUpdate(c: any, cardId: string): Promise<Notice | null>
 }
 
 /** A card moved to Review: tell the person who created it (unless they moved it themselves). */
-export async function notifyCardReview(c: any, cardId: string, actorId: string | null): Promise<void> {
+export async function notifyCardReview(c: Queryable, cardId: string, actorId: string | null): Promise<void> {
     const card = (await c.query('SELECT channel_id, thread_id, created_by FROM task_cards WHERE id = $1', [cardId])).rows[0];
     if (!card) return;
     await notifyReview(c, { channelId: card.channel_id, threadId: card.thread_id, createdBy: card.created_by?.trim() ?? null, actorId });
@@ -74,7 +75,7 @@ export async function notifyCardReview(c: any, cardId: string, actorId: string |
  * The line Agora writes about a card in a thread. A card made from a GitHub issue has a title that
  * anyone who can open an issue wrote, so the line says so, in fixed words the title cannot remove.
  */
-export const FROM_GITHUB = '(from GitHub)';
+const FROM_GITHUB = '(from GitHub)';
 export const cardLabel = (title: string, fromIssue: boolean) => (fromIssue ? `${FROM_GITHUB} ${title}` : title);
 
 /**
@@ -111,7 +112,7 @@ export function kickoffText(who: string, profile: string, sessionId: string, tit
  * opened pull request moves the card to review, a squash merge or a merged pull request to
  * done. Runs with the session locked (profile → session → card, as everywhere).
  */
-export async function trackWorkspaceResult(c: any, sessionId: string, action: string, result: any): Promise<Notice[]> {
+export async function trackWorkspaceResult(c: Queryable, sessionId: string, action: string, result: any): Promise<Notice[]> {
     // The board renders the link: keep only an https URL, whatever the host sent
     const url = typeof result.url === 'string' && /^https:\/\/\S+$/.test(result.url) ? result.url : null;
     let card;

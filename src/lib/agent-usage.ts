@@ -1,5 +1,6 @@
 import { costMicros, findPrice, listModelPrices, priceProvider, type ModelPriceRow } from './model-prices';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 
 /**
  * Hosted agents in the usage ledger (ai_usage_events, capability 'agent'; migration 110;
@@ -92,7 +93,6 @@ export function usageProvider(adapter: string): string {
     return a === 'opencode' || a === 'omp' ? 'openrouter' : priceProvider(a);
 }
 
-interface Queryable { query(text: string, values?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }> }
 
 /** The price row a cost was computed from, as the ledger keeps it */
 function priceRecord(p: ModelPriceRow) {

@@ -24,7 +24,6 @@ import { planNotice, PLAN_OWNER_SQL, WAKE_AUTH_SQL } from './provider-terms';
  */
 
 export type ControlName = 'compact' | 'context' | 'clear' | 'stop' | 'model';
-export type HostControl = 'compact' | 'context' | 'clear';
 
 interface ControlDef {
     summary: string;
@@ -68,7 +67,7 @@ export function controlsOf(adapter: string | null | undefined): Array<{ name: Co
 }
 
 /** A host that polled this recently has the command queue (the poll says `?v=1`). */
-export const HOST_SEEN_SECONDS = 120;
+const HOST_SEEN_SECONDS = 120;
 /** A queued command nobody claimed for this long is given up on, so it can't hold the session. */
 export const QUEUED_EXPIRY_SECONDS = 600;
 

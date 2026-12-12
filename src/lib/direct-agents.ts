@@ -1,5 +1,6 @@
 import { Permissions } from '../permissions';
 import { checkChannelPermissions } from './channel-access';
+import type { Queryable } from './db-types';
 
 /**
  * Who may give agents instructions in a channel.
@@ -25,7 +26,7 @@ import { checkChannelPermissions } from './channel-access';
  */
 export type Authority = 'owner' | 'director' | null;
 
-async function canDirect(db: any, channelId: string, userId: string, isBot: boolean): Promise<boolean> {
+async function canDirect(db: Queryable, channelId: string, userId: string, isBot: boolean): Promise<boolean> {
     if (isBot) {
         const row = await db.query(
             `SELECT bca.can_direct FROM bot_channel_access bca
@@ -43,7 +44,7 @@ async function canDirect(db: any, channelId: string, userId: string, isBot: bool
     return (await checkChannelPermissions(db, channelId, userId, Permissions.DirectAgents | Permissions.ViewChannel)).allowed;
 }
 
-async function channelOwner(db: any, channelId: string): Promise<string | null> {
+async function channelOwner(db: Queryable, channelId: string): Promise<string | null> {
     const row = await db.query(
         'SELECT s.owner_id FROM channels c JOIN servers s ON s.id = c.server_id WHERE c.id = $1',
         [channelId]
@@ -58,7 +59,7 @@ async function channelOwner(db: any, channelId: string): Promise<string | null> 
  */
 type AuthorRow = { id: string; author_id: string | null; author_bot?: boolean; author_could_direct?: boolean };
 
-async function messageAuthorities(db: any, channelId: string, rows: AuthorRow[]): Promise<Map<string, Authority>> {
+async function messageAuthorities(db: Queryable, channelId: string, rows: AuthorRow[]): Promise<Map<string, Authority>> {
     const result = new Map<string, Authority>();
     const stamped = rows.filter(r => r.author_could_direct && r.author_id);
     if (stamped.length === 0) return result;
@@ -79,7 +80,7 @@ async function messageAuthorities(db: any, channelId: string, rows: AuthorRow[])
  * transaction: on error it rolls back to the savepoint (which also restores the role) and
  * returns `fallback`, or rethrows when there is none. Only the queries in this file run here.
  */
-async function withServiceRole<T>(client: any, fn: () => Promise<T>, fallback?: { value: T }): Promise<T> {
+async function withServiceRole<T>(client: Queryable, fn: () => Promise<T>, fallback?: { value: T }): Promise<T> {
     const role = (await client.query('SELECT current_user AS role')).rows[0].role as string;
     await client.query('SAVEPOINT direct_agents_lookup');
     try {
@@ -101,22 +102,22 @@ function quoteIdent(name: string): string {
 }
 
 /** For the insert: may this author direct in this channel now? Any failure means no. */
-export function stampAuthority(client: any, channelId: string, userId: string, isBot: boolean): Promise<boolean> {
+export function stampAuthority(client: Queryable, channelId: string, userId: string, isBot: boolean): Promise<boolean> {
     return withServiceRole(client, () => canDirect(client, channelId, userId, isBot), { value: false });
 }
 
 /** Message id -> authority now, for rows that carry the stamp. Any failure means none. */
-export function readAuthorities(client: any, channelId: string, rows: AuthorRow[]): Promise<Map<string, Authority>> {
+export function readAuthorities(client: Queryable, channelId: string, rows: AuthorRow[]): Promise<Map<string, Authority>> {
     return withServiceRole(client, () => messageAuthorities(client, channelId, rows), { value: new Map() });
 }
 
 /** Everyone who may direct in the channel. Errors propagate: an empty list would mislead. */
-export function readDirectors(client: any, channelId: string): Promise<Director[]> {
+export function readDirectors(client: Queryable, channelId: string): Promise<Director[]> {
     return withServiceRole(client, () => listDirectors(client, channelId));
 }
 
 /** Whether a role carries DirectAgents in any way. A failed lookup counts as yes (owner only). */
-export function roleCarriesDirectAgents(client: any, roleId: string): Promise<boolean> {
+export function roleCarriesDirectAgents(client: Queryable, roleId: string): Promise<boolean> {
     return withServiceRole(client, () => roleTouchesDirectAgents(client, roleId), { value: true });
 }
 
@@ -131,7 +132,7 @@ export interface Director {
 }
 
 /** Everyone who may direct agents in a channel right now. */
-async function listDirectors(db: any, channelId: string): Promise<Director[]> {
+async function listDirectors(db: Queryable, channelId: string): Promise<Director[]> {
     const channel = await db.query('SELECT server_id FROM channels WHERE id = $1', [channelId]);
     const serverId = channel.rows[0]?.server_id?.trim();
     if (!serverId) return [];
@@ -173,7 +174,7 @@ async function listDirectors(db: any, channelId: string): Promise<Director[]> {
  * override that allows or denies it. Assigning, unassigning, deleting or editing such a role
  * is the owner's alone (@everyone aside: see PATCH in routes/roles.ts).
  */
-async function roleTouchesDirectAgents(db: any, roleId: string): Promise<boolean> {
+async function roleTouchesDirectAgents(db: Queryable, roleId: string): Promise<boolean> {
     const bit = Permissions.DirectAgents.toString();
     const row = await db.query(
         `SELECT (r.permissions & $2::bigint) <> 0
@@ -193,7 +194,7 @@ export function touchesDirectAgents(before: bigint, after: bigint): boolean {
     return ((before ^ after) & Permissions.DirectAgents) !== 0n;
 }
 
-export async function isServerOwner(db: any, serverId: string, userId: string): Promise<boolean> {
+export async function isServerOwner(db: Queryable, serverId: string, userId: string): Promise<boolean> {
     const row = await db.query('SELECT owner_id FROM servers WHERE id = $1', [serverId]);
     return row.rows[0]?.owner_id?.trim() === userId.trim();
 }
@@ -205,7 +206,7 @@ export const DIRECTOR_ROLE_ERROR = 'Only the server owner can change a role that
  * The 403 body for a caller who needs authority in a channel and has none (#75): an
  * agent tool turns it into "<name> can't direct agents in #<channel>; ...".
  */
-export async function cannotDirect(db: any, channelId: string, userId: string): Promise<{ error: 'cannot_direct'; message: string; username: string | null; channel: string | null }> {
+export async function cannotDirect(db: Queryable, channelId: string, userId: string): Promise<{ error: 'cannot_direct'; message: string; username: string | null; channel: string | null }> {
     // Bots read past RLS here as in the other lookups; the caller already passed the channel check
     const row: { rows: any[] } = await withServiceRole<{ rows: any[] }>(db, () => db.query(
         `SELECT (SELECT username FROM users WHERE id = $2) AS username,

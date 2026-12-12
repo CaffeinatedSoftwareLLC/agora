@@ -1,6 +1,7 @@
 import { generateUlid } from '../utils/ulid';
 import { quietly, readReceipt, recordHostCheck, receiptUpdate, type HostCheck, type Receipt } from './receipts';
 import type { Notice } from './agent-runs';
+import type { Queryable } from './db-types';
 
 /**
  * Checking a reported commit on an agent host (docs/receipts.md, U5 of the receipts ledger).
@@ -15,7 +16,7 @@ import type { Notice } from './agent-runs';
  */
 
 /** A host counts as able to check while it polled with `?caps=commit_check` this recently. */
-export const HOST_READY_SECONDS = 120;
+const HOST_READY_SECONDS = 120;
 /** A check nobody claimed in this time is given up, so it never holds the session's command slot. */
 export const QUEUED_EXPIRY_SECONDS = 300;
 
@@ -32,7 +33,7 @@ const TARGET_SELECT = `SELECT btrim(s.id) AS "sessionId", btrim(p.host_id) AS "h
  * session; a session bound to the claim's thread; the newest session in the channel. Only sessions
  * on a host that can check now. Null when there is none.
  */
-export async function pickTarget(db: any, receipt: Receipt, override?: string): Promise<CheckTarget | null> {
+export async function pickTarget(db: Queryable, receipt: Receipt, override?: string): Promise<CheckTarget | null> {
     if (override) {
         return (await db.query(`${TARGET_SELECT} WHERE ${READY} AND s.id = $2`, [receipt.channelId, override])).rows[0] ?? null;
     }
@@ -53,7 +54,7 @@ export async function pickTarget(db: any, receipt: Receipt, override?: string): 
  * Give up on commit checks no host claimed in time (`host_did_not_claim`) and on claimed ones whose
  * lease ran out (`host_timeout`), and say so on their receipts. Scoped to a session, a host or a channel.
  */
-export async function expireStaleChecks(db: any, scope: { sessionId?: string; hostId?: string; channelId?: string }): Promise<Notice[]> {
+export async function expireStaleChecks(db: Queryable, scope: { sessionId?: string; hostId?: string; channelId?: string }): Promise<Notice[]> {
     if (!scope.sessionId && !scope.hostId && !scope.channelId) throw new Error('expireStaleChecks needs a scope');
     const rows = (await db.query(
         `UPDATE agent_workspace_commands c
@@ -74,7 +75,7 @@ export async function expireStaleChecks(db: any, scope: { sessionId?: string; ho
 }
 
 /** For a read of a channel's receipts: settle its stale checks, as the ledger's service role, never failing the read. */
-export function settleStaleChecks(db: any, channelId: string, log?: { warn: (obj: unknown, msg?: string) => void }): Promise<Notice[]> {
+export function settleStaleChecks(db: Queryable, channelId: string, log?: { warn: (obj: unknown, msg?: string) => void }): Promise<Notice[]> {
     return quietly(db, log, `commit checks in channel ${channelId}`, [], () => expireStaleChecks(db, { channelId }));
 }
 
@@ -83,7 +84,7 @@ export function settleStaleChecks(db: any, channelId: string, log?: { warn: (obj
  * the session in the same order as the other workspace commands (workspace-review.ts boundSession) and
  * re-checks the binding, so a profile edit or a second click never slips past. Busy: another command.
  */
-export async function queueCheck(db: any, receipt: Receipt, sha: string, target: CheckTarget, userId: string): Promise<{ commandId: string; receipt: Receipt | null } | { busy: true } | { gone: true }> {
+export async function queueCheck(db: Queryable, receipt: Receipt, sha: string, target: CheckTarget, userId: string): Promise<{ commandId: string; receipt: Receipt | null } | { busy: true } | { gone: true }> {
     const profile = (await db.query('SELECT profile_id FROM agent_sessions WHERE id = $1', [target.sessionId])).rows[0];
     if (!profile) return { gone: true };
     await db.query('SELECT 1 FROM agent_profiles WHERE id = $1 FOR SHARE', [profile.profile_id]);
@@ -118,7 +119,7 @@ export async function queueCheck(db: any, receipt: Receipt, sha: string, target:
  * The host's answer (or a failure), onto the claim the command was for. Keeps what was asked
  * (profile, workdir alias, who asked) and adds what came back. Returns the receipt's update event.
  */
-export async function settle(db: any, payload: { sha?: string; receiptId?: string } | null,
+export async function settle(db: Queryable, payload: { sha?: string; receiptId?: string } | null,
                              outcome: { status: 'found' | 'not_found' | 'failed'; commit?: string; branches?: string[]; error?: string }): Promise<Notice | null> {
     if (!payload?.receiptId || !payload.sha) return null;
     const receipt = await readReceipt(db, payload.receiptId);

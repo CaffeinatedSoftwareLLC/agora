@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import { generateUlid } from '../utils/ulid';
 import type { Notice } from './agent-runs';
 import { notifyApproval } from './notifications';
+import type { Queryable } from './db-types';
 
 /**
  * Provider-terms guardrails (docs/provider-terms.md).
@@ -83,7 +84,7 @@ export function subscriptionWakesOf(value: unknown): SubscriptionWakes {
 }
 
 /** The server's subscription_wakes setting. */
-export async function serverSubscriptionWakes(db: any, serverId: string): Promise<SubscriptionWakes> {
+export async function serverSubscriptionWakes(db: Queryable, serverId: string): Promise<SubscriptionWakes> {
     const row = (await db.query('SELECT subscription_wakes FROM servers WHERE id = $1', [serverId])).rows[0];
     return subscriptionWakesOf(row?.subscription_wakes);
 }
@@ -132,7 +133,7 @@ export function terminalOwnerStateSql(s = 's', u = 'u', srv = 'srv'): string {
  * The caller compares the result with the target's plan owner. Needs the service role (reads
  * agent_sessions, agent_profiles and bot_tokens).
  */
-export async function ownerBotOf(db: any, input: { botId: string; tokenId: string | null | undefined; channelId: string }): Promise<string | null> {
+export async function ownerBotOf(db: Queryable, input: { botId: string; tokenId: string | null | undefined; channelId: string }): Promise<string | null> {
     if (!input.tokenId) return null;
     const hosted = `SELECT 1 FROM agent_sessions s
                     WHERE s.bot_id = u.id AND s.kind = 'hosted' AND s.state = 'live' AND s.server_id = ch.server_id`;
@@ -173,7 +174,7 @@ export async function ownerBotOf(db: any, input: { botId: string; tokenId: strin
  * host's, box's, model or invite token, and the bot's own switch (users.bot_acts_as_owner, migration
  * 102) on. Needs the service role.
  */
-export async function actsAsOwner(db: any, input: { botId: string; tokenId: string | null | undefined; personId: string }): Promise<boolean> {
+export async function actsAsOwner(db: Queryable, input: { botId: string; tokenId: string | null | undefined; personId: string }): Promise<boolean> {
     if (!input.tokenId) return false;
     const row = (await db.query(
         `SELECT 1 FROM users u JOIN bot_tokens t ON t.id = $2::char(26) AND t.bot_id = u.id
@@ -247,7 +248,7 @@ export function runCardText(profile: string, status: string, who?: string, previ
  * Post a run approval card for a session with work waiting. Runs in the claim's
  * transaction with the session locked. Returns false when a pending card already exists.
  */
-export async function requestRunApproval(c: PoolClient, session: { id: string; server_id: string; channel_id: string; profile_name: string },
+async function requestRunApproval(c: PoolClient, session: { id: string; server_id: string; channel_id: string; profile_name: string },
                                          preview: string | null, notices: Notice[]): Promise<boolean> {
     const id = generateUlid();
     const inserted = await c.query(
