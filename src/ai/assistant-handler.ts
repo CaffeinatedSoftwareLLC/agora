@@ -78,14 +78,14 @@ async function handleMention(db: Pool, io: Server, event: AssistantMentionEvent)
     // 4b. Which handler takes the request. A decision model classifies it when routing
     // is switched on; otherwise (and on any failure) the keyword rules do, as before.
     const available = await availableIntents(db, serverId);
-    const { intent, source } = await routeMention(db, { serverId, channelId, messageId, botId, author, content: event.content, available });
+    const { intent } = await routeMention(db, { serverId, channelId, messageId, botId, author, content: event.content, available });
     if (intent === 'audio_overview') {
         // "@assistant make an audio overview of this thread" (WBS 5.1)
         await handleAudioOverview(db, io, { serverId, channelId, threadId, botId, author, messageId, content: event.content });
         return;
     }
     if (intent === 'search') {
-        await handleSearch(db, io, { serverId, channelId, threadId, botId, author, messageId, content: event.content, systemPrompt: aiConfig.system_prompt || undefined, cutTrigger: source === 'rules' });
+        await handleSearch(db, io, { serverId, channelId, threadId, botId, author, messageId, content: event.content, systemPrompt: aiConfig.system_prompt || undefined });
         return;
     }
 
@@ -391,11 +391,11 @@ const SEARCH_HINT_PROMPT = 'This server has a web search, but you did not search
  */
 async function handleSearch(
     db: Pool, io: Server,
-    ctx: { serverId: string; channelId: string; threadId?: string; botId: string; author: { id: string }; messageId: string; content: string; systemPrompt?: string; cutTrigger?: boolean },
+    ctx: { serverId: string; channelId: string; threadId?: string; botId: string; author: { id: string }; messageId: string; content: string; systemPrompt?: string },
 ): Promise<void> {
     const { serverId, channelId, threadId, botId, author, messageId } = ctx;
-    // When the keyword rule chose search, "search for X" searches for "X"
-    const text = (ctx.cutTrigger && searchRequestQuery(ctx.content)) || stripMentions(ctx.content);
+    // "search for X" searches for "X", whoever chose search; text without an explicit phrase stays whole
+    const text = searchRequestQuery(ctx.content) || stripMentions(ctx.content);
     const query = text.replace(/\s+/g, ' ').trim().slice(0, MAX_SEARCH_QUERY_CHARS);
     const fail = async (text: string) => { await createPlaceholder(db, io, { channelId, botId, threadId }, `⚠️ ${text}`); };
 

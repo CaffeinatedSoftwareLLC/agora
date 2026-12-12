@@ -17,6 +17,10 @@ describe('keyword rule for explicit web search requests', () => {
         ['could you look up X', 'X'],
         ['please can you google X', 'X'],
         ['SEARCH FOR X', 'X'],
+        ['search for in-memory database', 'in-memory database'],
+        ['search for when the sun sets', 'when the sun sets'],
+        ['search the web for from scratch pizza dough', 'from scratch pizza dough'],
+        ['search for is a cat a liquid', 'is a cat a liquid'],
     ])('"%s" is a search request', (text, query) => {
         expect(searchRequestQuery(`${BOT}${text}`)).toBe(query);
         expect(intentByRules(`${BOT}${text}`, WITH_SEARCH)).toBe('search');
@@ -26,6 +30,7 @@ describe('keyword rule for explicit web search requests', () => {
         'how does search work?',
         'my search is broken',
         'look up at the sky',
+        'look up in the dictionary and tell me',
         'google is down again',
         'search this thread for the deploy note',
         'search my files for the invoice',

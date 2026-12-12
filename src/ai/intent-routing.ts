@@ -27,10 +27,13 @@ interface IntentDecision {
 
 // "please" / "can you" in front of the request
 const SEARCH_LEAD = /^(?:(?:please|pls|can you|could you|would you|will you)[\s,]+)*/i;
-// The trigger words, which must open the message: "search for", "search the web for", "web search", "look up", "google"
-const SEARCH_TRIGGER = /^(?:search\s+(?:(?:the\s+)?(?:web|internet)\s+|online\s+)?for|(?:web|internet|online)\s+search(?:\s+for)?|look\s+up|google)[:,]?\s+(?=\S)/i;
-// "look up at the sky", "google is down": the words are not a request
-const SEARCH_NOT_A_REQUEST = /^(?:(?:at|to|toward|towards|from|in|into|and|when|if|while|up|over|through)\b|(?:is|was|are|were|has|have|had|does|did|do|will|would|can|could|should|isn't|wasn't|doesn't|didn't|won't|can't)\b)/i;
+// The trigger words, which must open the message. Group 1 is set for "look up", group 2 for "google";
+// "search for", "search the web for" and "web search" are explicit and need no exclusions.
+const SEARCH_TRIGGER = /^(?:search\s+(?:(?:the\s+)?(?:web|internet)\s+|online\s+)?for|(?:web|internet|online)\s+search(?:\s+for)?|(look\s+up)|(google))[:,]?\s+(?=\S)/i;
+// "look up at the sky": only "look up" is ambiguous with these small words
+const LOOK_UP_NOT_A_REQUEST = /^(?:at|to|toward|towards|from|in|into|and|when|if|while|up|over|through)\b/i;
+// "google is down": only "google" is ambiguous with these verbs
+const GOOGLE_NOT_A_REQUEST = /^(?:is|was|are|were|has|have|had|does|did|do|will|would|can|could|should|isn't|wasn't|doesn't|didn't|won't|can't)\b/i;
 // Agora has its own message and file search: a request to search inside Agora stays chat
 const SEARCH_INSIDE_AGORA = /\b(?:(?:in|within|across|through|from)\s+(?:this|the|our|my|all)\s+(?:thread|channel|server|chat|conversation|messages|files)|(?:this|the|our|my)\s+(?:thread|channel|server)\b)|^(?:my|our)\s+(?:files?|messages?)\b/i;
 
@@ -46,9 +49,12 @@ export function searchRequestQuery(content: string): string | null {
     const trigger = SEARCH_TRIGGER.exec(afterLead);
     if (!trigger) return null;
     const query = afterLead.slice(trigger[0].length).trim();
-    if (!query || SEARCH_NOT_A_REQUEST.test(query)) return null;
+    if (!query) return null;
+    if (trigger[1] && LOOK_UP_NOT_A_REQUEST.test(query)) return null;
+    if (trigger[2] && GOOGLE_NOT_A_REQUEST.test(query)) return null;
     // An explicit "web" / "online" request is not about Agora's own content
-    if (!/^(?:search\s+(?:the\s+)?(?:web|internet|online)|(?:web|internet|online)\s+search)/i.test(afterLead) && SEARCH_INSIDE_AGORA.test(query)) return null;
+    const web = /^(?:search\s+(?:the\s+)?(?:web|internet|online)|(?:web|internet|online)\s+search)/i.test(afterLead);
+    if (!web && SEARCH_INSIDE_AGORA.test(query)) return null;
     return query;
 }
 
@@ -95,6 +101,11 @@ export async function classifyIntent(db: Queryable, req: {
         // Not trusted: the keyword rules decide the one thing they can (an explicit search request), else chat
         const byRules = req.available.includes('search') && searchRequestQuery(req.content) !== null;
         return { intent: byRules ? 'search' : 'chat', source: byRules ? 'rules' : 'model', confidence: answer.confidence, fallback: 'low_confidence' };
+    }
+    // The person asked for a search in the words the assistant itself teaches ("search for …"):
+    // that wins over a model that chose chat, or the chat reply would tell them to do what they just did.
+    if (answer.choice === 'chat' && req.available.includes('search') && searchRequestQuery(req.content) !== null) {
+        return { intent: 'search', source: 'rules', confidence: answer.confidence };
     }
     return { intent: answer.choice as AssistantIntent, source: 'model', confidence: answer.confidence };
 }
