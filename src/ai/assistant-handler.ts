@@ -10,7 +10,7 @@ import { createAudioOverview, overviewMessage, stripMentions, OVERVIEW_MAX_MESSA
 import { screeningPrecheck, screenSearchResult } from './search-screening';
 import { postSystemMessage } from '../gateway/post-message';
 import type { SearchCitation, SearchResult } from './adapters';
-import { classifyIntent, intentByRules } from './intent-routing';
+import { classifyIntent, intentByRules, searchRequestQuery } from './intent-routing';
 import type { AssistantIntent } from './decision-questions';
 import { consoleLogger } from './console-logger';
 
@@ -77,7 +77,8 @@ async function handleMention(db: Pool, io: Server, event: AssistantMentionEvent)
 
     // 4b. Which handler takes the request. A decision model classifies it when routing
     // is switched on; otherwise (and on any failure) the keyword rules do, as before.
-    const intent = await routeMention(db, { serverId, channelId, messageId, botId, author, content: event.content });
+    const available = await availableIntents(db, serverId);
+    const { intent } = await routeMention(db, { serverId, channelId, messageId, botId, author, content: event.content, available });
     if (intent === 'audio_overview') {
         // "@assistant make an audio overview of this thread" (WBS 5.1)
         await handleAudioOverview(db, io, { serverId, channelId, threadId, botId, author, messageId, content: event.content });
@@ -143,7 +144,10 @@ async function handleMention(db: Pool, io: Server, event: AssistantMentionEvent)
     // 7–8. Placeholder, then the streamed reply
     await streamChatReply(db, io, {
         serverId, channelId, threadId, botId, author, chat, budget,
-        systemPrompt: aiConfig.system_prompt || undefined, messages,
+        systemPrompt: available.includes('search')
+            ? [aiConfig.system_prompt, SEARCH_HINT_PROMPT].filter(Boolean).join('\n\n')
+            : aiConfig.system_prompt || undefined,
+        messages,
     });
 }
 
@@ -274,29 +278,29 @@ async function availableIntents(db: Pool, serverId: string): Promise<AssistantIn
     return [
         'chat',
         ...(enabled.has('tts') ? ['audio_overview' as const] : []),
-        // Search has no keyword trigger: it is reached only through the decision model
+        // Search is reached through the decision model, or by the keyword rule ("search for …")
         ...(enabled.has('search') ? ['search' as const] : []),
     ];
 }
 
 async function routeMention(
     db: Pool,
-    ctx: { serverId: string; channelId: string; messageId: string; botId: string; author: { id: string }; content: string },
-): Promise<AssistantIntent> {
+    ctx: { serverId: string; channelId: string; messageId: string; botId: string; author: { id: string }; content: string; available: AssistantIntent[] },
+): Promise<{ intent: AssistantIntent; source: 'model' | 'rules' }> {
     try {
         const decision = await classifyIntent(db, {
-            serverId: ctx.serverId, content: ctx.content, available: await availableIntents(db, ctx.serverId),
+            serverId: ctx.serverId, content: ctx.content, available: ctx.available,
             channelId: ctx.channelId, userId: ctx.author.id,
         });
         if (decision.source === 'model' || decision.fallback) {
             log.info({ serverId: ctx.serverId, messageId: ctx.messageId, intent: decision.intent, source: decision.source,
                 confidence: decision.confidence, fallback: decision.fallback }, 'Assistant request routed');
         }
-        return decision.intent;
+        return { intent: decision.intent, source: decision.source };
     } catch (err) {
         // Routing must never cost the person their reply
         log.error({ err, botId: ctx.botId, messageId: ctx.messageId }, 'Intent routing failed; using keyword rules');
-        return intentByRules(ctx.content);
+        return { intent: intentByRules(ctx.content, ctx.available), source: 'rules' };
     }
 }
 
@@ -376,6 +380,9 @@ async function createPlaceholder(
 /** The longest search query taken from a request. */
 const MAX_SEARCH_QUERY_CHARS = 400;
 
+/** Added to the chat system prompt only when the server has an enabled search route. */
+const SEARCH_HINT_PROMPT = 'This server has a web search, but you did not search the web for this reply. If the person needs current information from the web, tell them to start their message with "search for" (for example "@assistant search for …").';
+
 /**
  * "@assistant look up …" (docs/planning/jev-wbs.md, A.3): run the server's search
  * route and post the result as a search card. Results are screened for prompt
@@ -387,7 +394,9 @@ async function handleSearch(
     ctx: { serverId: string; channelId: string; threadId?: string; botId: string; author: { id: string }; messageId: string; content: string; systemPrompt?: string },
 ): Promise<void> {
     const { serverId, channelId, threadId, botId, author, messageId } = ctx;
-    const query = stripMentions(ctx.content).replace(/\s+/g, ' ').trim().slice(0, MAX_SEARCH_QUERY_CHARS);
+    // "search for X" searches for "X", whoever chose search; text without an explicit phrase stays whole
+    const text = searchRequestQuery(ctx.content) || stripMentions(ctx.content);
+    const query = text.replace(/\s+/g, ' ').trim().slice(0, MAX_SEARCH_QUERY_CHARS);
     const fail = async (text: string) => { await createPlaceholder(db, io, { channelId, botId, threadId }, `⚠️ ${text}`); };
 
     if (!query) return fail('Tell me what to search for.');
