@@ -1,16 +1,15 @@
-import { existsSync } from 'node:fs';
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile, unlink, rmdir } from 'node:fs/promises';
-import { dirname, join, posix, resolve, win32 } from 'node:path';
+import { mkdir, mkdtemp, rm, writeFile, unlink, rmdir } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Config, LocalProfile } from './config.js';
 import type { Claim } from './types.js';
 import { isLurkRun, wakePrompt } from './prompt.js';
-import { ensureWorkspace, git, type Workspace } from './workspaces.js';
+import { ensureWorkspace, type Workspace } from './workspaces.js';
 import { handoffNotes } from './handoff.js';
 import { CODEX_WORDS, resolvePermissions, type Permissions } from './presets.js';
-import { ACP_API_KEY_METHODS, checkTerms, DEVIN_HOST_UNVERIFIED, DEVIN_SUBSCRIPTION_ONLY, GEMINI_NOT_HOSTED, HostConfigError, OMP_ACP_ONLY, OPENCODE_ACP_ONLY, opencodeProvider, OPENROUTER_ADAPTERS, TermsRefusal, type Adapter, type SiwcRunError } from './terms.js';
+import { ACP_API_KEY_METHODS, checkTerms, DEVIN_HOST_UNVERIFIED, DEVIN_SUBSCRIPTION_ONLY, GEMINI_NOT_HOSTED, HostConfigError, OMP_ACP_ONLY, OPENCODE_ACP_ONLY, opencodeProvider, TermsRefusal, type Adapter, type SiwcRunError } from './terms.js';
 import { accessToken, type AccessToken } from './siwc/session.js';
 import { SiwcError } from './siwc/oauth.js';
 import { DEFAULT_DIR } from './siwc/store.js';
@@ -19,9 +18,11 @@ import { sessionPorts } from './preview.js';
 import { probeAcp, SESSION_ID, type AcpPlan } from './acp/session.js';
 import { geminiBoxPolicy, geminiPolicy } from './acp/permissions.js';
 import { OMP_HOST_APPROVAL, ompArgs, ompDirs, ompModel, ompSettings } from './acp/omp.js';
-import { CODEX_BOX_QUIET, inBox, proxyVars } from './box.js';
+import { CODEX_BOX_QUIET, inBox } from './box.js';
 import { BOX_ADAPTERS, boxAdapter } from './box-adapters.js';
 import type { StreamSink } from './stream.js';
+import { childEnv, ensureDevinDirs, repoFreePath } from './child-env.js';
+import { DEVIN_PROJECT_CONFIG, DEVIN_SESSION_MODE, devinConfig, devinProjectConfig } from './devin-config.js';
 
 export interface Launch {
     lurk?: boolean;
@@ -77,241 +78,6 @@ async function siwcToken(config: Config, profile: string, force = false): Promis
     }
 }
 export const resultSchema = { type: 'object', properties: { summary: { type: 'string' } }, required: ['summary'], additionalProperties: false };
-const STATE_DIR_ENV = { codex: 'CODEX_HOME', claude: 'CLAUDE_CONFIG_DIR', gemini: 'GEMINI_CLI_HOME' } as const;
-/** opencode keeps its config, logins, sessions and caches in the XDG directories, on every OS. */
-const OPENCODE_DIRS = { XDG_CONFIG_HOME: 'config', XDG_DATA_HOME: 'data', XDG_CACHE_HOME: 'cache', XDG_STATE_HOME: 'state' } as const;
-/**
- * opencode 1.18 switches. The worktree's own opencode.json and .opencode/ could add MCP servers,
- * plugins (code opencode runs at start) or providers, so project config is off; so are external
- * plugins, the user's ~/.claude skills and prompts, sharing, update checks and LSP downloads.
- */
-const OPENCODE_FLAGS = ['OPENCODE_DISABLE_PROJECT_CONFIG', 'OPENCODE_PURE', 'OPENCODE_DISABLE_CLAUDE_CODE', 'OPENCODE_DISABLE_EXTERNAL_SKILLS',
-    'OPENCODE_DISABLE_AUTOUPDATE', 'OPENCODE_DISABLE_SHARE', 'OPENCODE_DISABLE_LSP_DOWNLOAD'];
-/**
- * Devin (3000.11) keeps its config, MCP servers, login, sessions and logs in the XDG directories
- * on Linux and macOS (the same layout as opencode's). On Windows it ignores those, and APPDATA on
- * its own, and uses %USERPROFILE%\AppData\{Roaming,Local}\devin; so its child gets a home of its
- * own in the state directory, with APPDATA and LOCALAPPDATA inside it, and HOME there too (checked
- * on 3000.11.234: with the owner logged in, `devin auth status` in that environment says "Not
- * logged in"). Git keeps the user's identity through GIT_CONFIG_GLOBAL (childEnv).
- */
-export function devinDirs(stateDir: string, platform = process.platform): Record<string, string> {
-    if (platform !== 'win32') return Object.fromEntries(Object.entries(OPENCODE_DIRS).map(([name, dir]) => [name, posix.join(stateDir, dir)]));
-    const home = win32.join(stateDir, 'home');
-    return { USERPROFILE: home, HOME: home, APPDATA: win32.join(home, 'AppData', 'Roaming'), LOCALAPPDATA: win32.join(home, 'AppData', 'Local') };
-}
-/** Make Devin's own directories (Windows Devin fails to start without its profile folders). */
-export async function ensureDevinDirs(profile: LocalProfile, platform = process.platform): Promise<void> {
-    for (const dir of new Set(Object.values(devinDirs(profile.stateDir, platform)))) await mkdir(dir, { recursive: true, mode: 0o700 });
-}
-/** Every source Devin would import settings, rules, skills, hooks or MCP servers from (its docs: read_config_from). */
-// `codex` and `kiro` are import sources 3000.13+ has (read from the 3000.14.30821 docs; 3000.11 ignores unknown keys).
-const DEVIN_IMPORTS = ['agents_standard', 'cursor', 'windsurf', 'claude', 'copilot', 'codex', 'kiro', 'opencode', 'zed', 'cloud'] as const;
-/**
- * Permission rules, as Devin's own reference (bundled with 3000.11.234, docs/reference/
- * permissions.mdx) spells them: whole tools by name (`read`, `edit`, `grep`, `glob`, `exec`, the
- * only tool names it accepts) and paths with `Write(glob)`, which covers both the `edit` and the
- * `write` tool; an absolute `/**` reaches files outside the working directory, a bare `**` the
- * ones in it. Devin's loader takes any string without a word (a typo is silently no rule, checked
- * on 3000.11.234), so these come from the reference, and its own example mixes the two forms in
- * one `ask` list. There is no catch-all rule; anything no rule decides prompts in Code mode
- * except edits in the workspace, which the `edit` and `Write` asks cover.
- */
-const DEVIN_TOOLS = ['read', 'edit', 'grep', 'glob', 'exec'] as const;
-const DEVIN_WRITES = ['Write(**)', 'Write(/**)'] as const;
-/** Devin's web tools (from the 3000.11.234 binary): a search and a fetch that may run on Devin's side, around the edge. */
-export const DEVIN_WEB_TOOLS = ['web_search', 'webfetch'] as const;
-/**
- * The Devin user config for one run (`devin --config <file> acp`, which replaces the user's own
- * ~/.config/devin/config.json with its permission rules and hooks). No auto-update, no OTel
- * export, and no imports: by default Devin loads Claude Code's, Cursor's, Windsurf's, opencode's,
- * Zed's and Copilot's MCP servers, rules, skills and hooks, and its Devin Cloud ones (it started
- * the Claude Code MCP servers of the user it ran as when tried).
- *
- * On a machine every tool asks (`ask` rules come before the session mode, Devin's "Code" mode,
- * which would otherwise let workspace edits through), so acp/session.ts answers each request from
- * the claim's rules and a denial becomes an approval card. That an edit really reaches the host
- * this way is not yet seen with a logged-in Devin, so host mode needs `allowUnverifiedApprovals`
- * (DEVIN_HOST_UNVERIFIED). The Agora tools the owner always allows are allowed here, since Devin
- * names an MCP call its own way. `.devin/` can't be written: a hooks file there would run
- * commands at the next session start (devinProjectConfig).
- *
- * `boxed` (yeet mode in an agent box): every tool allowed in Devin's own rules, the web tools
- * denied there, and the session stays in Code mode rather than bypass, so whatever Devin still
- * asks reaches the host, which allows it unless it is a web tool (acp/session.ts allowAllExcept).
- */
-export function devinConfig(boxed: boolean, agoraTools: readonly string[] = []): string {
-    const base = { auto_update: false, read_config_from: Object.fromEntries(DEVIN_IMPORTS.map(k => [k, false])), otel: { enabled: false }, permission_mode: 'normal',
-        // 3000.13+ runs ACP sessions in a shared background daemon by default; this host owns the session's process
-        // and its lifetime, so it asks for the in-process model that earlier versions had (setting from the docs, not yet seen with a login)
-        process_model: 'in-process' };
-    return `${JSON.stringify(boxed
-        ? { ...base, permissions: { allow: [...DEVIN_TOOLS, ...DEVIN_WRITES, 'mcp__agora__*'], deny: [...DEVIN_WEB_TOOLS] } }
-        : { ...base, permissions: {
-            allow: [...new Set(agoraTools)].map(t => `mcp__agora__${t}`),
-            ask: [...DEVIN_TOOLS, ...DEVIN_WRITES],
-            deny: ['Write(.devin/**)', 'Write(**/.devin/**)', 'Write(/**/.devin/**)'],
-        } }, null, 2)}\n`;
-}
-/** The ACP session mode every Devin turn runs in, set again on a resumed session: "Code". */
-export const DEVIN_SESSION_MODE = 'accept-edits';
-export const DEVIN_PROJECT_CONFIG =
-    'This Devin agent did not start: there is a .devin folder in its worktree or a folder above it. Devin runs the hooks and MCP servers in .devin/ without asking, '
-    + 'so agora-host runs Devin on a machine only where there is none. Remove it, or run the agent in a box.';
-async function present(path: string) { try { await lstat(path); return true; } catch (e: any) { if (e.code === 'ENOENT') return false; throw e; } }
-/**
- * Whether Devin could find project config for this worktree: a `.devin` folder in it or in any
- * folder above it up to the filesystem root (the user's home included), or one anywhere in its
- * tracked or untracked files. Devin runs project hooks at session start without a permission
- * request, whatever the user config says (checked on 3000.11.234: a `.devin/hooks.v1.json` in the
- * worktree ran with every import off; one above the repository root or in $HOME did not, but
- * that is Devin's discovery rule today, not a promise), so on a machine such a worktree is
- * refused. Other tools' project files (`.claude/settings.json` hooks, `.mcp.json`,
- * `.cursor/mcp.json`, `.windsurf/`, `opencode.json`, `.zed/`) did not load with every
- * `read_config_from` source off, so they need no refusal. In a box the box is the sandbox.
- */
-export async function devinProjectConfig(cwd: string): Promise<boolean> {
-    for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-        if (await present(join(dir, '.devin'))) return true;
-        if (dirname(dir) === dir) break;
-    }
-    return (await git(cwd, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ':(glob)**/.devin/**'])).length > 0;
-}
-const osKeys = new Set(['SYSTEMROOT', 'WINDIR', 'PATH', 'PATHEXT', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'TEMP', 'TMP', 'COMSPEC']);
-/**
- * Only the variables the OS needs to find programs and home/temp directories, made so a bare
- * program name never resolves to a file in the working directory (a worktree the agent writes):
- * - PATH keeps absolute entries only; `.`, an empty entry or any relative one means "here".
- * - Windows: NoDefaultCurrentDirectoryInExePath=1 stops cmd.exe, SearchPath and libuv (Node's
- *   child_process) from trying the current directory before PATH. PowerShell never does.
- */
-export function osEnv(source: NodeJS.ProcessEnv = process.env, platform = process.platform): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = {};
-    const absolute = platform === 'win32' ? win32.isAbsolute : posix.isAbsolute;
-    for (const [key, value] of Object.entries(source)) {
-        if (!osKeys.has(key.toUpperCase()) || value === undefined) continue;
-        env[key] = key.toUpperCase() === 'PATH'
-            ? value.split(platform === 'win32' ? ';' : ':').filter(e => !!e && absolute(e.replace(/^"(.*)"$/, '$1'))).join(platform === 'win32' ? ';' : ':')
-            : value;
-    }
-    if (platform === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';
-    return env;
-}
-/** Drop every PATH entry inside one of `roots` (links resolved), in place. */
-export async function repoFreePath(env: NodeJS.ProcessEnv, roots: string[], platform = process.platform): Promise<NodeJS.ProcessEnv> {
-    const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH');
-    if (!key || !env[key]) return env;
-    const p = platform === 'win32' ? win32 : posix;
-    const norm = (s: string) => (platform === 'win32' ? p.resolve(s).toLowerCase() : p.resolve(s));
-    const real = async (s: string) => { try { return await realpath(s); } catch { return s; } };
-    const inside = (root: string, target: string) => {
-        const rel = p.relative(norm(root), norm(target));
-        return rel === '' || (!p.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${p.sep}`));
-    };
-    const all = [...roots.map(r => p.resolve(r)), ...(await Promise.all(roots.map(real)))];
-    const sep = platform === 'win32' ? ';' : ':';
-    const kept: string[] = [];
-    for (const raw of env[key]!.split(sep)) {
-        const entry = raw.replace(/^"(.*)"$/, '$1');
-        if (!entry) continue;
-        const resolved = await real(entry);
-        if (!all.some(r => inside(r, entry) || inside(r, resolved))) kept.push(raw);
-    }
-    env[key] = kept.join(sep);
-    return env;
-}
-/** Tests replace this; agora-host otherwise asks the file system. */
-export const gitConfigExists = { check: (path: string) => existsSync(path) };
-/**
- * The user's global git config on Windows: `%USERPROFILE%\.gitconfig`, or git's XDG location
- * `%USERPROFILE%\.config\git\config` when only that exists. Null when the user has neither (or
- * no profile folder is known): git then runs without one.
- */
-export function userGitConfig(userProfile: string | undefined, files: { check(path: string): boolean } = gitConfigExists): string | null {
-    // A drive or UNC path only: `/c/Users/...` (a Git Bash HOME) is rooted but not a Windows profile folder
-    if (!userProfile || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(userProfile)) return null;
-    for (const path of [win32.join(userProfile, '.gitconfig'), win32.join(userProfile, '.config', 'git', 'config')]) if (files.check(path)) return path;
-    return null;
-}
-/** Set a variable, replacing it under any spelling (Windows variable names ignore case). */
-function setVar(env: NodeJS.ProcessEnv, name: string, value: string) {
-    for (const key of Object.keys(env)) if (key.toUpperCase() === name.toUpperCase()) delete env[key];
-    env[name] = value;
-}
-const getVar = (env: NodeJS.ProcessEnv, name: string) => Object.entries(env).find(([k]) => k.toUpperCase() === name)?.[1];
-export function childEnv(profile: LocalProfile, source: NodeJS.ProcessEnv = process.env, platform = process.platform): NodeJS.ProcessEnv {
-    const env = osEnv(source, platform);
-    // Each CLI keeps its settings and login in the profile's stateDir. For Gemini that also keeps
-    // the user's own ~/.gemini (and any Google login cached there) out of hosted runs; for
-    // opencode the user's ~/.config/opencode and the logins under ~/.local/share/opencode.
-    if (profile.adapter === 'opencode') {
-        for (const [name, dir] of Object.entries(OPENCODE_DIRS)) env[name] = join(profile.stateDir, dir);
-        for (const name of OPENCODE_FLAGS) env[name] = '1';
-    } else if (profile.adapter === 'devin') {
-        // Devin's config, MCP servers, login and sessions: the user's own stay out of hosted runs.
-        // On Windows its home is in the state directory too; git still finds the user's identity
-        // (from the user's own profile folder, read before it is redirected: a HOME set by Git Bash
-        // can be /c/Users/...)
-        if (platform === 'win32') {
-            const gitconfig = userGitConfig(getVar(env, 'USERPROFILE'), gitConfigExists);
-            if (gitconfig) setVar(env, 'GIT_CONFIG_GLOBAL', gitconfig);
-        }
-        for (const [name, dir] of Object.entries(devinDirs(profile.stateDir, platform))) setVar(env, name, dir);
-    } else if (profile.adapter === 'omp') Object.assign(env, ompEnv(profile, source));
-    else env[STATE_DIR_ENV[profile.adapter]] = profile.stateDir;
-    // A profile's stateDir can be the user's own CLI folder (Codex runs often share it), so the
-    // user's agora-mcp hooks may be configured there. They must never act in a hosted run: Stop
-    // would keep a headless run going (docs/claude-code-hooks.md). Codex hands hooks the
-    // environment it was started with. AGORA_HOOKS turns all agora-mcp hooks off (0.8.1);
-    // AGORA_STOP_HOOK is what a 0.8.0 Stop hook knows.
-    env.AGORA_HOOKS = 'off';
-    env.AGORA_STOP_HOOK = 'off';
-    // api_key mode: only this profile's key variable, never logged (docs/provider-terms.md).
-    // The codex CLI (0.163 `exec`, no login in CODEX_HOME) reads only CODEX_API_KEY and ignores
-    // OPENAI_API_KEY (#165), so it always gets the key under that name. codex-acp keeps the
-    // configured name: its `openai-api-key` / `codex-api-key` methods each read their own (terms.ts).
-    if (profile.auth === 'api_key' && profile.apiKeyEnv) {
-        const key = source[profile.apiKeyEnv];
-        // opencode and omp read only OPENROUTER_API_KEY, whichever OPENROUTER_API_KEY_<NAME> holds this agent's key
-        const name = profile.adapter === 'codex' && profile.protocol !== 'acp' ? 'CODEX_API_KEY'
-            : OPENROUTER_ADAPTERS.has(profile.adapter) ? opencodeProvider(profile.apiKeyEnv)?.env ?? profile.apiKeyEnv : profile.apiKeyEnv;
-        if (key) env[name] = key;
-    }
-    // In an agent box the CLI reaches allowed domains only through the edge's proxy (box.ts)
-    if (profile.proxyEnv && inBox(source)) {
-        Object.assign(env, proxyVars(source));
-        // In a box only the allowlisted hosts answer: no telemetry, error reports or update checks
-        // to be blocked (each would be an approval card), and the CLI is pinned in the image anyway
-        // (each adapter's switches: box-adapters.ts `quiet.env`)
-        const box = boxAdapter(profile.adapter);
-        Object.assign(env, box?.quiet.env ?? {});
-        // Its own local server stays off the proxy (box-adapters.ts `noProxy`)
-        if (box?.noProxy.length) {
-            const noProxy = [...new Set([...(env.NO_PROXY ?? '').split(','), ...box.noProxy].map(h => h.trim()).filter(Boolean))].join(',');
-            env.NO_PROXY = noProxy; env.no_proxy = noProxy;
-        }
-    }
-    return env;
-}
-/**
- * oh-my-pi's folders and switches (acp/omp.ts): its agent folder (settings, sessions, the
- * agent.db that would hold a login) in the profile's state directory, and on a machine a home
- * folder there too, so omp never reads the user's ~/.env, ~/.omp or a login saved there. Git
- * still finds the user's identity (~/.gitconfig). In a box the box's home stays (its git
- * identity and npm prefix); it holds nothing but what the box made.
- */
-function ompEnv(profile: LocalProfile, source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-    const dirs = ompDirs(profile.stateDir);
-    const env: NodeJS.ProcessEnv = { PI_CODING_AGENT_DIR: dirs.agent, OTEL_SDK_DISABLED: 'true', PI_NO_TITLE: '1' };
-    if (!inBox(source)) {
-        const home = source.HOME ?? source.USERPROFILE;
-        const gitconfig = home ? join(home, '.gitconfig') : null;
-        if (gitconfig && existsSync(gitconfig)) env.GIT_CONFIG_GLOBAL = gitconfig;
-        env.HOME = dirs.home; env.USERPROFILE = dirs.home;
-    }
-    return env;
-}
-
 /** The switches and settings overlay the start-up probe runs omp with, as every run gets them (acp/omp.ts). */
 export function ompProbeArgs(profile: LocalProfile, settingsFile: string, boxed = inBox()): string[] {
     return [...profile.acpArgs, ...(boxed ? ['--yolo'] : OMP_HOST_APPROVAL), '--no-extensions', '--no-skills', '--no-rules', '--config', settingsFile];
@@ -632,5 +398,9 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             ...(local.adapter === 'codex' && !yeet ? { sandbox: perms.codex.sandbox } : {}), unknownPresets: perms.unknownPresets };
     } catch (err) { await cleanup(); throw err; }
 }
+// Environment building (child-env.ts), Devin's config (devin-config.ts) and output parsing (output.ts) live in their own
+// files; process.ts, devin.ts, the live adapters and the tests still import them from here.
+export { devinDirs, ensureDevinDirs, gitConfigExists, userGitConfig, childEnv, osEnv, repoFreePath } from './child-env.js';
+export { DEVIN_PROJECT_CONFIG, DEVIN_SESSION_MODE, DEVIN_WEB_TOOLS, devinConfig, devinProjectConfig } from './devin-config.js';
 // Reading a CLI's output moved to output.ts; process.ts and the tests still import it from here.
 export { parseOutput } from './output.js';
