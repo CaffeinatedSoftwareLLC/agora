@@ -104,6 +104,17 @@ running_services() {
 # psql in the install's postgres container over the local socket (no password), script on stdin
 pg_psql_stdin() { compose_in "$DIR" exec -T postgres psql -U accord -d postgres -v ON_ERROR_STOP=1 -q -f -; }
 
+# fill_missing_secrets <env file> <compose file>: a bundle from before these secrets existed has no
+# value for them. Each is added only when that compose file refuses to start without it: a rollback
+# puts an older release and its .env.prod back as they were.
+fill_missing_secrets() {
+    local k
+    for k in AGORA_EDGE_SECRET REDIS_PASSWORD RUNTIME_DB_PASSWORD; do
+        grep -qF "\${$k:?" "$2" || continue
+        [ -n "$(env_get "$1" "$k")" ] || env_set "$1" "$k" "$(hex64)"
+    done
+}
+
 # ensure_db_roles: the two roles a dump grants rights to, created without login when the cluster
 # lacks them (a fresh cluster, or one that never ran this release). Roles live in the cluster, not
 # in the dump, and psql runs the dump with ON_ERROR_STOP, so a GRANT to a missing role would stop

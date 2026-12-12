@@ -131,8 +131,7 @@ check 'rollback: the image is rebuilt from the old migrations only' '001_core.sq
 check 'rollback: migrate runs with the old migrations only' '001_core.sql' "$(grep "^migrate applied in $OLD:" "$FAKE/log" | tail -n 1 | sed 's/.*: //; s/ *$//')"
 check 'rollback: the restore reads the bundle through the maintenance image' yes "$(yes_if "grep -q 'agora/maintenance:0.9.0 node dist/src/tools/backup-crypt.js extract --name postgres.sql' '$FAKE/log'")"
 check 'rollback: .env.prod is the one from before the upgrade (no edge secret)' 0 "$(grep -c '^AGORA_EDGE_SECRET=' "$OLD/.env.prod" || true)"
-# The bundle is from before them: restore.sh gives its .env.prod new ones (compose refuses to start without), the old compose file ignores them
-check 'rollback (an older bundle): restore.sh generates RUNTIME_DB_PASSWORD and REDIS_PASSWORD' 2 "$(grep -Ec '^(REDIS|RUNTIME_DB)_PASSWORD=[0-9a-f]{64}$' "$OLD/.env.prod" || true)"
+check 'rollback: the older release needs no REDIS_PASSWORD or RUNTIME_DB_PASSWORD, so none is added' 0 "$(grep -Ec '^(REDIS|RUNTIME_DB)_PASSWORD=' "$OLD/.env.prod" || true)"
 check 'rollback: same database password' 1 "$(grep -c "^DB_PASSWORD=$DBPW\$" "$OLD/.env.prod")"
 check 'rollback: the role gets a SCRAM verifier on psql stdin' yes "$(yes_if "grep -q 'ALTER ROLE accord PASSWORD :.verifier.;' '$FAKE/psql-stdin' && grep -q 'SCRAM-SHA-256' '$FAKE/psql-stdin'")"
 check 'rollback: the roles the dump grants to are created before it loads' yes "$(yes_if "grep -q 'CREATE ROLE app_user NOLOGIN' '$FAKE/psql-stdin' && grep -q 'CREATE ROLE agora_runtime NOLOGIN BYPASSRLS' '$FAKE/psql-stdin'")"

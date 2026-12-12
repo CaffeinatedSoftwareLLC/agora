@@ -11,6 +11,8 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 . "$ROOT/install/lib/common.sh"
 # shellcheck source=../../install/lib/stack.sh
 . "$ROOT/install/lib/stack.sh"
+# shellcheck source=../../install/lib/bundle.sh
+. "$ROOT/install/lib/bundle.sh"
 
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
@@ -168,6 +170,17 @@ EOF
     printf 'n=%s\nfailed=%s\n' "$n" "$failed" > "$T/apt.counts"
 )
 . "$T/apt.counts"
+
+# ─── A restored bundle from before a secret existed ───
+printf 'DB_PASSWORD=d\nJWT_SECRET=j\n' > "$T/old-bundle.env"
+fill_missing_secrets "$T/old-bundle.env" "$ROOT/docker-compose.prod.yml"
+check 'restore: this release gets the three secrets an older bundle lacks' 3 "$(grep -Ec '^(AGORA_EDGE_SECRET|REDIS_PASSWORD|RUNTIME_DB_PASSWORD)=[0-9a-f]{64}$' "$T/old-bundle.env")"
+cp "$T/old-bundle.env" "$T/again.env"
+fill_missing_secrets "$T/again.env" "$ROOT/docker-compose.prod.yml"
+check 'restore: secrets the bundle has are kept' same "$(cmp -s "$T/old-bundle.env" "$T/again.env" && echo same || echo changed)"
+printf 'DB_PASSWORD=d\n' > "$T/rollback.env"; printf 'services: {old: {}}\n' > "$T/old-compose.yml"
+fill_missing_secrets "$T/rollback.env" "$T/old-compose.yml"
+check 'restore: an older release that asks for none gets none' 'DB_PASSWORD=d' "$(cat "$T/rollback.env")"
 
 printf '\n%d checks, %d failed\n' "$n" "$failed"
 [ "$failed" = 0 ]

@@ -98,11 +98,8 @@ for k in AGORA_HTTP_PORT AGORA_HTTPS_PORT AGORA_API_PORT DOCKER_GID AGORA_BOX_TA
     v=$(env_get "$DIR/$ENV_FILE_NAME" "$k")
     [ -z "$v" ] || env_set "$WORK/env.prod" "$k" "$v"
 done
-# A bundle from before these existed has no password for them, and compose refuses to start
-# without one; migrate sets the database one on the role when it runs below
-for k in AGORA_EDGE_SECRET REDIS_PASSWORD RUNTIME_DB_PASSWORD; do
-    [ -n "$(env_get "$WORK/env.prod" "$k")" ] || env_set "$WORK/env.prod" "$k" "$(hex64)"
-done
+# migrate sets a new database password on the role when it runs below
+fill_missing_secrets "$WORK/env.prod" "$DIR/$COMPOSE_FILE_NAME"
 mv "$WORK/env.prod" "$DIR/$ENV_FILE_NAME"
 # The box image tag is the release in this folder's, whatever the bundle's install had
 if [ -f "$DIR/box/VERSION" ]; then env_set "$DIR/$ENV_FILE_NAME" AGORA_BOX_VERSION "$(box_version "$DIR")"; fi

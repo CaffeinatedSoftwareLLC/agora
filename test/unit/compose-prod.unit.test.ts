@@ -99,7 +99,8 @@ describe(`${FILE}: database login`, () => {
         expect(fs.readFileSync(path.join(ROOT, 'scripts/setup-env.js'), 'utf8')).toMatch(/RUNTIME_DB_PASSWORD:\s*hexSecret\(\)/);
         expect(fs.readFileSync(path.join(ROOT, 'scripts/test-boxes.sh'), 'utf8')).toMatch(/^RUNTIME_DB_PASSWORD=\$\(hex\)$/m);
         expect(fs.readFileSync(path.join(ROOT, 'install/upgrade.sh'), 'utf8')).toMatch(/env_set "\$ENV" RUNTIME_DB_PASSWORD "\$\(hex64\)"/);
-        expect(fs.readFileSync(path.join(ROOT, 'install/restore.sh'), 'utf8')).toMatch(/for k in REDIS_PASSWORD RUNTIME_DB_PASSWORD/);
+        expect(fs.readFileSync(path.join(ROOT, 'install/restore.sh'), 'utf8')).toMatch(/^fill_missing_secrets /m);
+        expect(fs.readFileSync(path.join(ROOT, 'install/lib/bundle.sh'), 'utf8')).toMatch(/for k in [A-Z_ ]*\bRUNTIME_DB_PASSWORD\b/);
         expect(fs.readFileSync(path.join(ROOT, 'install/doctor.sh'), 'utf8')).toMatch(/REDIS_PASSWORD RUNTIME_DB_PASSWORD/);
     });
 });
