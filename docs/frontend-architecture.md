@@ -592,9 +592,8 @@ Unreads are tracked per-channel with two dimensions: `unreadCount` (any message)
 
 Both send `PUT /channels/:channelId/ack` with `{ messageId }` and call `unreadStore.markRead()` locally.
 
-**Badge display** (`UnreadBadge` component):
-- `mentionCount > 0`: red pill with count number
-- `unreadCount > 0` (no mentions): small gray dot
+**Badge display** (in `ArcChannelSidebar`; the old `UnreadBadge` component was deleted in #472):
+- `unreadCount + mentionCount > 0` on a channel that is not open: a pill with that total, and the channel name in bold
 - Neither: nothing
 
 ### New Messages Pill
@@ -651,7 +650,7 @@ The layout follows the parts of the [Arc v2 design](design/arc-v2-spec.md) that 
 | `ArcContentArea` | Channel header + MessageList + TypingIndicator + floating message input |
 | `ArcUserPanel` | Current user info with presence dot |
 
-`ContentArea`, `UserPanel` and `ConnectionIndicator` are pre-Arc leftovers that nothing imports.
+The pre-Arc `ContentArea`, `UserPanel` and `ConnectionIndicator`, and the unused `UnreadBadge` and `UserSearch`, were deleted in #472; the `Arc*` components above are the ones in use.
 
 **AppShell layout:**
 ```
@@ -737,7 +736,6 @@ Real-time UI components driven by WebSocket events.
 |---|---|
 | `TypingIndicator` | "X is typing" / "X and Y are typing" with animated dots |
 | `PresenceDot` | Colored dot (green/yellow/gray) showing user online status |
-| `UnreadBadge` | Red mention-count pill or gray unread dot next to channel names |
 | `MentionAutocomplete` | Popup member list filtered by @-query with keyboard navigation |
 
 ## Development

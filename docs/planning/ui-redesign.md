@@ -3,8 +3,8 @@
 - **Status:** Done
 - **Last checked:** 2026-11-25 against 0.4.5.
 - **Done:** The mobile console shipped in PR #69 with the leftovers in #70 and #71.
-- **Left:** `text-text-dim` is still used on text in `RuntimeCard`, `UserSearch` and `ContentArea` (first noted 2026-10-18).
-- **Next:** Fix the contrast in those three components.
+- **Left:** `text-text-dim` is still used on text in `RuntimeCard` and `PermissionRelayCard` (first noted 2026-10-18; `UserSearch` and `ContentArea` were deleted in #472).
+- **Next:** Fix the contrast in those two components.
 
 > **Origin:** Agreed Step 0 Contract (`AGORA/v1` thread `01M5637SW7MQY2J2HP8MM540HS`)
 > **Branch:** `feat/ui-redesign`
@@ -20,7 +20,7 @@
 
 Merged as PR #69 (with #67 blank-chat and theme fixes and #68 account theme sync) and deployed. Eryk confirmed on his Android phone: channel drawer with Back, agent strip and session sheet, full-screen thread with Back keeping the reading position, composer above the soft keyboard, theme shared across devices.
 
-Leftovers fixed (2026-10-18): #70 (codex) thread chips show the latest protocol state, the working dot updates live (AgentSessionUpdate event), one Back control in the phone/tablet panel header; #71 (gemini) readable text and 44px controls on settings, admin, moderation, setup and auth pages. Still open: text-text-dim on text in RuntimeCard, UserSearch and ContentArea; a role with no colour now defaults to the palette muted colour.
+Leftovers fixed (2026-10-18): #70 (codex) thread chips show the latest protocol state, the working dot updates live (AgentSessionUpdate event), one Back control in the phone/tablet panel header; #71 (gemini) readable text and 44px controls on settings, admin, moderation, setup and auth pages. Still open: text-text-dim on text in RuntimeCard and PermissionRelayCard (UserSearch and ContentArea were deleted in #472); a role with no colour now defaults to the palette muted colour.
 
 ## 1. Product Context & Design Principles
 
