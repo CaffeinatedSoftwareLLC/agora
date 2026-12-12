@@ -86,6 +86,10 @@ const wait = (socket: Socket, name: string, ms = 4000) => new Promise<any>((reso
     socket.once(name, d => { clearTimeout(t); resolve(d); });
 });
 const settle = (ms = 150) => new Promise(r => setTimeout(r, ms));
+/** Wait for what a socket event or the hub's database work leads to. The limit only guards against a hang. */
+const until = async (fn: () => boolean | Promise<boolean>, ms = 15_000) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return; await settle(25); } throw new Error('timed out'); };
+/** The hub's database work in flight (an ending's row, audit entry and notice) has finished. */
+const drained = async () => { await shellHub()?.drain(); };
 
 function browser(session: Session | null, ticket: string | null, o: { origin?: string | null; extra?: object; headers?: object } = {}): Socket {
     const socket = io(base, {
@@ -175,6 +179,7 @@ describe('the happy path', () => {
         expect(Buffer.from(await out).toString()).toBe('echo:ls\r');
         term.emit('shell:input', Buffer.from([0x03]));
         term.emit('shell:resize', { cols: 120, rows: 40 });
+        await until(() => host.resized.length > 0);
         await settle();
         expect(host.resized).toEqual([{ sessionId: host.opened[0].sessionId, cols: 120, rows: 40 }]);
 
@@ -191,6 +196,8 @@ describe('the happy path', () => {
         const exit = wait(term, 'shell:exit');
         term.emit('shell:close');
         expect(await exit).toEqual({ reason: 'closed_by_owner' });
+        await until(() => host.closed.length > 0);
+        await drained();
         await settle();
         expect(host.closed).toHaveLength(1);
         const closed = (await audits('box_terminal_close'))[0].changes;
@@ -217,7 +224,7 @@ describe('the happy path', () => {
         expect((await api.get('/agent-hosts/@me/runs/next?wait=0').set(hostAuth)).status).toBe(204);
         const exit = wait(term, 'shell:exit');
         term.emit('shell:close');
-        await exit; await settle();
+        await exit; await drained();
         // Closed: the wake that waited is claimed
         const claim = await api.get('/agent-hosts/@me/runs/next?wait=0').set(hostAuth);
         expect(claim.status, JSON.stringify(claim.body)).toBe(200);
@@ -340,7 +347,7 @@ describe('threat 1: someone other than the owner', () => {
         expect([r.status, r.body.error]).toEqual([409, 'box_needs_update']);
         const quietHost = await connectHost(quiet);
         quietHost.socket.disconnect();
-        await settle();
+        await until(() => !hubOf().hostConnected(quiet.id));
         expect((await ticketFor(quiet, ownerSession)).body.error).toBe('box_not_ready');
         await ctx.db.query(`UPDATE agent_boxes SET state = 'stopped' WHERE id = $1`, [quiet.id]);
         expect((await ticketFor(quiet, ownerSession)).body.error).toBe('box_not_running');
@@ -387,7 +394,7 @@ describe('threat 2: cross-site and non-browser handshakes', () => {
         const out = await api.post('/auth/logout').set('Cookie', s.cookie).set('X-CSRF-Token', s.csrf).set('Origin', origin);
         expect(out.status).toBeLessThan(300);
         await gone;
-        await settle(300);
+        await until(async () => (await sessionRows())[0].state === 'closed');
         expect((await sessionRows())[0]).toMatchObject({ state: 'closed' });
     });
 
@@ -447,14 +454,17 @@ describe('the box host\'s socket', () => {
         const seen: any[] = [];
         term.on('shell:side', m => seen.push(m));
         const bystander = await connectHost(await makeBox('other-side'));
-        hostA.socket.emit('shell:side', { sessionId, side: 'operator' });
-        await settle(150);
-        hostA.socket.emit('shell:side', { sessionId, side: 'agent' });
-        await settle(150);
-        hostA.socket.emit('shell:side', { sessionId, side: 'Operator' });
-        await settle(150);
-        hostA.socket.emit('shell:side', { sessionId, side: { evil: 1 } });
-        await settle(150);
+        // The hub passes at most one side event per 100 ms: each is seen by the browser before the next is sent 150 ms later,
+        // so the next reaches the hub at least that long after it, however slowly the events travel
+        const side = async (value: unknown, n: number) => {
+            hostA.socket.emit('shell:side', { sessionId, side: value });
+            await until(() => seen.length >= n);
+            await settle(150);
+        };
+        await side('operator', 1);
+        await side('agent', 2);
+        await side('Operator', 3);
+        await side({ evil: 1 }, 4);
         // Another box's relay, and a wrong session id, cannot speak for this terminal
         bystander.socket.emit('shell:side', { sessionId, side: 'operator' });
         hostA.socket.emit('shell:side', { sessionId: 'X'.repeat(26), side: 'operator' });
@@ -554,7 +564,9 @@ describe('limits and endings', () => {
     test('the browser disappearing ends the shell', async () => {
         const term = await openTerminal(box, ownerSession);
         term.disconnect();
-        await settle(300);
+        await until(() => host.closed.length > 0);
+        await until(async () => (await sessionRows())[0].state === 'closed');
+        await settle();
         expect(host.closed).toHaveLength(1);
         expect((await sessionRows())[0]).toMatchObject({ state: 'closed', close_reason: 'browser_gone' });
         expect((await notices())).toHaveLength(2);
@@ -565,7 +577,7 @@ describe('limits and endings', () => {
         const exit = wait(term, 'shell:exit');
         host.socket.disconnect();
         expect(await exit).toEqual({ reason: 'box_disconnected' });
-        await settle();
+        await drained();
         expect((await sessionRows())[0].close_reason).toBe('box_disconnected');
     });
 
@@ -585,7 +597,7 @@ describe('limits and endings', () => {
         for (const l of hub.live.values()) l.lastInputMs = Date.now() - 16 * 60_000;
         await hub.sweep();
         expect(await idle).toEqual({ reason: 'idle_timeout' });
-        await settle();
+        await drained();
 
         const b = await openTerminal(box, ownerSession);
         const max = wait(b, 'shell:exit');
@@ -603,7 +615,7 @@ describe('limits and endings', () => {
         const exit = wait(term, 'shell:exit');
         for (let i = 0; i < 8; i++) host.socket.emit('shell:output', { sessionId: host.opened[0].sessionId, data: Buffer.alloc(32 * 1024, 65) });
         expect(await exit).toEqual({ reason: 'output_flood' });
-        await settle();
+        await drained();
         expect((await audits('box_terminal_close'))[0].changes.reason).toBe('output_flood');
     });
 
@@ -660,11 +672,12 @@ describe('threat 4: the shell\'s bytes are not kept', () => {
             const out = wait(term, 'shell:output');
             term.emit('shell:input', `echo ${MARKER}\r`);
             expect(Buffer.from(await out).toString()).toContain(MARKER);
+            const printed = wait(term, 'shell:output');
             host.socket.emit('shell:output', { sessionId: host.opened[0].sessionId, data: Buffer.from(`printed ${MARKER}`) });
-            await settle();
+            await printed;
             const exit = wait(term, 'shell:exit');
             term.emit('shell:close');
-            await exit; await settle();
+            await exit; await drained();
         } finally {
             for (const s of [...spies, ...logs]) s.mockRestore();
         }
@@ -688,6 +701,7 @@ describe('threat 4: the shell\'s bytes are not kept', () => {
         const out = wait(term, 'shell:output');
         term.emit('shell:input', `x${MARKER}\r`);
         await out;
+        await until(() => heard.some(h => h.startsWith('Message') && h.includes('terminal')));
         await settle(200);
         expect(heard.join('\n')).not.toContain(MARKER);
         // The channel did hear that a terminal opened (a notice), and nothing but that
@@ -722,6 +736,8 @@ describe('review 1: a second socket with the host token cannot replace the real 
         expect(await refusal(intruder)).toBe('host_already_connected');
         // The owner's terminal is closed with its own reason and the shell told to stop
         expect(await exit).toEqual({ reason: 'host_changed' });
+        await until(() => host.closed.length > 0);
+        await drained();
         await settle(300);
         expect(host.socket.connected).toBe(true);
         expect(host.closed).toHaveLength(1);
@@ -738,6 +754,7 @@ describe('review 1: a second socket with the host token cannot replace the real 
             expect(await refusal(again)).toBe('host_already_connected');
         }
         await settle(200);
+        await drained();
         expect(await rows(`SELECT content FROM messages WHERE channel_id = $1 AND content LIKE '%second connection claimed%'`, [channelId])).toHaveLength(1);
         expect(await audits('box_host_conflict')).toHaveLength(1);
         // And the real host can still open a terminal afterwards
@@ -752,7 +769,7 @@ describe('review 1: a second socket with the host token cannot replace the real 
         const exit = wait(term, 'shell:exit');
         host.socket.disconnect();
         expect(await exit).toEqual({ reason: 'box_disconnected' });
-        await settle();
+        await drained();
         const fresh = await connectHost(box);
         expect(fresh.socket.connected).toBe(true);
         expect(await audits('box_host_conflict')).toHaveLength(0);
@@ -780,25 +797,35 @@ describe('review 1: a second socket with the host token cannot replace the real 
 describe('review 3: the widget\'s automatic replies are not owner activity', () => {
     test('periodic replies do not keep an idle terminal alive; real input does; both reach the shell', async () => {
         const hub = hubOf();
-        const term = await openTerminal(box, ownerSession);
-        const stale = () => { for (const l of hub.live.values()) l.lastInputMs = Date.now() - 16 * 60_000; };
-        stale();
-        term.emit('shell:reply', '\x1b[?1;2c');
-        term.emit('shell:reply', '\x1b[I');
-        await settle(200);
-        expect(host.input.map(b => b.toString())).toEqual(['\x1b[?1;2c', '\x1b[I']);
-        const idle = wait(term, 'shell:exit');
-        await hub.sweep();
-        expect(await idle).toEqual({ reason: 'idle_timeout' });
-        await settle();
+        // The hub's own sweep (every 5 s) must not run between the steps: once the terminal is made stale it would close it
+        // before the test listens for that, or before the input below arrives. This test runs the sweep itself.
+        const sweep = hub.sweep.bind(hub);
+        const timer = vi.spyOn(hub, 'sweep').mockResolvedValue(undefined);
+        try {
+            // A sweep the timer started before the stub may still be reading its first query; the terminal is not open yet,
+            // so once that query has returned such a sweep has nothing left that could close it
+            await until(async () => (await ctx.db.query(`SELECT 1 FROM pg_stat_activity WHERE state = 'active' AND query LIKE '%FROM box_shell_sessions WHERE state <> ''closed'' AND opened_at%' AND pid <> pg_backend_pid()`)).rowCount === 0);
+            await settle(50);
+            const term = await openTerminal(box, ownerSession);
+            const stale = () => { for (const l of hub.live.values()) l.lastInputMs = Date.now() - 16 * 60_000; };
+            stale();
+            term.emit('shell:reply', '\x1b[?1;2c');
+            term.emit('shell:reply', '\x1b[I');
+            await until(() => host.input.length >= 2);
+            expect(host.input.map(b => b.toString())).toEqual(['\x1b[?1;2c', '\x1b[I']);
+            const idle = wait(term, 'shell:exit');
+            await sweep();
+            expect(await idle).toEqual({ reason: 'idle_timeout' });
+            await settle();
 
-        const second = await openTerminal(box, ownerSession);
-        stale();
-        second.emit('shell:input', 'ls\r');
-        await settle(200);
-        await hub.sweep();
-        await settle(100);
-        expect((await sessionRows())[1].state).toBe('open');
+            const second = await openTerminal(box, ownerSession);
+            stale();
+            second.emit('shell:input', 'ls\r');
+            await until(() => host.input.some(b => b.toString() === 'ls\r'));
+            await sweep();
+            await settle(100);
+            expect((await sessionRows())[1].state).toBe('open');
+        } finally { timer.mockRestore(); }
     });
 
     test('replies obey the same size limit, and only the paired browser can send them', async () => {
@@ -952,7 +979,7 @@ describe('review 8: a browser that stops reading cannot make the hub queue witho
             host.socket.emit('shell:output', { sessionId: sid, data: chunk });
             if (i % 25 === 0) { await settle(15); closed = (await sessionRows())[0].state === 'closed'; }
         }
-        await settle(300);
+        await until(async () => (await sessionRows())[0].state === 'closed');
         expect((await sessionRows())[0]).toMatchObject({ state: 'closed', close_reason: 'browser_stalled' });
         raw.resume();
     }, 30_000);

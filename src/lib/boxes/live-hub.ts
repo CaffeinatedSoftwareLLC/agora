@@ -1170,13 +1170,16 @@ export class LiveHub {
             const owed = (await this.db.query(`SELECT id FROM agent_boxes WHERE id = ANY($1) AND owner_wipe_owed_at IS NOT NULL`, [boxIds])).rows;
             for (const r of owed) this.purgeBox(r.id.trim());
         }
-        const hostIds = [...this.hosts.values()].map(h => h.info.hostId);
-        if (hostIds.length) {
+        // Only the hosts that were connected when the read started are judged by it: one that registered while the read was in
+        // flight is not in its answer, and is checked at the next sweep
+        const known = [...this.hosts.values()];
+        if (known.length) {
             const rows = (await this.db.query(
                 `SELECT h.id, h.revoked_at, b.id AS box_id, b.generation, b.desired_state
-                 FROM agent_hosts h LEFT JOIN agent_boxes b ON b.id = h.box_id WHERE h.id = ANY($1)`, [hostIds])).rows;
+                 FROM agent_hosts h LEFT JOIN agent_boxes b ON b.id = h.box_id WHERE h.id = ANY($1)`, [known.map(h => h.info.hostId)])).rows;
             const byHost = new Map<string, any>(rows.map((r: any) => [r.id.trim(), r]));
-            for (const h of [...this.hosts.values()]) {
+            for (const h of known) {
+                if (this.hosts.get(h.info.boxId) !== h) continue;
                 const r = byHost.get(h.info.hostId);
                 if (!r || r.revoked_at || !r.box_id || Number(r.generation) !== h.info.generation || r.desired_state !== 'running') {
                     this.dropHost(h, 'host_changed');
