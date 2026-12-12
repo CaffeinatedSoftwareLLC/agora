@@ -62,9 +62,6 @@ export function proxyVars(source: NodeJS.ProcessEnv = process.env): NodeJS.Proce
  */
 export const CODEX_BOX_QUIET = BOX_ADAPTERS.codex.quiet.args;
 
-/** Claude Code's equivalent, as environment variables (box-adapters.ts). */
-export const CLAUDE_BOX_QUIET = BOX_ADAPTERS.claude.quiet.env;
-
 /** The pinned CLIs in the box image (box/Dockerfile links them here). */
 export const BOX_CLI = Object.fromEntries(BOX_ADAPTER_NAMES.map(a => [a, BOX_ADAPTERS[a].executable])) as { [A in BoxAdapterName]: string };
 export const BOX_MCP = '/opt/agora/agora-mcp/dist/index.js';

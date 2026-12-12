@@ -315,6 +315,22 @@ describe('app-server launch', () => {
             expect(launch.args).not.toContain('approval_policy="never"');
         } finally { await launch.cleanup(); }
     });
+    it('puts the shell filters, network, live search and Windows sandbox arguments after the approval policy, in that order', async () => {
+        await git(tmp.dir, ['init']);
+        await git(tmp.dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--allow-empty', '-m', 'fixture']);
+        const config = siwcConfig(tmp.dir);
+        await writeRecord(config.siwc.dir!, 'builder', record({ access_token: 'at_secret_value', agora_user_id: OWNER }));
+        const delivery = planClaim(); delivery.profile.allowedTools = ['write', 'network', 'web_search'];
+        const launch = await prepare(config, delivery);
+        try {
+            const mcp = launch.args.findIndex(a => a.startsWith('mcp_servers='));
+            expect(launch.args.slice(mcp - 3, mcp + 1)).toEqual(['-c', 'approval_policy="on-request"', '-c', launch.args[mcp]]);
+            expect(launch.args.slice(mcp + 1)).toEqual([
+                ...['AGORA_BOT_TOKEN', 'ACCESS_TOKEN', 'CODEX_API_KEY'].flatMap(n => ['-c', `shell_environment_policy.filters.${n}="exclude"`]),
+                '-c', 'sandbox_workspace_write.network_access=true', '-c', 'web_search="live"',
+                ...(process.platform === 'win32' ? ['-c', 'windows.sandbox="elevated"'] : [])]);
+        } finally { await launch.cleanup(); }
+    });
     it('refuses before launching when the plan is not connected or bound to someone else', async () => {
         const config = siwcConfig(tmp.dir);
         await expect(prepare(config, planClaim())).rejects.toMatchObject({ code: 'siwc_not_connected' });

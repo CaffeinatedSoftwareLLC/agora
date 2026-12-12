@@ -191,8 +191,6 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                 socket.data.botTokenId = parsed.tokenId;
                 socket.data.botTokenPurpose = tokenRow.rows[0].purpose ?? null;
                 (socket as any).userId = botId;
-                (socket as any).isBot = true;
-
 
                 return next();
             } catch {
@@ -258,8 +256,8 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
         if (socket.data.shell || socket.data.shellHost) { shellConnection(shell, socket); return; }
         if (socket.data.liveView || socket.data.livePreview || socket.data.liveHost) { liveConnection(live, socket); return; }
         // A live terminal's Channel (registered before anything is awaited: agora-mcp says hello the moment it connects)
-        if ((socket as any).isBot && socket.handshake.auth?.mode === 'channel') {
-            const botId = String((socket as any).userId).trim();
+        if (socket.data.isBot && socket.handshake.auth?.mode === 'channel') {
+            const botId = String(socket.data.userId).trim();
             // What this session's agora-mcp says, rate limited per socket: one hello per connection, and an ack per push
             const liveBucket = new Bucket(10, 40);
             socket.on('LiveHello', (d: { sessionId?: unknown }) => { if (liveBucket.take()) live.liveChannelUp(botId, d?.sessionId, socket.id); });
@@ -292,7 +290,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
         }
 
         // === BOT BRANCH — early return, skip human hydration ===
-        if ((socket as any).isBot) {
+        if (socket.data.isBot) {
             try {
                 // Join user:{id} room (for MessageMention delivery)
                 socket.join(`user:${userId.trim()}`);
@@ -310,7 +308,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     socket.join(`channel:${row.channel_id.trim()}`);
                 }
 
-                const channelIds: string[] = channels.rows.map((r: any) => r.channel_id.trim());
+                const channelIds: string[] = channels.rows.map(r => r.channel_id.trim());
 
                 // Emit simplified BotReady (not human Ready)
                 socket.emit('BotReady', {
@@ -401,7 +399,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
             return;  // CRITICAL: skip human hydration below
         }
 
-        // === HUMAN PATH — existing code unchanged ===
+        // === HUMAN PATH ===
         try {
             // Join user-specific room for targeted events (e.g. ServerJoin)
             socket.join(`user:${userId.trim()}`);
@@ -428,7 +426,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                 [userId]
             );
 
-            const serverIds = serversResult.rows.map((s: any) => s.id);
+            const serverIds = serversResult.rows.map(s => s.id);
 
             // Fetch server channels
             let channels: any[] = [];
@@ -468,14 +466,10 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
             }
 
             // Join only authorized channel rooms
-            const channelRoomIds = channels.map((c: any) => c.id.trim());
+            const channelRoomIds = channels.map(c => c.id.trim());
             for (const ch of channels) {
                 socket.join(`channel:${ch.id.trim()}`);
             }
-
-            // Store channel rooms on socket for disconnect cleanup
-            (socket as any).channelRooms = channelRoomIds;
-            (socket as any).trimmedUserId = userId.trim();
 
             // Filter online users to only those in shared servers
             const onlineUserIds = Array.from(onlineUsers.keys()).filter(
@@ -488,12 +482,12 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     id: user.id.trim(),
                     username: user.username,
                 },
-                servers: serversResult.rows.map((s: any) => ({
+                servers: serversResult.rows.map(s => ({
                     id: s.id.trim(),
                     name: s.name,
                     ownerId: s.owner_id.trim(),
                 })),
-                channels: channels.map((c: any) => ({
+                channels: channels.map(c => ({
                     id: c.id.trim(),
                     name: c.name,
                     channelType: c.channel_type,
@@ -502,7 +496,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     maxBotHops: hopLimitOf(c.max_bot_hops),
                     maxThreadBotHops: hopLimitOf(c.max_thread_bot_hops),
                 })),
-                unreads: unreadResult.rows.filter((r: any) => channelRoomIds.includes(r.channel_id.trim())).map((r: any) => ({
+                unreads: unreadResult.rows.filter(r => channelRoomIds.includes(r.channel_id.trim())).map(r => ({
                     channelId: r.channel_id.trim(),
                     lastReadId: r.last_read_id ? r.last_read_id.trim() : null,
                     mentionCount: r.mention_count,
@@ -551,9 +545,8 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                         if (sockets.size === 0) {
                             onlineUsers.delete(trimmedUserId);
                             // Broadcast PresenceUpdate 'offline' once across all their channel rooms
-                            const rooms = (socket as any).channelRooms as string[] | undefined;
-                            if (rooms?.length) {
-                                socket.to(rooms.map(roomId => `channel:${roomId}`)).emit('PresenceUpdate', {
+                            if (channelRoomIds.length) {
+                                socket.to(channelRoomIds.map(roomId => `channel:${roomId}`)).emit('PresenceUpdate', {
                                     userId: trimmedUserId,
                                     status: 'offline',
                                 });

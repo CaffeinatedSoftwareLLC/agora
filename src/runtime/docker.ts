@@ -79,7 +79,7 @@ export function isGatewayName(name: string, wanted: string): boolean {
 }
 
 /** The parts of a network inspect the preflight checks. */
-export interface SandboxNetworkInfo {
+interface SandboxNetworkInfo {
     Internal?: boolean;
     Driver?: string;
     EnableIPv6?: boolean;
