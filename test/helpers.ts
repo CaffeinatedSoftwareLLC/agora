@@ -92,8 +92,21 @@ export async function joinViaInvite(
 }
 
 // ─── Database cleanup for test isolation ───
+// TRUNCATE needs an exclusive lock on every table; work left over from the previous test (a presence
+// or session update still in flight) can lock the same tables in the other order. Postgres then
+// aborts one side with a deadlock (40P01); retry the TRUNCATE instead of failing the next test.
+async function truncateRetrying(db: any, sql: string) {
+    for (let attempt = 1; ; attempt++) {
+        try { await db.query(sql); return; }
+        catch (err: any) {
+            if (err?.code !== '40P01' || attempt >= 5) throw err;
+            await new Promise(r => setTimeout(r, 50 * attempt));
+        }
+    }
+}
+
 export async function cleanDatabase(db: any) {
-    await db.query('TRUNCATE users, user_passkeys, servers, roles, channels, server_invites, sessions, messages, message_reactions, message_mentions, channel_unreads, instance_config, audit_log, instance_settings, files, bot_tokens, bot_channel_access, bot_read_cursors, bot_thread_cursors, ai_provider_config, ai_capability_routes, ai_providers, ai_usage_events, ai_decision_settings, ai_voice_settings, file_tag_definitions, file_tags, file_tag_jobs, permission_relays, agent_tool_requests, agent_runs, agent_inbox, agent_batches, agent_session_threads, agent_sessions, agent_profiles, agent_hosts, exec_run_tokens, exec_runs, ai_dispatch_log, member_roles, channel_role_overrides, channel_member_overrides CASCADE');
+    await truncateRetrying(db, 'TRUNCATE users, user_passkeys, servers, roles, channels, server_invites, sessions, messages, message_reactions, message_mentions, channel_unreads, instance_config, audit_log, instance_settings, files, bot_tokens, bot_channel_access, bot_read_cursors, bot_thread_cursors, ai_provider_config, ai_capability_routes, ai_providers, ai_usage_events, ai_decision_settings, ai_voice_settings, file_tag_definitions, file_tags, file_tag_jobs, permission_relays, agent_tool_requests, agent_runs, agent_inbox, agent_batches, agent_session_threads, agent_sessions, agent_profiles, agent_hosts, exec_run_tokens, exec_runs, ai_dispatch_log, member_roles, channel_role_overrides, channel_member_overrides CASCADE');
     // Re-seed instance_config so existing tests see an initialized instance
     await db.query(
         `INSERT INTO instance_config (key, value) VALUES
