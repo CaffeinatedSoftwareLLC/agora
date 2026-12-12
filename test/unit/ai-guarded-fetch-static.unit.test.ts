@@ -17,8 +17,10 @@ function sourceFiles(dir: string): string[] {
 const FORBIDDEN: Array<[string, RegExp]> = [
     ['bare fetch(', /(?<![\w.$])fetch\s*\(/],
     ['globalThis.fetch', /globalThis\s*\.\s*fetch/],
-    ['undici import', /from\s+['"](?:node:)?undici['"]|require\(\s*['"](?:node:)?undici['"]\s*\)|import\(\s*['"](?:node:)?undici['"]\s*\)/],
-    ['http(s).request', /\bhttps?\s*\.\s*request\s*\(|from\s+['"](?:node:)?https?['"]/],
+    ['http(s).request/get', /\bhttps?2?\s*\.\s*(?:request|get)\s*\(/],
+    // Any module that opens a connection, by import, require or dynamic import
+    ['networking module', new RegExp(String.raw`(?:from\s+|require\(\s*|import\(\s*)['"](?:node:)?(?:https?2?|net|tls|dgram|undici|node-fetch|axios|got|ws)['"]`)],
+    ['WebSocket', /\bnew\s+WebSocket\s*\(/],
 ];
 
 describe('src/ai makes requests only through guarded-fetch', () => {
