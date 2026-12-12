@@ -17,10 +17,10 @@ const NO_RLS_ALLOWLIST = new Set([
     'ai_provider_config', 'ai_providers', 'ai_usage_events', 'ai_voice_settings', 'audit_log',
     'bot_channel_access', 'bot_read_cursors', 'bot_thread_cursors', 'bot_tokens',
     'channel_member_overrides', 'channel_members', 'channel_role_overrides', 'channel_unreads',
-    'dm_pairs', 'emojis', 'exec_run_tokens', 'exec_runs',
-    'instance_config', 'instance_settings', 'member_roles', 'message_attachments',
-    'message_mentions', 'message_reactions', 'messages', 'relationships', 'roles',
-    'schema_migrations', 'server_bans', 'servers', 'sessions', 'users',
+    'exec_run_tokens', 'exec_runs',
+    'instance_config', 'instance_settings', 'member_roles',
+    'message_mentions', 'messages', 'roles',
+    'servers', 'users',
 ]);
 
 describe('SECURITY DEFINER hardening', () => {
