@@ -15,7 +15,7 @@
 #   2. backs up with the new release's backup.sh and that image, reading the old stack;
 #   3. moves the old release's files to .releases/<old version>-<time>/ and puts the new one in
 #      their place (so nothing of either release is left in the other);
-#   4. adds the settings the new release needs (AGORA_EDGE_SECRET, REDIS_PASSWORD, AGORA_BOX_VERSION), builds it;
+#   4. adds the settings the new release needs (AGORA_EDGE_SECRET, REDIS_PASSWORD, RUNTIME_DB_PASSWORD, AGORA_BOX_VERSION), builds it;
 #   5. lets code runs in progress finish, recreates the sandbox network when the new release
 #      declares other settings for it (lib/sandbox-net.sh), and starts the new release.
 #      boxd then rebuilds boxes on an older image one at a time.
@@ -300,6 +300,9 @@ step upgrade.config 'Adding settings this release needs'
 # Redis had no password before; the compose file refuses to start without one. Compose recreates
 # redis with it and every service reconnects (the append-only data in its volume is kept)
 [ -n "$(env_get "$ENV" REDIS_PASSWORD)" ] || { env_set "$ENV" REDIS_PASSWORD "$(hex64)"; ok 'generated REDIS_PASSWORD'; }
+# Services log in to Postgres as agora_runtime from this release on; migrate creates the role
+# with this password when it runs, before any service starts
+[ -n "$(env_get "$ENV" RUNTIME_DB_PASSWORD)" ] || { env_set "$ENV" RUNTIME_DB_PASSWORD "$(hex64)"; ok 'generated RUNTIME_DB_PASSWORD'; }
 env_set "$ENV" AGORA_BOX_VERSION "$(box_version "$DIR")"
 [ -n "$(env_get "$ENV" AGORA_TELEMETRY)" ] || env_set "$ENV" AGORA_TELEMETRY off
 [ -n "$(env_get "$ENV" DOCKER_GID)" ] || { g=$(getent group docker | cut -d: -f3 || true); [ -z "$g" ] || env_set "$ENV" DOCKER_GID "$g"; }
