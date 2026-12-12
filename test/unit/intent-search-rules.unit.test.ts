@@ -15,6 +15,8 @@ describe('keyword rule for explicit web search requests', () => {
         ['please search for X', 'X'],
         ['Can you search the web for X?', 'X?'],
         ['could you look up X', 'X'],
+        ['look up when the next launch is', 'when the next launch is'],
+        ['look up if the museum is open today', 'if the museum is open today'],
         ['please can you google X', 'X'],
         ['SEARCH FOR X', 'X'],
         ['search for in-memory database', 'in-memory database'],

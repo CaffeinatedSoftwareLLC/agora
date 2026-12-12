@@ -30,8 +30,8 @@ const SEARCH_LEAD = /^(?:(?:please|pls|can you|could you|would you|will you)[\s,
 // The trigger words, which must open the message. Group 1 is set for "look up", group 2 for "google";
 // "search for", "search the web for" and "web search" are explicit and need no exclusions.
 const SEARCH_TRIGGER = /^(?:search\s+(?:(?:the\s+)?(?:web|internet)\s+|online\s+)?for|(?:web|internet|online)\s+search(?:\s+for)?|(look\s+up)|(google))[:,]?\s+(?=\S)/i;
-// "look up at the sky": only "look up" is ambiguous with these small words
-const LOOK_UP_NOT_A_REQUEST = /^(?:at|to|toward|towards|from|in|into|and|when|if|while|up|over|through)\b/i;
+// "look up at the sky": only "look up" is ambiguous with these small words ("look up when X opens" is a request)
+const LOOK_UP_NOT_A_REQUEST = /^(?:at|to|toward|towards|from|in|into|and|up|over|through)\b/i;
 // "google is down": only "google" is ambiguous with these verbs
 const GOOGLE_NOT_A_REQUEST = /^(?:is|was|are|were|has|have|had|does|did|do|will|would|can|could|should|isn't|wasn't|doesn't|didn't|won't|can't)\b/i;
 // Agora has its own message and file search: a request to search inside Agora stays chat
