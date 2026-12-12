@@ -11,6 +11,8 @@ export default defineConfig({
         testTimeout: 120000,
         hookTimeout: 60000,
         globalSetup: ['test/global-setup.ts'],
+        // The gateway's provider calls go through src/lib/guarded-fetch.ts; route them to the tests' stubbed fetch
+        setupFiles: ['test/setup-guarded-fetch.ts'],
         fileParallelism: false,
         include: ['test/sandbox/**/*.test.ts'],
     },
