@@ -9,16 +9,16 @@ import type { RunLimits } from './limits';
  * token). Nothing from a run request can add flags, mounts, env, or capabilities.
  */
 
-export const SANDBOX_UID = 65532;
-export const STD_DIR = '/opt/agora-std';
-export const SCRATCH_DIR = '/scratch';
+const SANDBOX_UID = 65532;
+const STD_DIR = '/opt/agora-std';
+const SCRATCH_DIR = '/scratch';
 
 /** Code travels in env vars (no bind mounts, no stdin attach): base64 chunks under Linux's 128 KiB per-string limit. */
-export const CODE_CHUNK_BYTES = 90_000;
-export const MAX_CODE_CHUNKS = 4;
+const CODE_CHUNK_BYTES = 90_000;
+const MAX_CODE_CHUNKS = 4;
 export const MAX_CODE_BYTES = CODE_CHUNK_BYTES * MAX_CODE_CHUNKS;
 
-export interface ContainerSpecInput {
+interface ContainerSpecInput {
     runId: string;
     serverId: string;
     image: string;
@@ -88,7 +88,7 @@ export function capHostPort(capUrl: string): string {
     return `${url.hostname}:${port}`;
 }
 
-export function denoArgs(input: Pick<ContainerSpecInput, 'capUrl' | 'limits'>): string[] {
+function denoArgs(input: Pick<ContainerSpecInput, 'capUrl' | 'limits'>): string[] {
     const envNames = ['AGORA_CAP_URL', 'AGORA_RUN_TOKEN', ...Array.from({ length: MAX_CODE_CHUNKS }, (_, i) => `AGORA_CODE_${i}`)];
     // V8 heap below the cgroup limit so OOM surfaces as a catchable error, not SIGKILL
     const heapMb = Math.max(64, Math.floor(input.limits.memoryMb * 0.75));

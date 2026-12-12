@@ -8,7 +8,7 @@ import type { RunLimits } from './limits';
  * `needs_approval` to `auto_run` for bots with `auto` access — never loosen limits.
  */
 
-export type GateDecision = 'auto_run' | 'needs_approval' | 'deny';
+type GateDecision = 'auto_run' | 'needs_approval' | 'deny';
 
 export interface DecisionRequest {
     runId: string;
@@ -37,7 +37,7 @@ export interface Decider {
     decideExecution(req: DecisionRequest): Promise<Decision>;
 }
 
-export const MAX_CODE_BYTES_DEFAULT = 64 * 1024;
+const MAX_CODE_BYTES_DEFAULT = 64 * 1024;
 export const MAX_QUEUED_PER_SERVER = 20;
 
 export class RulesDecider implements Decider {

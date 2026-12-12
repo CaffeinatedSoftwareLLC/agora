@@ -32,7 +32,7 @@ export interface BoxProxyOptions {
 }
 
 export type BodyCheck = { ok: true } | { ok: false; error: string };
-export type BoxRoute =
+type BoxRoute =
     | { allowed: true; validate?: (body: unknown) => BodyCheck; queryName?: string }
     | { allowed: false; reason: string };
 
