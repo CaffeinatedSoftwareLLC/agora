@@ -104,6 +104,19 @@ running_services() {
 # psql in the install's postgres container over the local socket (no password), script on stdin
 pg_psql_stdin() { compose_in "$DIR" exec -T postgres psql -U accord -d postgres -v ON_ERROR_STOP=1 -q -f -; }
 
+# ensure_db_roles: the two roles a dump grants rights to, created without login when the cluster
+# lacks them (a fresh cluster, or one that never ran this release). Roles live in the cluster, not
+# in the dump, and psql runs the dump with ON_ERROR_STOP, so a GRANT to a missing role would stop
+# the restore. migrate gives agora_runtime its password and LOGIN afterwards (src/db/runtime-role.ts).
+ensure_db_roles() {
+    printf '%s\n' \
+        "DO \$\$ BEGIN" \
+        "  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN CREATE ROLE app_user NOLOGIN; END IF;" \
+        "  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'agora_runtime') THEN CREATE ROLE agora_runtime NOLOGIN BYPASSRLS; END IF;" \
+        "END \$\$;" \
+        | pg_psql_stdin >/dev/null
+}
+
 # db_has_boxes: the database has the agent box tables (installs from before them don't)
 db_has_boxes() {
     local r
