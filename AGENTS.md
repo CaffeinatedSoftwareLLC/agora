@@ -120,6 +120,13 @@ A boxed agent can run its normal interactive CLI in a terminal Agora owns, mirro
 - Agora's own stack talks plain http on private Docker networks (`http://api:3000`, the box edge at `http://edge:8080`): never refuse plain http outright; warn about it where an address is user-set.
 - A change to a parser, a filter or a hook needs one test through the real boundary (a listening socket, a real shell), not only `inject` or a direct function call.
 - The tool-surface snapshot in `agora-mcp/test/` (`__snapshots__/tool-surface.test.ts.snap`) must not change unless the change to what agents see is intended.
+- Every outbound request to an address an admin or user can set (AI providers, decision models, search) goes through `guardedFetch` in `src/lib/guarded-fetch.ts`: it resolves once, refuses private addresses unless the instance allows them, and connects only to the checked address. `test/unit/ai-guarded-fetch-static.unit.test.ts` fails on any other way to open a connection under `src/ai`. Tests that stub `fetch` rely on `test/setup-guarded-fetch.ts`; every root vitest config must register it (`test/unit/vitest-configs.unit.test.ts`).
+- Only the validating Docker proxy holds the Docker socket (`src/runtime/docker-proxy.ts`, runner mode, and `src/runtime/docker-box-policy.ts`, box mode; `test/unit/docker-socket-holders.unit.test.ts`). A create body must match exactly what the runner or boxd sends; when the runner or `src/boxes/boxd/spec.ts` sends a new field, change the proxy's allowlist in the same change. The proxy forwards the body it parsed, never the bytes it received (Docker merges duplicate JSON keys and ignores key case).
+- A new column sealed with `AGORA_ENCRYPTION_KEY` goes into `OTHER_SEALED_COLUMNS` in `src/lib/storage-maintenance.ts`, or key rotation breaks it (`test/integration/key-rotation-coverage.integration.test.ts` checks the schema).
+- A `SECURITY DEFINER` function sets `search_path = pg_catalog, public, pg_temp`, qualifies its tables and revokes `EXECUTE` from `PUBLIC`; a new table that `app_user` can reach has row-level security or an entry, with its reason, in the allowlist of `test/integration/security-definer.integration.test.ts`.
+- GitHub workflows pin every action to a commit SHA and give write tokens only to the job that needs them (`test/unit/workflow-pinning.unit.test.ts`).
+- Snapshots that prove a refactor changed nothing: `test/fixtures/route-table.txt` (every route; `test/integration/route-table.integration.test.ts`) and `agora-host/test/launch-args.test.ts` (the exact arguments each agent CLI gets). Update them only when the change is intended, and say so in the PR.
+- Where Agora uses cryptography, and what post-quantum would change: `docs/cryptography.md`.
 
 ### nginx Route Proxying
 
@@ -167,9 +174,7 @@ CI is the last check, not the place to find bugs. A push with a known failure co
 
 React 19 + Vite 7 + Tailwind v4 + Zustand for state. Vite dev server proxies `/api` to backend at `localhost:3000`.
 
-Structure: `agora-ui/src/features/{auth,admin,setup,shell,servers,messages,live,moderation,settings}/` with shared components in `components/ui/`. API client at `lib/api.ts`. Type contracts at `lib/contracts/`.
-
-Current state: Auth flow, admin dashboard, instance setup, chat UI, threads, roles/permissions, bot management, AI assistant config, and file sharing are all implemented.
+Structure: one folder per feature under `agora-ui/src/features/` (agents, boxes, canvas, messages, settings, tasks and others), shared components in `components/ui/`. API client at `lib/api.ts` (re-exports `lib/apiClient.ts` and `lib/apiAi.ts`). Type contracts at `lib/contracts/`. Large components are split by topic with the old file re-exporting the parts, so import paths stay stable.
 
 ## Race Condition Patterns
 
