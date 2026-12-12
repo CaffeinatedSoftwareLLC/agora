@@ -83,7 +83,7 @@ function sessionsOf(all: AgentSession[], botId: string | null, name: string): Ag
 }
 
 /** What an agent is doing now, or why it is not, from what is known about where it runs. */
-export function agentState(row: Pick<AgentRow, 'kind' | 'bot' | 'profile' | 'host' | 'box' | 'model' | 'sessions'>, now = Date.now()): AgentState {
+function agentState(row: Pick<AgentRow, 'kind' | 'bot' | 'profile' | 'host' | 'box' | 'model' | 'sessions'>, now = Date.now()): AgentState {
   const { kind, bot, host, box, model, sessions } = row;
   if (bot?.pausedAt) {
     return { tone: 'stopped', label: 'Paused', why: bot.pausedReason ? `Paused by an admin: ${bot.pausedReason}` : 'Paused by an admin. It is read-only until resumed.' };

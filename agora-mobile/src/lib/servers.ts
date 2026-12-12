@@ -28,6 +28,11 @@ export interface SavedServer {
     name: string;
 }
 
+/** The name shown for a server: the given name, trimmed and capped at 80 characters, or the host when it is empty. */
+export function serverName(name: string, origin: string): string {
+    return name.trim().slice(0, 80) || new URL(origin).host;
+}
+
 /** Parse the stored list, dropping anything that is not a valid saved server. */
 export function parseServers(raw: string | null): SavedServer[] {
     if (!raw) return [];
@@ -45,7 +50,7 @@ export function parseServers(raw: string | null): SavedServer[] {
         const { origin, name } = entry as Record<string, unknown>;
         if (typeof origin !== 'string' || normalizeOrigin(origin) !== origin || seen.has(origin)) continue;
         seen.add(origin);
-        servers.push({ origin, name: typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : new URL(origin).host });
+        servers.push({ origin, name: serverName(typeof name === 'string' ? name : '', origin) });
     }
     return servers;
 }
@@ -65,7 +70,7 @@ export class ServerStore {
     async add(server: SavedServer): Promise<SavedServer[]> {
         if (normalizeOrigin(server.origin) !== server.origin) throw new Error('invalid_origin');
         const servers = (await this.list()).filter((s) => s.origin !== server.origin);
-        servers.push({ origin: server.origin, name: server.name.trim().slice(0, 80) || new URL(server.origin).host });
+        servers.push({ origin: server.origin, name: serverName(server.name, server.origin) });
         await this.save(servers);
         return servers;
     }

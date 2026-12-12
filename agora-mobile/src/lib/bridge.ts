@@ -32,11 +32,11 @@ export interface BridgeDeps {
 }
 
 /** 32 random bytes, base64url, no padding (section 8). */
-export const HANDLE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const HANDLE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export class BridgeError extends Error {}
 
-export function relayOrigin(relayUrl: string): string {
+function relayOrigin(relayUrl: string): string {
     const origin = normalizeOrigin(relayUrl);
     if (!origin) throw new BridgeError('relay_url_invalid');
     return origin;

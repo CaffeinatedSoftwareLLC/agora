@@ -7,11 +7,11 @@ import { boxUpgradeTarget, type Box, type BoxAdapter, type BoxAuth, type BoxLogi
  */
 
 /** An allowlist entry: an exact host name or `*.suffix`; never an IP, never a bare `*` (DOMAIN_ENTRY). */
-export const DOMAIN_ENTRY = /^(\*\.)?(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+const DOMAIN_ENTRY = /^(\*\.)?(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
 /** Same rule as an agent profile name: the bot and /start name. */
 export const BOX_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /** owner/repo on github.com (box_repos checks). */
-export const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** Resource limits the box row accepts (migration 080). */
 export const LIMITS = {
@@ -35,7 +35,7 @@ export function domainProblem(raw: string, existing: readonly string[]): string 
   return null;
 }
 
-export function normalizeRepo(raw: string): string {
+function normalizeRepo(raw: string): string {
   return raw.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '').replace(/\/$/, '');
 }
 
@@ -98,7 +98,7 @@ export const adapterLive = (adapter: string) => BOX_ADAPTER_OPTIONS.find(o => o.
 export const adapterLogin = (adapter: string) => BOX_ADAPTER_OPTIONS.find(o => o.value === adapter)?.login;
 
 /** A model ID as the server and agora-host accept it (src/lib/boxes/service.ts MODEL_PATTERN). */
-export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 
 /** Why a box's model ID can't be used, or null when it can. */
 export function modelProblem(model: string): string | null {
@@ -210,17 +210,6 @@ export function loginStatusText(login: BoxLogin | null, adapter: Box['adapter'])
       : `Login failed${login.error ? `: ${login.error}` : '.'}`;
     case 'expired': return 'The login expired. Start again.';
     case 'cancelled': return 'Login cancelled.';
-  }
-}
-
-/** Only http(s) links are shown as links; anything else is shown as text. */
-export function safeUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  try {
-    const u = new URL(url);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString() : null;
-  } catch {
-    return null;
   }
 }
 

@@ -8,7 +8,7 @@ import { ApiError } from '../../../lib/api';
 
 export type LiveState = 'starting' | 'idle' | 'working' | 'waiting' | 'restarting' | 'stopped';
 
-export const LIVE_STATE_LABEL: Record<LiveState, string> = {
+const LIVE_STATE_LABEL: Record<LiveState, string> = {
   starting: 'Starting',
   idle: 'Idle',
   working: 'Working',
