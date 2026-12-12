@@ -60,7 +60,7 @@ export async function postBotMessage(db: Pool, input: {
                  RETURNING id, filename, mime_type, content_type, size_bytes, width, height`,
                 [messageId, input.fileIds, authorId]
             );
-            attachments = bound.rows.map((f: any) => ({
+            attachments = bound.rows.map(f => ({
                 id: f.id.trim(), name: f.filename, mime: f.mime_type || f.content_type,
                 size: f.size_bytes, width: f.width, height: f.height, url: `/files/${f.id.trim()}`,
             }));
