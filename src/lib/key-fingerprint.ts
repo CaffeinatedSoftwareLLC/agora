@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { decryptString } from './encryption';
+import type { Queryable } from './db-types';
 
 /**
  * Startup guard against a changed AGORA_ENCRYPTION_KEY.
@@ -14,10 +15,6 @@ import { decryptString } from './encryption';
 
 const CONFIG_KEY = 'encryption_key_fingerprint';
 const LABEL = 'agora:encryption-key-fingerprint:v1';
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export class EncryptionKeyMismatchError extends Error {
     constructor(detail: string) {

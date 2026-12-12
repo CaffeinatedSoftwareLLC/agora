@@ -1,15 +1,12 @@
 import type { FastifyRequest } from 'fastify';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 
 /**
  * Audit trail for server AI settings (providers, capability routes, the assistant).
  * These control spending, so every write records who made it, from which client,
  * and what changed. Key material is never recorded, only "replaced"/"removed".
  */
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export type AiAuditAction =
     | 'ai_provider_create' | 'ai_provider_update' | 'ai_provider_delete'

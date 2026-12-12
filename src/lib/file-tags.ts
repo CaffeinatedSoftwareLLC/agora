@@ -1,15 +1,12 @@
 import { generateUlid } from '../utils/ulid';
 import type { TagQuestionSource } from '../ai/decision-questions';
+import type { Queryable } from './db-types';
 
 /**
  * The tag vocabulary of a server (docs/planning/jev-wbs.md, C.1). A decision model
  * cannot write text, so it cannot invent tags: it answers one yes/no question per
  * tag in this list. Admins edit the list and each tag's criteria in AI settings.
  */
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
-}
 
 /** Jev's limit on options per call, and a sane bound on cost per file. */
 export const MAX_TAGS_PER_SERVER = 255;

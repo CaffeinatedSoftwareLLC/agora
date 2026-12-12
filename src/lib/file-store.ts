@@ -1,6 +1,7 @@
 import path from 'path';
 import type { Pool } from 'pg';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 import { storage, BUCKET_NAME } from './storage';
 import { BLOB_LEAF } from './storage-maintenance';
 import { encryptFile } from './encryption';
@@ -14,10 +15,6 @@ import { config } from '../config';
  * so both go through the same limits: size, extension allowlist, magic bytes, EXIF
  * stripping, storage quota. Callers do their own authorization first.
  */
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export interface StoredFile {
     id: string;

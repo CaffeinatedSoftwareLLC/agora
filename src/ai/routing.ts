@@ -5,11 +5,10 @@ import { generateUlid } from '../utils/ulid';
 import { config } from '../config';
 import { loadAgentBudget } from './model-agent-budget';
 import { costMicros } from '../lib/model-prices';
+import type { Queryable } from '../lib/db-types';
 
-/** Anything with pg's `query` (Pool or PoolClient). */
-export interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
-}
+/** Anything with pg's `query` (Pool or PoolClient); defined in lib/db-types, re-exported for the callers here. */
+export type { Queryable };
 
 export interface RouteRow {
     server_id: string;
