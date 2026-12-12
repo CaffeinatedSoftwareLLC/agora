@@ -52,13 +52,13 @@ export type FileImageOutcome =
     | { ok: false; status: number; error: string };
 
 export const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-export const IMAGE_MAX_SIDE = 1568;
+const IMAGE_MAX_SIDE = 1568;
 /** 3.5 MB of base64 is this many bytes of image. */
-export const IMAGE_MAX_BYTES = Math.floor((3.5 * 1024 * 1024 * 3) / 4);
+const IMAGE_MAX_BYTES = Math.floor((3.5 * 1024 * 1024 * 3) / 4);
 /** Refuse to decode a stored file bigger than this. */
 export const IMAGE_MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 /** Refuse to decode images with more pixels than this (decompression bombs): checked from the header, before decoding. */
-export const IMAGE_MAX_INPUT_PIXELS = 40_000_000;
+const IMAGE_MAX_INPUT_PIXELS = 40_000_000;
 const MIN_SIDE = 256;
 
 export async function readFileImage(deps: FileImageDeps, input: FileImageInput): Promise<FileImageOutcome> {

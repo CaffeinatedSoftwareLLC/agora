@@ -5,6 +5,7 @@ import { denyApprovalCards } from './run-cards';
 import { removeArtifactVersion } from './artifacts';
 import { decryptString } from './encryption';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 
 /**
  * Self-service account deletion (docs/account-deletion.md).
@@ -20,7 +21,7 @@ export type DeletedAccountMessages = 'anonymize' | 'remove';
 export const DELETED_ACCOUNT_MESSAGES_KEY = 'accounts.deleted_account_messages';
 
 /** The instance's setting; anything unreadable means the default, anonymize. */
-export async function deletedAccountMessages(db: any): Promise<DeletedAccountMessages> {
+export async function deletedAccountMessages(db: Queryable): Promise<DeletedAccountMessages> {
     const row = await db.query('SELECT value FROM instance_settings WHERE key = $1', [DELETED_ACCOUNT_MESSAGES_KEY]);
     return row.rows[0]?.value === 'remove' ? 'remove' : 'anonymize';
 }
@@ -36,7 +37,7 @@ export interface DeletionBlockers {
  * What stops this account from being deleted now. With `lock`, the admin rows are locked
  * until the transaction ends, so two admins deleting themselves at once can't both pass.
  */
-export async function deletionBlockers(db: any, userId: string, lock = false): Promise<DeletionBlockers> {
+export async function deletionBlockers(db: Queryable, userId: string, lock = false): Promise<DeletionBlockers> {
     const servers = await db.query('SELECT id, name FROM servers WHERE owner_id = $1 ORDER BY name, id', [userId]);
     const admins = await db.query(
         `SELECT id FROM users WHERE is_instance_admin AND NOT bot AND account_status = 'active'
@@ -77,7 +78,7 @@ const PAUSE_REASON = 'Owner deleted their account';
  * own rows (bot tokens, agent invites, other people's thread parents). Every statement is
  * scoped to `userId` or to the bots it owns.
  */
-export async function deleteAccount(db: any, userId: string, messages: DeletedAccountMessages): Promise<DeletionResult> {
+export async function deleteAccount(db: Queryable, userId: string, messages: DeletedAccountMessages): Promise<DeletionResult> {
     return asService(db, async () => {
         const result: DeletionResult = { messages, messagesRemoved: 0, filesRemoved: 0, botsPaused: 0, events: [], blobKeys: [], relayHandles: [], relayHandlesUnreadable: 0 };
 
@@ -172,7 +173,7 @@ export async function deleteAccount(db: any, userId: string, messages: DeletedAc
 }
 
 /** The `remove` policy: soft-delete the person's messages and files, as their own delete would. */
-async function removeMessages(db: any, userId: string, result: DeletionResult): Promise<void> {
+async function removeMessages(db: Queryable, userId: string, result: DeletionResult): Promise<void> {
     const removed = await db.query(
         `UPDATE messages SET content = NULL, deleted_at = NOW(), protocol = NULL, author_could_direct = false
          WHERE author_id = $1 AND deleted_at IS NULL

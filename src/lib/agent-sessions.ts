@@ -7,6 +7,7 @@ import { noticeStandby } from './terminal-sessions';
 import { stampAuthority } from './direct-agents';
 import { displayName } from './message-envelope';
 import { mentionTokens } from '../routes/shared';
+import type { Queryable } from './db-types';
 
 /**
  * Agent sessions: which posts wake which agent (docs/planning/agent-sessions-wbs.md,
@@ -152,7 +153,7 @@ interface RouteContext {
  * role back. Errors roll back to the savepoint and propagate: a wake that can't be recorded
  * must not commit silently.
  */
-export async function asService<T>(client: any, fn: () => Promise<T>): Promise<T> {
+export async function asService<T>(client: Queryable, fn: () => Promise<T>): Promise<T> {
     const role = (await client.query('SELECT current_user AS role')).rows[0].role as string;
     await client.query('SAVEPOINT agent_sessions_write');
     try {
@@ -172,7 +173,7 @@ export async function asService<T>(client: any, fn: () => Promise<T>): Promise<T
  * Live channel sessions (or, with `threadId`, the live sessions scoped to that thread), with
  * the names a START or YIELD may use for each agent.
  */
-async function liveSessions(db: any, channelId: string, threadId: string | null = null): Promise<LiveSession[]> {
+async function liveSessions(db: Queryable, channelId: string, threadId: string | null = null): Promise<LiveSession[]> {
     const rows = await db.query(
         `SELECT s.id, s.bot_id, s.lurk_mode, s.started_by, s.live_mode, u.username, p.name AS profile_name, ${WAKE_AUTH_SQL} AS auth_mode,
                 ${PLAN_OWNER_SQL} AS plan_owner_id,
@@ -209,7 +210,7 @@ async function liveSessions(db: any, channelId: string, threadId: string | null 
  * They are never woken here (the agent hears messages itself); routing uses them for single
  * responder, as a message's author, and as members of a collaboration thread.
  */
-async function terminalSessions(db: any, channelId: string): Promise<LiveSession[]> {
+async function terminalSessions(db: Queryable, channelId: string): Promise<LiveSession[]> {
     const rows = await db.query(
         `SELECT s.id, s.bot_id, s.started_by, s.token_id, u.username, u.bot_owner_id,
                 CASE WHEN t.revoked_at IS NULL AND t.purpose IN ('personal', 'invite') THEN t.created_by END AS token_minted_by,
@@ -316,7 +317,7 @@ function byName(sessions: LiveSession[], name: string): LiveSession | undefined 
 }
 
 /** `tokenId`: the bot token the message was posted with; the claim reruns the owner-bots check with it. */
-async function addInbox(db: any, sessionIds: string[], messageId: string, threadId: string | null,
+async function addInbox(db: Queryable, sessionIds: string[], messageId: string, threadId: string | null,
                         reason: 'direct' | 'handoff' | 'protocol' | 'lurk', tokenId: string | null = null): Promise<void> {
     for (const sessionId of new Set(sessionIds)) {
         await db.query(
@@ -338,7 +339,7 @@ async function addInbox(db: any, sessionIds: string[], messageId: string, thread
  * `reminderSessions` finds it before the reminder is written (so its text can say whether the
  * agent was reached); `queueReminder` queues the written one.
  */
-export async function reminderSessions(db: any, input: { channelId: string; threadId: string; botId: string }): Promise<string[]> {
+export async function reminderSessions(db: Queryable, input: { channelId: string; threadId: string; botId: string }): Promise<string[]> {
     return asService(db, async () => {
         const mine = (sessions: LiveSession[]) => sessions.filter(s => s.botId === input.botId);
         let target = mine(await liveSessions(db, input.channelId, input.threadId))[0];
@@ -354,7 +355,7 @@ export async function reminderSessions(db: any, input: { channelId: string; thre
     });
 }
 
-export async function queueReminder(db: any, sessionIds: string[], messageId: string, threadId: string): Promise<void> {
+export async function queueReminder(db: Queryable, sessionIds: string[], messageId: string, threadId: string): Promise<void> {
     if (sessionIds.length === 0) return;
     await asService(db, () => addInbox(db, sessionIds, messageId, threadId, 'direct'));
 }
@@ -363,7 +364,7 @@ export async function queueReminder(db: any, sessionIds: string[], messageId: st
  * Close a bound thread: its unclaimed directed/protocol rows are acknowledged without
  * work; passive observations survive. With `cancel`, participants' runs are asked to stop.
  */
-async function closeThread(db: any, threadId: string, sessionIds: string[], cancel: boolean): Promise<void> {
+async function closeThread(db: Queryable, threadId: string, sessionIds: string[], cancel: boolean): Promise<void> {
     await db.query(
         `UPDATE agent_session_threads SET state = 'closed', closed_at = NOW() WHERE thread_id = $1`,
         [threadId]
@@ -395,7 +396,7 @@ interface Built {
 }
 
 /** Who wrote the message and which sessions it can reach (service role). */
-async function buildContext(db: any, msg: RoutedMessage): Promise<Built> {
+async function buildContext(db: Queryable, msg: RoutedMessage): Promise<Built> {
     const authorId = msg.authorId.trim();
     // Single responder: an agent connected from a terminal answers there, not through its hosted session
     const all = await liveSessions(db, msg.channelId);
@@ -440,7 +441,7 @@ async function buildContext(db: any, msg: RoutedMessage): Promise<Built> {
  * The text for a wake the plan-owner rule refused, naming the real cause and the one fix. `direct`: the
  * refused wake was a direct one (an @mention, the sole agent, a task thread).
  */
-async function refusalText(db: any, msg: RoutedMessage, ctx: RouteContext, s: LiveSession, why: 'plan' | 'started_by', direct: boolean): Promise<string> {
+async function refusalText(db: Queryable, msg: RoutedMessage, ctx: RouteContext, s: LiveSession, why: 'plan' | 'started_by', direct: boolean): Promise<string> {
     if (why === 'started_by') {
         const names = await namesOf(db, [ctx.countsAs, s.startedBy]);
         return startedByNotice(displayName(s.profileName), names.get(ctx.countsAs ?? '') ?? 'the owner', s.startedBy ? names.get(s.startedBy) ?? null : null);
@@ -464,7 +465,7 @@ async function refusalText(db: any, msg: RoutedMessage, ctx: RouteContext, s: Li
  * by a wake with require_direct (session_wake), so nothing is posted that routing would refuse. The
  * texts are the ones routing would post. Empty: nothing refuses. Service role.
  */
-export async function wakePreflight(db: any, input: { channelId: string; authorId: string; authorTokenId: string | null; couldDirect: boolean; content: string }): Promise<string[]> {
+export async function wakePreflight(db: Queryable, input: { channelId: string; authorId: string; authorTokenId: string | null; couldDirect: boolean; content: string }): Promise<string[]> {
     const names = mentionTokens(input.content).filter(n => n !== 'everyone');
     if (names.length === 0) return [];
     const msg: RoutedMessage = { channelId: input.channelId, messageId: '', threadId: null, authorId: input.authorId, couldDirect: input.couldDirect,
@@ -488,7 +489,7 @@ export async function wakePreflight(db: any, input: { channelId: string; authorI
  * Record the wakes a newly inserted message causes. Returns the notices for wakes the
  * subscription rule refused, to emit after the transaction commits.
  */
-export async function routeMessage(db: any, msg: RoutedMessage): Promise<Notice[]> {
+export async function routeMessage(db: Queryable, msg: RoutedMessage): Promise<Notice[]> {
     // Cheap check first: most channels have no agent sessions. A mention still needs a look:
     // it may address an agent that has no session here, which gets a notice.
     const mentionsSomeone = msg.mentionedUserIds.length > 0;
@@ -502,7 +503,7 @@ export async function routeMessage(db: any, msg: RoutedMessage): Promise<Notice[
 
     return asService(db, async () => {
         const { ctx, terminals, terminalBots, standby, sessions, authorSession, noticeBot } = await buildContext(db, msg);
-        const authorId = ctx.authorId, authorHuman = ctx.authorHuman, wakes = ctx.wakes;
+        const authorId = ctx.authorId, authorHuman = ctx.authorHuman;
 
         if (msg.threadId === null) {
             const agents = new Set([...sessions.map(s => s.botId), ...terminalBots]).size;
@@ -571,7 +572,7 @@ export async function routeMessage(db: any, msg: RoutedMessage): Promise<Notice[
  * Why the plan owner's own bot, posting on a personal or invite token, doesn't count as them
  * (the reasons ownerBotOf and the session chip use), with the fix. Null when none is found.
  */
-async function whyNotCounting(db: any, msg: RoutedMessage, ctx: RouteContext, owner: string): Promise<{ bot: string; owner: string; reason: string } | null> {
+async function whyNotCounting(db: Queryable, msg: RoutedMessage, ctx: RouteContext, owner: string): Promise<{ bot: string; owner: string; reason: string } | null> {
     const row = (await db.query(
         `SELECT u.username AS bot, o.username AS owner,
                 (SELECT m.username FROM bot_tokens t JOIN users m ON m.id = t.created_by
@@ -591,7 +592,7 @@ async function whyNotCounting(db: any, msg: RoutedMessage, ctx: RouteContext, ow
     return reason ? { bot: displayName(row.bot), owner: displayName(row.owner), reason } : null;
 }
 
-async function namesOf(db: any, ids: Array<string | null | undefined>): Promise<Map<string, string>> {
+async function namesOf(db: Queryable, ids: Array<string | null | undefined>): Promise<Map<string, string>> {
     const wanted = [...new Set(ids.filter((i): i is string => !!i).map(i => i.trim()))];
     if (wanted.length === 0) return new Map();
     const rows = await db.query('SELECT id, username FROM users WHERE id = ANY($1)', [wanted]);
@@ -615,7 +616,7 @@ function shelvedReason(row: { end_reason: string | null; limit_stop: any }): str
  * it (a plan-owner refusal and standby have their own). One short text per agent: the cause and
  * the one action that fixes it. Only for bots the owner runs (routeMessage's noticeBot).
  */
-async function botMentionNotices(db: any, msg: RoutedMessage, ctx: RouteContext, sessions: LiveSession[], terminalBots: Set<string>): Promise<string[]> {
+async function botMentionNotices(db: Queryable, msg: RoutedMessage, ctx: RouteContext, sessions: LiveSession[], terminalBots: Set<string>): Promise<string[]> {
     const covered = new Set([...ctx.refused.values(), ...ctx.startedByRefused.values()].map(s => s.botId));
     const ids = [...new Set(msg.mentionedUserIds.map(id => id.trim()))].filter(id => id !== ctx.authorId && !terminalBots.has(id) && !covered.has(id));
     if (ids.length === 0) return [];
@@ -671,7 +672,7 @@ async function botMentionNotices(db: any, msg: RoutedMessage, ctx: RouteContext,
  * An agent on standby (its live terminal session hears the message itself) or refused by the
  * plan-owner rule isn't listed; those have their own notices.
  */
-async function unreachable(db: any, msg: RoutedMessage, authorId: string, terminalBots: Set<string>, refusedBots: Set<string>): Promise<Array<{ username: string; profile: string }>> {
+async function unreachable(db: Queryable, msg: RoutedMessage, authorId: string, terminalBots: Set<string>, refusedBots: Set<string>): Promise<Array<{ username: string; profile: string }>> {
     const ids = [...new Set(msg.mentionedUserIds.map(id => id.trim()))]
         .filter(id => id !== authorId && !terminalBots.has(id) && !refusedBots.has(id));
     if (ids.length === 0) return [];
@@ -701,13 +702,13 @@ async function unreachable(db: any, msg: RoutedMessage, authorId: string, termin
  * token someone else minted for the bot doesn't borrow the owner's authority, and a host's,
  * box's or model agent's token has only the bot's own.
  */
-async function terminalMayDirect(db: any, msg: RoutedMessage, author: LiveSession): Promise<boolean> {
+async function terminalMayDirect(db: Queryable, msg: RoutedMessage, author: LiveSession): Promise<boolean> {
     if (msg.couldDirect) return true;
     return !!author.tokenMintedBy && await stampAuthority(db, msg.channelId, author.tokenMintedBy, false);
 }
 
 /** Bind a START's thread to its author and peers, and wake the hosted peers ('protocol'). */
-async function openThread(db: any, msg: RoutedMessage, author: LiveSession, peers: LiveSession[], peerIds: string[], ctx: RouteContext): Promise<void> {
+async function openThread(db: Queryable, msg: RoutedMessage, author: LiveSession, peers: LiveSession[], peerIds: string[], ctx: RouteContext): Promise<void> {
     if (peerIds.length === 0) return;
     await db.query(
         `INSERT INTO agent_session_threads (thread_id, channel_id, initiator_session_id, session_ids)
@@ -719,7 +720,7 @@ async function openThread(db: any, msg: RoutedMessage, author: LiveSession, peer
     await addInbox(db, permitted(unique, 'protocol', ctx), msg.messageId, msg.messageId, 'protocol', ctx.tokenId);
 }
 
-async function routeTopLevel(db: any, msg: RoutedMessage, sessions: LiveSession[], terminals: LiveSession[], authorSession: LiveSession | undefined, ctx: RouteContext, agents: number): Promise<void> {
+async function routeTopLevel(db: Queryable, msg: RoutedMessage, sessions: LiveSession[], terminals: LiveSession[], authorSession: LiveSession | undefined, ctx: RouteContext, agents: number): Promise<void> {
     // An agent with a live session (hosted or terminal) opens a collaboration thread. Terminal
     // participants are members of the thread, so their turns route, but are never woken: they
     // hear the thread themselves. A terminal agent opens one only with authority to direct
@@ -772,7 +773,7 @@ async function routeTopLevel(db: any, msg: RoutedMessage, sessions: LiveSession[
  * since a plain reply addresses no one. Nobody in a collaboration thread (open or closed) or a
  * task card's or subtask's thread.
  */
-async function followUpTarget(db: any, msg: RoutedMessage, sessions: LiveSession[]): Promise<LiveSession | undefined> {
+async function followUpTarget(db: Queryable, msg: RoutedMessage, sessions: LiveSession[]): Promise<LiveSession | undefined> {
     const threadId = msg.threadId!;
     const special = await db.query(
         `SELECT 1 FROM agent_session_threads WHERE thread_id = $1
@@ -807,7 +808,7 @@ const WALK_BATCH = 20;
  * through the thread's index (replies, then the parent) and checking only those, from `floor`
  * (a ULID; '' for the whole thread). Undefined when there is none, or the latest names two agents.
  */
-async function latestEvent(db: any, msg: RoutedMessage, agents: string[], floor: string, ownerBot: string | undefined): Promise<string | undefined> {
+async function latestEvent(db: Queryable, msg: RoutedMessage, agents: string[], floor: string, ownerBot: string | undefined): Promise<string | undefined> {
     const threadId = msg.threadId!;
     // Candidates: posts by agents (not handoff cards), and directors' messages that @mention one
     const candidates = (scope: string, before: string | null) => db.query(
@@ -868,7 +869,7 @@ async function latestEvent(db: any, msg: RoutedMessage, agents: string[], floor:
     return undefined;
 }
 
-async function routeThreadReply(db: any, msg: RoutedMessage, sessions: LiveSession[], authorId: string, ctx: RouteContext): Promise<void> {
+async function routeThreadReply(db: Queryable, msg: RoutedMessage, sessions: LiveSession[], authorId: string, ctx: RouteContext): Promise<void> {
     const threadId = msg.threadId!;
     // A task card's or subtask's own thread: someone who can direct speaks to its agent
     const scoped = (await liveSessions(db, msg.channelId, threadId)).filter(s => s.botId !== authorId);

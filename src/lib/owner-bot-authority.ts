@@ -1,6 +1,7 @@
 import { asService } from './agent-sessions';
 import { stampAuthority } from './direct-agents';
 import { actsAsOwner, ownerBotOf, serverSubscriptionWakes } from './provider-terms';
+import type { Queryable } from './db-types';
 
 /**
  * Owner bots and directing authority (docs/provider-terms.md, "Counts as you").
@@ -30,7 +31,7 @@ export interface CountingBot {
 }
 
 /** The person this post acts as, with the new authority; null when it doesn't (or the person can't direct here). */
-export async function countingBot(db: any, input: { botId: string; tokenId: string | null | undefined; channelId: string }): Promise<CountingBot | null> {
+export async function countingBot(db: Queryable, input: { botId: string; tokenId: string | null | undefined; channelId: string }): Promise<CountingBot | null> {
     if (!input.tokenId) return null;
     const server = (await db.query('SELECT server_id FROM channels WHERE id = $1', [input.channelId])).rows[0];
     if (!server || await serverSubscriptionWakes(db, server.server_id.trim()) !== 'owner_bots') return null;
@@ -43,7 +44,7 @@ export async function countingBot(db: any, input: { botId: string; tokenId: stri
  * May this caller direct agents here: its own authority (stampAuthority), or, for a bot, that of
  * the person it acts as. `actorId` is who the action is done as.
  */
-export async function directingActor(db: any, input: { channelId: string; userId: string; isBot: boolean; tokenId: string | null | undefined }):
+export async function directingActor(db: Queryable, input: { channelId: string; userId: string; isBot: boolean; tokenId: string | null | undefined }):
     Promise<{ actorId: string; asBotOf: string | null } | null> {
     if (await stampAuthority(db, input.channelId, input.userId, input.isBot)) return { actorId: input.userId, asBotOf: null };
     if (!input.isBot) return null;

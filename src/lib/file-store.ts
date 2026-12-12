@@ -1,6 +1,7 @@
 import path from 'path';
 import type { Pool } from 'pg';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 import { storage, BUCKET_NAME } from './storage';
 import { BLOB_LEAF } from './storage-maintenance';
 import { encryptFile } from './encryption';
@@ -14,10 +15,6 @@ import { config } from '../config';
  * so both go through the same limits: size, extension allowlist, magic bytes, EXIF
  * stripping, storage quota. Callers do their own authorization first.
  */
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[] }>;
-}
 
 export interface StoredFile {
     id: string;
@@ -81,7 +78,7 @@ export class AvifRefusedError extends Error {}
  * The most pixels an AVIF may have when its metadata must be removed by re-encoding. AV1
  * encoding is slow: a 144-megapixel image took over 4 s on 28 cores. 64 MP covers phone photos.
  */
-export const AVIF_MAX_REENCODE_PIXELS = 64_000_000;
+const AVIF_MAX_REENCODE_PIXELS = 64_000_000;
 
 /**
  * Reads an AVIF's size and, when EXIF stripping is on and the file carries EXIF, XMP or IPTC

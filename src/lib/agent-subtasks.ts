@@ -1,5 +1,6 @@
 import { generateUlid } from '../utils/ulid';
 import { postSessionNotice, sessionUpdate, threadReplyCounted, type Notice } from './agent-runs';
+import type { Queryable } from './db-types';
 
 /**
  * Subtask delegation (docs/task-board.md): an agent in a hosted run hands a scoped brief to a
@@ -16,7 +17,7 @@ export const MAX_LIVE_SUBTASKS = 5;
 const SUMMARY_LIMIT = 3500;
 
 /** Insert a message from a bot (an agent's brief or summary, posted by the server for it). */
-export async function insertBotMessage(c: any, input: { channelId: string; botId: string; content: string; threadId: string | null; clientKey?: string | null }): Promise<Notice[]> {
+export async function insertBotMessage(c: Queryable, input: { channelId: string; botId: string; content: string; threadId: string | null; clientKey?: string | null }): Promise<Notice[]> {
     const id = generateUlid();
     await c.query(
         `INSERT INTO messages (id, channel_id, author_id, content, thread_id, author_could_direct, client_key)
@@ -39,7 +40,7 @@ export async function insertBotMessage(c: any, input: { channelId: string; botId
 }
 
 /** The first line of a subtask's report in the parent's thread. */
-export function reportHeader(title: string, sessionId: string, branch: string | null, headSha: string | null): string {
+function reportHeader(title: string, sessionId: string, branch: string | null, headSha: string | null): string {
     const where = branch && headSha ? `, ${branch} @ ${headSha.slice(0, 12)}` : '';
     return `Subtask "${title}" finished (session ${sessionId}${where}).`;
 }
@@ -50,7 +51,7 @@ export function reportHeader(title: string, sessionId: string, branch: string | 
  * and shelve the child as done. Runs inside the run's completion, with the child locked.
  * Returns false when the session is not a subtask.
  */
-export async function reportSubtask(c: any, sessionId: string, summary: string | null, notices: Notice[]): Promise<boolean> {
+export async function reportSubtask(c: Queryable, sessionId: string, summary: string | null, notices: Notice[]): Promise<boolean> {
     const row = (await c.query(
         `SELECT s.channel_id, s.bot_id, s.parent_session_id, s.report_thread_id, s.thread_id, s.title, s.branch, s.head_sha, s.booked_to,
                 parent.state AS parent_state

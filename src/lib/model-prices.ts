@@ -164,7 +164,7 @@ export function priceOf(model: string, usage: TokenUsage, prices: readonly Model
 
 // ─── The table ───
 
-interface Queryable { query(text: string, values?: unknown[]): Promise<{ rows: any[] }> }
+import type { Queryable } from './db-types';
 
 export interface ModelPriceRow extends ModelPrice {
     id: string;

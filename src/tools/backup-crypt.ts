@@ -28,10 +28,10 @@ import { readFileSync } from 'node:fs';
  */
 
 export const MAGIC = Buffer.from('AGORABK1', 'ascii');
-export const FORMAT_VERSION = 1;
-export const DEFAULT_CHUNK = 1024 * 1024;
+const FORMAT_VERSION = 1;
+const DEFAULT_CHUNK = 1024 * 1024;
 /** OWASP's scrypt baseline: N = 2^17, r = 8, p = 1 (128 MiB). */
-export const DEFAULT_LOG_N = 17;
+const DEFAULT_LOG_N = 17;
 const MAX_CHUNK = 16 * 1024 * 1024;
 const TAG_LEN = 16;
 const TYPE_DATA = 0;
@@ -289,7 +289,7 @@ function arg(args: string[], name: string): string | undefined {
     return i !== -1 ? args[i + 1] : undefined;
 }
 
-export function readPassphrase(file: string): string {
+function readPassphrase(file: string): string {
     // One line; a trailing newline from `echo` or an editor isn't part of it
     const pass = readFileSync(file, 'utf8').replace(/\r?\n$/, '');
     if (pass.length < 12) throw new BackupCryptError('the backup passphrase must be at least 12 characters');

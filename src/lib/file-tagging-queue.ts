@@ -1,4 +1,5 @@
 import { QUESTION_VERSIONS } from '../ai/decision-questions';
+import type { Queryable } from './db-types';
 
 /**
  * The file tagging queue (docs/planning/jev-wbs.md, C.3–C.5): `file_tag_jobs`, one
@@ -12,10 +13,6 @@ import { QUESTION_VERSIONS } from '../ai/decision-questions';
  * Jobs exist only for servers with file tagging switched on. Switching it on later
  * is picked up by the sweep; switching it off pauses what is pending.
  */
-
-interface Queryable {
-    query(text: string, params?: unknown[]): Promise<{ rows: any[]; rowCount?: number | null }>;
-}
 
 /** An enabled tag of the job's server that this file has no current result for. */
 const STALE_TAG = (job: string) => `

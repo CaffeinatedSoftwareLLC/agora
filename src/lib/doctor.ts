@@ -28,8 +28,8 @@ const ENV_KEYS = [
 /** Not secret, and useful as values. */
 const ENV_SHOWN = new Set(['AGORA_INSTANCE', 'STORAGE_DRIVER']);
 
-export const BOXD_HEARTBEAT_KEY = 'agora:boxd:heartbeat';
-export const EDGE_HEARTBEAT_KEY = 'agora:edge:heartbeat';
+const BOXD_HEARTBEAT_KEY = 'agora:boxd:heartbeat';
+const EDGE_HEARTBEAT_KEY = 'agora:edge:heartbeat';
 
 const REDACTIONS: Array<[RegExp, string]> = [
     // URLs with a user and password

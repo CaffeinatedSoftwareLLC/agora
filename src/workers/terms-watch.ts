@@ -11,7 +11,7 @@ export interface TermsDeps {
     emit?: (notice: Notice) => void;
     log?: { warn(obj: unknown, msg: string): void };
 }
-export async function termsOwnerServer(db: { query: PoolClient['query'] }): Promise<string | null> {
+async function termsOwnerServer(db: { query: PoolClient['query'] }): Promise<string | null> {
     const r = await db.query(`SELECT s.id FROM servers s WHERE s.owner_id =
         (SELECT id FROM users WHERE is_instance_admin AND NOT bot ORDER BY created_at, id LIMIT 1)
         ORDER BY s.created_at, s.id LIMIT 1`);

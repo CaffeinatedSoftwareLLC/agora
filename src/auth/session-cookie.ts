@@ -27,10 +27,10 @@ import { generateSessionToken, generateToken } from './tokens';
  * browser into the attacker's account either. Without the header those routes reply
  * as before, with the token in the body.
  */
-export const SESSION_COOKIE = 'agora_session';
-export const CSRF_COOKIE = 'agora_csrf';
-export const CSRF_HEADER = 'x-csrf-token';
-export const SESSION_MODE_HEADER = 'x-agora-session';
+const SESSION_COOKIE = 'agora_session';
+const CSRF_COOKIE = 'agora_csrf';
+const CSRF_HEADER = 'x-csrf-token';
+const SESSION_MODE_HEADER = 'x-agora-session';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -39,7 +39,7 @@ export function isSafeMethod(method: string): boolean {
 }
 
 /** Parse a Cookie header. Later duplicates do not override the first value. */
-export function parseCookies(header: string | undefined): Record<string, string> {
+function parseCookies(header: string | undefined): Record<string, string> {
     const out: Record<string, string> = {};
     if (!header) return out;
     for (const part of header.split(';')) {
@@ -74,7 +74,7 @@ export function validCsrf(request: FastifyRequest, jti: string, secret: string):
     return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
-export function wantsCookieSession(request: FastifyRequest): boolean {
+function wantsCookieSession(request: FastifyRequest): boolean {
     return request.headers[SESSION_MODE_HEADER] === 'cookie';
 }
 
