@@ -76,7 +76,7 @@ export function pickSubnet(pools: Cidr[], taken: string[]): string | null {
 }
 
 /** The address at `offset` in a box's /28: .1 the bridge, .2 the edge, .3 the box. */
-export function hostAddress(subnet: string, offset: number): string {
+function hostAddress(subnet: string, offset: number): string {
     const c = parseCidr(subnet);
     if (!c || c.prefix !== BOX_PREFIX) throw new Error(`Invalid box subnet "${subnet}"`);
     return intToIp(c.base + offset);

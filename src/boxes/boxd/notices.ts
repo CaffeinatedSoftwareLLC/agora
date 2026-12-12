@@ -8,7 +8,7 @@ import type { BridgedEvent } from '../../lib/event-bridge';
  * System messages, so they reach clients through the event bridge like the runner's results.
  */
 
-export const BOX_NOTICE_EVENT = 'box_notice';
+const BOX_NOTICE_EVENT = 'box_notice';
 export type BoxNoticeKind = 'error' | 'failed' | 'drift' | 'upgraded';
 
 export async function postBoxNotice(
