@@ -502,7 +502,7 @@ export async function routeMessage(db: any, msg: RoutedMessage): Promise<Notice[
 
     return asService(db, async () => {
         const { ctx, terminals, terminalBots, standby, sessions, authorSession, noticeBot } = await buildContext(db, msg);
-        const authorId = ctx.authorId, authorHuman = ctx.authorHuman, wakes = ctx.wakes;
+        const authorId = ctx.authorId, authorHuman = ctx.authorHuman;
 
         if (msg.threadId === null) {
             const agents = new Set([...sessions.map(s => s.botId), ...terminalBots]).size;

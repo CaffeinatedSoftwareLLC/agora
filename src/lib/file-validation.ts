@@ -39,8 +39,6 @@ export const TEXT_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
     tex: 'text/x-tex',
 };
 
-export const PLAIN_TEXT_EXTENSIONS = Object.keys(TEXT_MIME_BY_EXTENSION);
-
 /** Word, Excel and PowerPoint files. They are zips; the parts inside say which format. */
 export const OOXML_MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

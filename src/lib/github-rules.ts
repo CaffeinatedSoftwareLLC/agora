@@ -41,7 +41,6 @@ export const MANUAL_CHECKS_PER_CHANNEL_HOUR = 12;
 export const MANUAL_CHECKS_PER_PERSON_HOUR = 30;
 /** The login is refreshed from the host at least this often while the rule is on. */
 const LOGIN_REFRESH_HOURS = 24;
-export const validLabel = (s: unknown): s is string => typeof s === 'string' && new RegExp(LABEL_PATTERN).test(s);
 export const validLogin = (s: unknown): s is string => typeof s === 'string' && new RegExp(LOGIN_PATTERN).test(s);
 
 export interface ScannedIssue extends ListedIssue { createdAt: string; labels?: string[] }

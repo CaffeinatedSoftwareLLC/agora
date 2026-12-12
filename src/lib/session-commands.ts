@@ -24,7 +24,6 @@ import { planNotice, PLAN_OWNER_SQL, WAKE_AUTH_SQL } from './provider-terms';
  */
 
 export type ControlName = 'compact' | 'context' | 'clear' | 'stop' | 'model';
-export type HostControl = 'compact' | 'context' | 'clear';
 
 interface ControlDef {
     summary: string;
