@@ -176,15 +176,15 @@ rejected_overrides() {
 compose_in() {
     local dir=$1; shift
     # The box image's build ID (scripts/box-build-id.sh): boxd rebuilds boxes on an older build
-    local build='' f files progress="${COMPOSE_PROGRESS:-auto}"
+    local build='' f files progress=()
     [ -f "$dir/scripts/box-build-id.sh" ] && build=$(sh "$dir/scripts/box-build-id.sh" 2>/dev/null || true)
     files=(-f "$COMPOSE_FILE_NAME")
     install_overrides "$dir"
     for f in $OVERRIDES; do files+=(-f "$f"); done
     # Stopping takes up to minutes. The live progress redraws one line; in a terminal a little too
     # narrow for it (seen over limactl shell on a Mac) every redraw becomes a new line instead
-    case "${1:-}" in stop|start|rm|down) progress=plain ;; esac
-    (cd "$dir" && COMPOSE_PROGRESS="$progress" AGORA_BOX_BUILD="${AGORA_BOX_BUILD:-$build}" "${DOCKER[@]}" compose "${files[@]}" --env-file "$ENV_FILE_NAME" "$@")
+    case "${1:-}" in stop|start|rm|down) progress=(--progress plain) ;; esac
+    (cd "$dir" && AGORA_BOX_BUILD="${AGORA_BOX_BUILD:-$build}" "${DOCKER[@]}" compose "${files[@]}" --env-file "$ENV_FILE_NAME" ${progress[@]+"${progress[@]}"} "$@")
 }
 
 # An install's name: the Compose project and AGORA_INSTANCE are one name (#209). Installs made

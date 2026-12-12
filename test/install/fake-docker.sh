@@ -198,7 +198,7 @@ case "$1" in
         while [ $# -gt 0 ]; do
             case "$1" in
                 -f) cfiles+=("$2"); shift 2 ;;
-                --env-file) shift 2 ;;
+                --env-file|--progress) shift 2 ;;
                 *) break ;;
             esac
         done
