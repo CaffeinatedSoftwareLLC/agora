@@ -237,11 +237,14 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
     // Handoff offers: is the sender's pinned commit here, and how to apply it (handoff.ts)
     const dir = await mkdtemp(join(local.stateDir, 'run-'));
     const tmpDir = join(dir, 'tmp');
-    const paths = ['mcp.json', 'mcp.toml', 'schema.json', 'policy.toml', 'omp.yml', 'devin.json', 'claude-settings.json', 'claude-rules.json'].map(p => join(dir, p));
+    // Every config file a run can write, by what it is; all of them are removed with the run
+    const files = { mcpJson: 'mcp.json', mcpToml: 'mcp.toml', schema: 'schema.json', policy: 'policy.toml', omp: 'omp.yml', devin: 'devin.json',
+        claudeSettings: 'claude-settings.json', claudeRules: 'claude-rules.json' };
+    const paths = Object.fromEntries(Object.entries(files).map(([key, name]) => [key, join(dir, name)])) as Record<keyof typeof files, string>;
     const cleanup = async () => {
         // Remove the private temp dir and known config files inside our run-* dir, then rmdir.
         await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-        await Promise.all(paths.map(p => unlink(p).catch(() => {})));
+        await Promise.all(Object.values(paths).map(p => unlink(p).catch(() => {})));
         await rmdir(dir).catch(() => {});
     };
     // Presets and allowed tools come with every claim (#73): no restart after an edit
@@ -292,15 +295,15 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             let args = box ? [...local.acpArgs, ...box.yeet.args, ...box.quiet.args] : local.acpArgs;
             // Gemini: the rules as a policy file; in a box, the box policy instead (every tool but its web tools)
             const policy = local.adapter !== 'gemini' ? '' : allowAll ? geminiBoxPolicy() : geminiPolicy(acpRules);
-            if (policy) { await writeFile(paths[3], policy, { mode: 0o600 }); args = [...args, '--policy', paths[3]]; }
+            if (policy) { await writeFile(paths.policy, policy, { mode: 0o600 }); args = [...args, '--policy', paths.policy]; }
             if (local.adapter === 'omp') {
                 // Its settings overlay for this run and its switches (acp/omp.ts). On a machine its
                 // approval prompts come as elicitations the host answers. It starts in its own home
                 // folder (a restricted folder), so the worktree's .env is never read.
                 const own = ompDirs(local.stateDir);
                 await mkdir(own.home, { recursive: true, mode: 0o700 });
-                await writeFile(paths[4], JSON.stringify(ompSettings({ boxed: !!box, restricted: [own.agent, own.home, dir] })), { mode: 0o600 });
-                args = [...local.acpArgs, ...ompArgs({ approval: box ? [...box.yeet.args, ...box.quiet.args] : OMP_HOST_APPROVAL, settingsFile: paths[4], model: model!,
+                await writeFile(paths.omp, JSON.stringify(ompSettings({ boxed: !!box, restricted: [own.agent, own.home, dir] })), { mode: 0o600 });
+                args = [...local.acpArgs, ...ompArgs({ approval: box ? [...box.yeet.args, ...box.quiet.args] : OMP_HOST_APPROVAL, settingsFile: paths.omp, model: model!,
                     ...(box ? { rulesFile: join(local.stateDir, box.state.rulesFile) } : {}) })];
                 acpPlan.spawnCwd = own.home;
                 if (!box) acpPlan.elicitation = 'omp';
@@ -312,15 +315,15 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 if (!yeet && await devinProjectConfig(workspace.cwd)) throw new HostConfigError(DEVIN_PROJECT_CONFIG);
                 await ensureDevinDirs(local);
                 // `--config` is a global option, so it comes before `acp`
-                await writeFile(paths[5], devinConfig(allowAll, local.approvedTools), { mode: 0o600 });
-                args = ['--config', paths[5], ...args];
+                await writeFile(paths.devin, devinConfig(allowAll, local.approvedTools), { mode: 0o600 });
+                args = ['--config', paths.devin, ...args];
                 acpPlan.sessionMode = DEVIN_SESSION_MODE;
             }
             return { executable: local.executable, args, env, cwd: workspace.cwd, workspace, tempDir: tmpDir, adapter: local.adapter, stdin: '', cleanup,
                 lurk: isLurkRun(claim), unknownPresets: perms.unknownPresets, acp: acpPlan };
         }
         if (local.adapter === 'gemini') throw new HostConfigError(GEMINI_NOT_HOSTED);
-        await writeFile(paths[2], JSON.stringify(resultSchema), { mode: 0o600 });
+        await writeFile(paths.schema, JSON.stringify(resultSchema), { mode: 0o600 });
         let args: string[];
         if (local.adapter === 'codex') {
             // Codex hands the MCP server this name from its own environment (`env_vars`), so the token
@@ -331,7 +334,7 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             // approval_mode "approve" pre-approves a listed tool; Codex 0.163 accepts auto|prompt|writes|approve.
             const tools = [...new Set([...local.approvedTools, ...perms.codex.mcpTools])].map(t => `${t}={approval_mode="approve"}`).join(',');
             const mcp = `{agora={command=${JSON.stringify(server.command)},args=${JSON.stringify(server.args)},env_vars=["AGORA_INSTANCE","AGORA_BOT_TOKEN","AGORA_DEFAULT_CHANNEL"],required=true,tools={${tools}}}}`;
-            await writeFile(paths[1], `mcp_servers=${mcp}\n`, { mode: 0o600 });
+            await writeFile(paths.mcpToml, `mcp_servers=${mcp}\n`, { mode: 0o600 });
             if (plan) {
                 // codex app-server with OpenAI's ChatGPT-plan provider; model, effort, sandbox and
                 // output schema go over JSON-RPC (siwc/appserver.ts)
@@ -365,10 +368,10 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
                 ...(model !== null ? ['-m', model] : []),
                 ...(effort !== null ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : []),
                 ...(claim.session.nativeSessionId ? ['resume', claim.session.nativeSessionId] : []),
-                '--json', ...(!isLurkRun(claim) ? ['--output-schema', paths[2]] : []), '-'];
+                '--json', ...(!isLurkRun(claim) ? ['--output-schema', paths.schema] : []), '-'];
         } else {
             // Only Claude reads this file, and it holds the bot token: no other adapter's run dir gets it
-            await writeFile(paths[0], JSON.stringify({
+            await writeFile(paths.mcpJson, JSON.stringify({
                 mcpServers: {
                     agora: {
                         ...server,
@@ -379,14 +382,14 @@ export async function prepare(config: Config, claim: Claim, prompt?: string, act
             const allowed = [...new Set([...local.approvedTools.map(t => `mcp__agora__${t}`), ...perms.claude])];
             // A read-only run: Claude's `Bash(git diff:*)` accepts any arguments, so a hook checks every Bash call
             // with the same rules as the ACP layer (claude-readonly-hook.ts). Never in a box or for other presets.
-            const hookArgs = !yeet && perms.codex.sandbox === 'read-only' && perms.claude.some(r => /^Bash\(git (?:status|diff|log|show):\*\)$/.test(r)) ? await claudeReadonlyHook(paths[6], paths[7], perms.claude) : [];
+            const hookArgs = !yeet && perms.codex.sandbox === 'read-only' && perms.claude.some(r => /^Bash\(git (?:status|diff|log|show):\*\)$/.test(r)) ? await claudeReadonlyHook(paths.claudeSettings, paths.claudeRules, perms.claude) : [];
             // Box mode: no permission prompts and every tool but WebSearch, which would reach the
             // open web around the edge (docs/agent-boxes.md §4.2, §8.1). Never on a machine.
             const claudeBox = BOX_ADAPTERS.claude;
             const policy = yeet ? [...claudeBox.yeet.args, ...claudeBox.yeet.noOpenWeb, ...claudeBox.quiet.args]
                 : ['--permission-mode', 'manual', '--permission-prompts', 'none'];
             args = ['-p', '--output-format', 'stream-json', '--verbose', ...(claim.profile.liveOutput !== false ? ['--include-partial-messages'] : []), ...policy,
-                '--strict-mcp-config', '--mcp-config', paths[0], ...hookArgs,
+                '--strict-mcp-config', '--mcp-config', paths.mcpJson, ...hookArgs,
                 ...(model !== null ? ['--model', model] : []),
                 ...(effort !== null ? ['--effort', effort] : []),
                 ...(!isLurkRun(claim) ? ['--json-schema', JSON.stringify(resultSchema)] : []),
