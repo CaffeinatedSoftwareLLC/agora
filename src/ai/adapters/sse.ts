@@ -1,3 +1,5 @@
+import { guardedFetch } from '../../lib/guarded-fetch';
+
 /**
  * Iterate the JSON payloads of a Server-Sent Events response (`data: {...}` lines).
  * Skips `[DONE]` sentinels and unparseable lines.
@@ -76,7 +78,21 @@ export function networkError(err: unknown): string {
     return detail && !err.message.includes(detail) ? `${err.message} (${detail})` : err.message;
 }
 
-export const PROVIDER_TEST_TIMEOUT_MS = 15_000;
+/** Runs one network step (a request, or reading its body), turning a failure into a readable error. */
+export async function orNetworkError<T>(step: () => Promise<T>): Promise<T> {
+    try {
+        return await step();
+    } catch (err) {
+        throw new Error(networkError(err));
+    }
+}
+
+/** guardedFetch, with network failures worded by `networkError`. */
+export function providerFetch(...args: Parameters<typeof guardedFetch>): Promise<Response> {
+    return orNetworkError(() => guardedFetch(...args));
+}
+
+const PROVIDER_TEST_TIMEOUT_MS = 15_000;
 
 /** A connection test has its own deadline, including reading an error response body. */
 export async function testConnectionWithTimeout(run: (signal: AbortSignal) => Promise<{ ok: boolean; error?: string }>) {

@@ -81,8 +81,21 @@ export interface RotateResult {
     providerKeys: number;
     /** Push relay handles of phones (push_devices). */
     pushHandles: number;
+    /** Box API keys, box GitHub tokens, pending box login codes and model agent tokens. */
+    otherSecrets: number;
     missing: string[];
 }
+
+/**
+ * Every other column sealed with the instance key, as `<prefix>_enc/_iv/_tag` (test/unit/key-rotation-coverage
+ * checks this list against the schema). Pending box login codes are short-lived but are re-sealed like the rest.
+ */
+export const OTHER_SEALED_COLUMNS: { table: string; prefix: string; idColumn: string; label: string }[] = [
+    { table: 'agent_boxes', prefix: 'api_key', idColumn: 'id', label: 'The API key of box' },
+    { table: 'box_github_credentials', prefix: 'token', idColumn: 'server_id', label: 'The GitHub token of server' },
+    { table: 'box_login_requests', prefix: 'pasted_code', idColumn: 'id', label: 'The pasted login code of request' },
+    { table: 'model_agents', prefix: 'token', idColumn: 'id', label: 'The token of model agent' },
+];
 
 export class KeyRotationError extends Error {
     constructor(message: string) {
@@ -92,7 +105,7 @@ export class KeyRotationError extends Error {
 }
 
 /**
- * Re-encrypt every stored file, AI provider key and push handle from `oldKey` to `newKey`, then
+ * Re-encrypt every stored file and every sealed column (AI provider keys, push handles, box keys and GitHub tokens, box login codes, model agent tokens) from `oldKey` to `newKey`, then
  * record `newKey`'s fingerprint so the server starts with it. Files go first, one at a
  * time; provider keys and the fingerprint follow in a single transaction, so until
  * every file has been rotated the instance still belongs to the old key and a re-run
@@ -109,14 +122,14 @@ export async function rotateEncryptionKey(
 
     const stored = (await db.query('SELECT value FROM instance_config WHERE key = $1', [FINGERPRINT_KEY])).rows[0]?.value ?? null;
     if (stored === keyFingerprint(newKey)) {
-        return { status: 'already_rotated', files: 0, filesAlreadyDone: 0, providerKeys: 0, pushHandles: 0, missing: [] };
+        return { status: 'already_rotated', files: 0, filesAlreadyDone: 0, providerKeys: 0, pushHandles: 0, otherSecrets: 0, missing: [] };
     }
     if (stored !== null && stored !== keyFingerprint(oldKey)) {
         throw new KeyRotationError('AGORA_ENCRYPTION_KEY is not the key this instance was set up with. Rotation needs the current key.');
     }
 
     const leaf = rotatedLeaf(newKey);
-    const result: RotateResult = { status: 'rotated', files: 0, filesAlreadyDone: 0, providerKeys: 0, pushHandles: 0, missing: [] };
+    const result: RotateResult = { status: 'rotated', files: 0, filesAlreadyDone: 0, providerKeys: 0, pushHandles: 0, otherSecrets: 0, missing: [] };
 
     for (const row of await liveFiles(db)) {
         const id = row.id.trim();
@@ -143,7 +156,7 @@ export async function rotateEncryptionKey(
         result.files++;
     }
 
-    // Provider keys, push handles and the fingerprint switch together: after this the instance is on the new key.
+    // Sealed columns and the fingerprint switch together: after this the instance is on the new key.
     // One connection for the whole transaction (a Pool would spread it over several).
     const tx = await db.connect();
     try {
@@ -180,6 +193,29 @@ export async function rotateEncryptionKey(
                 [next.encrypted, next.iv, next.authTag, d.id]
             );
             result.pushHandles++;
+        }
+        // One transaction on purpose: the fingerprint switch must be atomic with every re-seal. These tables
+        // are small by nature (one row per box, per model agent, per pending login, per server GitHub token),
+        // so loading all rows and updating them one by one is cheap.
+        for (const col of OTHER_SEALED_COLUMNS) {
+            const rows = await tx.query(
+                `SELECT ${col.idColumn} AS id, ${col.prefix}_enc AS enc, ${col.prefix}_iv AS iv, ${col.prefix}_tag AS tag FROM ${col.table}
+                 WHERE ${col.prefix}_enc IS NOT NULL AND ${col.prefix}_iv IS NOT NULL AND ${col.prefix}_tag IS NOT NULL ORDER BY ${col.idColumn}`
+            );
+            for (const r of rows.rows) {
+                let secret: string;
+                try {
+                    secret = decryptString(r.enc, oldKey, r.iv, r.tag);
+                } catch {
+                    throw new KeyRotationError(`${col.label} ${String(r.id).trim()} cannot be decrypted with the current key.`);
+                }
+                const next = encryptString(secret, newKey);
+                await tx.query(
+                    `UPDATE ${col.table} SET ${col.prefix}_enc = $1, ${col.prefix}_iv = $2, ${col.prefix}_tag = $3 WHERE ${col.idColumn} = $4`,
+                    [next.encrypted, next.iv, next.authTag, r.id]
+                );
+                result.otherSecrets++;
+            }
         }
         await tx.query(
             `INSERT INTO instance_config (key, value) VALUES ($1, $2)

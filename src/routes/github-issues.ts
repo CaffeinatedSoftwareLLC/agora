@@ -14,6 +14,8 @@ import {
 import { SCAN_LIMIT, applyLinkInfo, applyScan, linkInfoFailed, queueLinkInfo, scanFailed, type ScannedIssue } from '../lib/github-rules';
 import { CommandError, profileByName } from './agent-commands';
 import { cleanTitle, startCard } from './task-board';
+import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * GitHub issues bridge (docs/github-issues.md).
@@ -26,7 +28,6 @@ import { cleanTitle, startCard } from './task-board';
  *   merges or closes (src/lib/github-issues.ts reportToIssue), fixed text only.
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const LEASE_SECONDS = 90;
 
 function emit(request: FastifyRequest, notices: Array<Notice | null>) {
@@ -34,11 +35,11 @@ function emit(request: FastifyRequest, notices: Array<Notice | null>) {
     for (const n of notices) if (n) request.pendingEvents.push({ room: `channel:${n.channelId}`, event: n.eventName ?? 'Message', data: n.event });
 }
 
-async function channelServer(db: any, channelId: string): Promise<string | null> {
+async function channelServer(db: PoolClient, channelId: string): Promise<string | null> {
     return (await db.query('SELECT server_id FROM channels WHERE id = $1', [channelId])).rows[0]?.server_id?.trim() ?? null;
 }
 
-async function readLink(db: any, channelId: string) {
+async function readLink(db: PoolClient, channelId: string) {
     const row = (await db.query(
         `SELECT g.repo, btrim(g.host_id) AS host_id, h.name AS host_name, h.revoked_at, g.updated_at
          FROM channel_github_repos g JOIN agent_hosts h ON h.id = g.host_id WHERE g.channel_id = $1`, [channelId])).rows[0];
@@ -46,7 +47,7 @@ async function readLink(db: any, channelId: string) {
 }
 
 /** Issues from a finished list, with the card each one already became in this channel. */
-async function listedIssues(db: any, channelId: string, repo: string, issues: ListedIssue[]) {
+async function listedIssues(db: PoolClient, channelId: string, repo: string, issues: ListedIssue[]) {
     const cards = (await db.query(
         `SELECT btrim(id) AS id, issue_number FROM task_cards WHERE channel_id = $1 AND lower(issue_repo) = lower($2) AND issue_number = ANY($3::int[])`,
         [channelId, repo, issues.map(i => i.number)])).rows;
@@ -58,7 +59,7 @@ async function listedIssues(db: any, channelId: string, repo: string, issues: Li
  * Queued GitHub work of a channel whose link changed: it never runs on the new repository or
  * host. A cancelled comment is said in its card's thread and retried by the next Check PR.
  */
-async function cancelQueued(db: any, channelId: string): Promise<Notice[]> {
+async function cancelQueued(db: PoolClient, channelId: string): Promise<Notice[]> {
     const cancelled = (await db.query(`UPDATE github_commands SET status = 'failed', result = '{"error":"binding_changed"}', finished_at = NOW()
         WHERE channel_id = $1 AND status = 'queued' RETURNING *`, [channelId])).rows;
     const notices: Notice[] = [];
@@ -79,7 +80,7 @@ export async function githubIssueRoutes(app: FastifyInstance) {
     }
 
     // GET /channels/:id/github → { link: { repo, hostId, hostName, hostRevoked } | null, canLink, canImport }
-    app.get(root, { schema: { params: { type: 'object', properties: { id: ID } } } }, async (request, reply) => {
+    app.get(root, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, false);
         if (no) return reply.status(no.status).send(no.body);
@@ -96,9 +97,9 @@ export async function githubIssueRoutes(app: FastifyInstance) {
     // PUT /channels/:id/github { repo, hostId } → 200 { link }. The owner only.
     app.put(root, {
         schema: {
-            params: { type: 'object', properties: { id: ID } },
+            params: { type: 'object', properties: { id: ULID_SCHEMA } },
             body: { type: 'object', additionalProperties: false, required: ['repo', 'hostId'], properties: {
-                repo: { type: 'string', maxLength: 140, pattern: REPO_PATTERN }, hostId: ID,
+                repo: { type: 'string', maxLength: 140, pattern: REPO_PATTERN }, hostId: ULID_SCHEMA,
             } },
         },
     }, async (request, reply) => {
@@ -140,7 +141,7 @@ export async function githubIssueRoutes(app: FastifyInstance) {
     });
 
     // DELETE /channels/:id/github → 204. Cards made from its issues keep their link.
-    app.delete(root, { schema: { params: { type: 'object', properties: { id: ID } } } }, async (request, reply) => {
+    app.delete(root, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, false);
         if (no) return reply.status(no.status).send(no.body);
@@ -158,7 +159,7 @@ export async function githubIssueRoutes(app: FastifyInstance) {
 
     // POST /channels/:id/github/issues → 202 { id, status }: the host lists the open issues.
     // One list at a time per channel: a request while one is pending returns that one.
-    app.post(`${root}/issues`, { schema: { params: { type: 'object', properties: { id: ID } } } }, async (request, reply) => {
+    app.post(`${root}/issues`, { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, true);
         if (no) return reply.status(no.status).send(no.body);
@@ -184,7 +185,7 @@ export async function githubIssueRoutes(app: FastifyInstance) {
 
     // GET /channels/:id/github/commands/:commandId → { id, action, status, repo, result } (issue lists only)
     app.get(`${root}/commands/:commandId`, {
-        schema: { params: { type: 'object', properties: { id: ID, commandId: ID } } },
+        schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, commandId: ULID_SCHEMA } } },
     }, async (request, reply) => {
         const { id: channelId, commandId } = request.params as any, db = request.dbClient!;
         const no = await denied(request, channelId, true);
@@ -205,9 +206,9 @@ export async function githubIssueRoutes(app: FastifyInstance) {
     // The issue's title, text and link come from the host's list, never from the request.
     app.post(`${root}/issues/import`, {
         schema: {
-            params: { type: 'object', properties: { id: ID } },
+            params: { type: 'object', properties: { id: ULID_SCHEMA } },
             body: { type: 'object', additionalProperties: false, required: ['commandId', 'number'], properties: {
-                commandId: ID, number: { type: 'integer', minimum: 1, maximum: 2147483647 },
+                commandId: ULID_SCHEMA, number: { type: 'integer', minimum: 1, maximum: 2147483647 },
                 profile: { type: ['string', 'null'], minLength: 1, maxLength: 32 }, start: { type: 'boolean' },
             } },
         },
@@ -322,7 +323,7 @@ export async function githubIssueRoutes(app: FastifyInstance) {
     // POST /agent-hosts/@me/github-commands/:commandId/result { claimToken, success, result } → 200 { ok }
     app.post('/agent-hosts/@me/github-commands/:commandId/result', {
         schema: {
-            params: { type: 'object', properties: { commandId: ID } },
+            params: { type: 'object', properties: { commandId: ULID_SCHEMA } },
             body: { type: 'object', additionalProperties: false, required: ['claimToken', 'success', 'result'], properties: {
                 claimToken: { type: 'string', minLength: 10, maxLength: 200 }, success: { type: 'boolean' },
                 result: { type: 'object', additionalProperties: false, properties: {

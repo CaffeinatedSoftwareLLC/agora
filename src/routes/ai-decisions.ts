@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { requireAdmin } from './ai-config';
 import { auditAiChange, changedFields } from '../lib/ai-audit';
 import { DECISION_USES, USE_COLUMN, decisionSettingsFromRow, type DecisionSettings, type DecisionUse } from '../ai/decide';
+import type { PoolClient } from 'pg';
 
 /**
  * Decision model settings (docs/planning/jev-wbs.md, J0.3): one switch, budget share
@@ -37,7 +38,7 @@ function snapshot(s: DecisionSettings): Record<string, unknown> {
     return flat;
 }
 
-async function view(db: any, serverId: string, settings: DecisionSettings) {
+async function view(db: PoolClient, serverId: string, settings: DecisionSettings) {
     const routes = await db.query(
         `SELECT r.capability, r.enabled, r.model, p.label, p.adapter, p.enabled AS provider_enabled
          FROM ai_capability_routes r JOIN ai_providers p ON p.id = r.provider_id

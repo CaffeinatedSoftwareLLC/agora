@@ -5,6 +5,7 @@ import { asService } from '../lib/agent-sessions';
 import { postNotice } from '../lib/agent-runs';
 import { normalizeReservationPath, noticePathList, reservationJson, reservationPathsOverlap } from '../lib/file-reservations';
 import { generateUlid } from '../utils/ulid';
+import type { PoolClient } from 'pg';
 
 class ReservationError extends Error {
     constructor(public status: number, public body: any) { super(body.error); }
@@ -27,7 +28,7 @@ async function liveSession(request: FastifyRequest, channelId: string) {
         LIMIT 1 FOR UPDATE OF s`, [request.userId, channelId]);
     return result.rows[0] ?? fail(409, 'no_live_session');
 }
-async function checkThread(db: any, channelId: string, threadId: string | null) {
+async function checkThread(db: PoolClient, channelId: string, threadId: string | null) {
     if (!threadId) return;
     const row = await db.query(`SELECT 1 FROM messages WHERE id = $1 AND channel_id = $2 AND thread_id IS NULL AND deleted_at IS NULL`, [threadId, channelId]);
     if (!row.rows.length) fail(403, 'thread_access_denied');
@@ -126,7 +127,7 @@ export async function fileReservationRoutes(app: FastifyInstance) {
         } catch (e) { if (e instanceof ReservationError) return reply.status(e.status).send(e.body); throw e; }
     });
 }
-async function lockWorkspace(db: any, serverId: string, workspaceId: string) {
+async function lockWorkspace(db: PoolClient, serverId: string, workspaceId: string) {
     // Transaction-scoped serialization also covers different sessions, channels and hosts.
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${serverId.trim()}:${workspaceId}`]);
 }

@@ -44,7 +44,7 @@ export const BOX_TERMINAL_OWNER_SQL = `(CASE WHEN b.owner_wipe_owed_at IS NOT NU
 export const BOX_APPROVER_SQL = `COALESCE(${BOX_OWNER_SQL}, srv.owner_id)`;
 
 /** Who decides the box's edge requests, or null when there is no such box. Runs as the table owner. */
-export async function boxApproverId(db: any, boxId: string): Promise<string | null> {
+async function boxApproverId(db: any, boxId: string): Promise<string | null> {
     const row = (await db.query(
         `SELECT ${BOX_APPROVER_SQL} AS approver_id
          FROM agent_boxes b JOIN agent_profiles p ON p.id = b.profile_id JOIN servers srv ON srv.id = b.server_id WHERE b.id = $1`,

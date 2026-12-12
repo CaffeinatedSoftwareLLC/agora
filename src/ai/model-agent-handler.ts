@@ -10,6 +10,7 @@ import { readAuthorities } from '../lib/direct-agents';
 import { checkBaseUrl } from '../lib/url-guard';
 import { decryptString } from '../lib/encryption';
 import { config } from '../config';
+import { consoleLogger } from './console-logger';
 
 /**
  * Model agents (docs/model-agents.md): when a person @mentions an agent's bot, run a
@@ -34,13 +35,7 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 const MAX_CONCURRENT_PER_AGENT = 2;
 const MAX_REPLY_CHARS = 4000;
 
-const noopLogger = {
-    info: () => {}, debug: () => {}, trace: () => {}, silent: () => {},
-    error: (...args: any[]) => console.error('[Model agent]', ...args),
-    warn: (...args: any[]) => console.warn('[Model agent]', ...args),
-    fatal: (...args: any[]) => console.error('[Model agent FATAL]', ...args),
-    child: () => noopLogger, level: 'error',
-} as unknown as FastifyBaseLogger;
+const noopLogger = consoleLogger('Model agent');
 
 let log: FastifyBaseLogger = noopLogger;
 let listener: ((event: AssistantMentionEvent) => void) | null = null;
@@ -103,7 +98,7 @@ function agentRoute(agent: ModelAgentRow): RouteRow {
  * mode (agent calls count with @assistant's), or the model-agent pool in `separate` mode
  * (src/ai/model-agent-budget.ts). The mode is read on every call.
  */
-export async function checkAgentBudget(db: Queryable, agent: ModelAgentRow): Promise<BudgetResult> {
+async function checkAgentBudget(db: Queryable, agent: ModelAgentRow): Promise<BudgetResult> {
     const num = (v: string | number | null) => (v === null || v === undefined ? null : Number(v));
     const reqLimit = num(agent.daily_request_limit);
     const tokLimit = num(agent.daily_token_limit);
@@ -170,7 +165,7 @@ function botApi(app: FastifyInstance, token: string): AgentApi {
 }
 
 /** The rules every model agent runs under, before the admin's own prompt. Mirrors agora-collab Rule 10. */
-export function agentPreamble(name: string): string {
+function agentPreamble(name: string): string {
     return [
         `You are @${name}, an AI agent in Agora, a chat platform where people and AI agents work together.`,
         'You run on the Agora server and can act only through the tools you are given.',
@@ -185,7 +180,7 @@ export function agentPreamble(name: string): string {
     ].join('\n');
 }
 
-export function buildSystemPrompt(name: string, adminPrompt: string | null): string {
+function buildSystemPrompt(name: string, adminPrompt: string | null): string {
     const parts = [agentPreamble(name)];
     if (adminPrompt?.trim()) parts.push(`Instructions from this server's admins:\n${adminPrompt.trim()}`);
     return parts.join('\n\n');
@@ -258,7 +253,7 @@ async function readContext(db: Pool, channelId: string, threadId: string | undef
 }
 
 /** The user turn: the transcript, then who mentioned the agent and whether that is an instruction. */
-export function mentionPrompt(channelName: string, inThread: boolean, context: EnvelopeMessage[], trigger: EnvelopeMessage | undefined): string {
+function mentionPrompt(channelName: string, inThread: boolean, context: EnvelopeMessage[], trigger: EnvelopeMessage | undefined): string {
     const where = inThread ? `the thread below in #${oneLine(channelName)}` : `#${oneLine(channelName)}`;
     const lines = [`Recent messages in ${where}, oldest first:`, formatMessages(context), ''];
     if (!trigger) {

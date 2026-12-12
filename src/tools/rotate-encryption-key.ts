@@ -4,7 +4,7 @@ import { storage } from '../lib/storage';
 import { rotateEncryptionKey } from '../lib/storage-maintenance';
 
 /**
- * Re-encrypt every stored file and AI provider key under a new key.
+ * Re-encrypt every stored file and every sealed secret under a new key.
  *
  *   AGORA_ENCRYPTION_KEY       the current key (as the server uses it)
  *   AGORA_NEW_ENCRYPTION_KEY   the key to move to (64 hex characters)
@@ -34,6 +34,7 @@ async function main() {
         }
         console.log(`Rotated ${result.files} file(s) and ${result.providerKeys} provider key(s); `
             + `${result.filesAlreadyDone} file(s) were already done; ${result.missing.length} missing from storage.`);
+        if (result.otherSecrets) console.log(`Rotated ${result.otherSecrets} box, model agent and login secret(s).`);
         if (result.pushHandles) console.log(`Rotated ${result.pushHandles} push handle(s).`);
         for (const id of result.missing) console.log(`  missing blob for file ${id} (left as it was)`);
         console.log('Now set AGORA_ENCRYPTION_KEY to the new key and start the server. Keep the old key until you have checked that files open.');

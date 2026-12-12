@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { asService } from '../lib/agent-sessions';
 import { canViewChannel } from '../lib/channel-access';
+import { ULID_SCHEMA } from './shared';
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
-const params = (extra: object = {}) => ({ type: 'object', properties: { id: ID, artifactId: ID, ...extra } });
+const params = (extra: object = {}) => ({ type: 'object', properties: { id: ULID_SCHEMA, artifactId: ULID_SCHEMA, ...extra } });
 
 /** Canvas artifacts in a channel (src/lib/artifacts.ts). Posting one goes through the message routes. */
 export async function artifactRoutes(app: FastifyInstance) {

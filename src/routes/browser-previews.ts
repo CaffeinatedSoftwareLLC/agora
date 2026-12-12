@@ -12,8 +12,9 @@ import { decryptFile } from '../lib/encryption';
 import { config } from '../config';
 import { generateUlid } from '../utils/ulid';
 import { PLAN_OWNER_ONLY, PLAN_OWNER_SQL, SUBSCRIPTION_OWNER_ONLY, WAKE_AUTH_SQL } from '../lib/provider-terms';
+import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 /** Seconds the host has to screenshot and upload before the claim expires. */
 const LEASE_SECONDS = 90;
 /** A preview no host claimed in this long fails, so the session isn't blocked forever. */
@@ -37,7 +38,7 @@ function emit(request: FastifyRequest, room: string, event: string, data: unknow
 }
 
 /** Fail previews nobody claimed and claims whose lease ran out (no screenshot is replayed). */
-async function expireStale(db: any, where: string, args: unknown[]) {
+async function expireStale(db: PoolClient, where: string, args: unknown[]) {
     await db.query(`UPDATE browser_previews SET status = 'failed', finished_at = NOW(),
             result = jsonb_build_object('error', CASE WHEN status = 'queued' THEN 'host_did_not_claim' ELSE 'host_timeout' END)
         WHERE ${where} AND ((status = 'queued' AND created_at < NOW() - make_interval(secs => ${UNCLAIMED_SECONDS}))
@@ -57,10 +58,10 @@ const view = (r: any) => ({
  */
 export async function browserPreviewRoutes(app: FastifyInstance) {
     app.post('/channels/:id/browser-previews', { schema: {
-        params: { type: 'object', properties: { id: ID } },
+        params: { type: 'object', properties: { id: ULID_SCHEMA } },
         body: { type: 'object', additionalProperties: false, required: ['url'], properties: {
             url: { type: 'string', minLength: 1, maxLength: 2048 },
-            sessionId: ID, threadId: ID,
+            sessionId: ULID_SCHEMA, threadId: ULID_SCHEMA,
             width: { type: 'integer', minimum: 320, maximum: 1920 },
             height: { type: 'integer', minimum: 240, maximum: 1600 },
             fullPage: { type: 'boolean' },
@@ -104,7 +105,7 @@ export async function browserPreviewRoutes(app: FastifyInstance) {
         return reply.status(r.status).send(r.body);
     });
 
-    app.get('/channels/:id/browser-previews/:previewId', { schema: { params: { type: 'object', properties: { id: ID, previewId: ID } } } }, async (request, reply) => {
+    app.get('/channels/:id/browser-previews/:previewId', { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, previewId: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId, previewId } = request.params as any, db = request.dbClient!;
         if (!(await canViewChannel(db, channelId, request.userId, !!request.isBot)).allowed) return reply.status(403).send({ error: 'forbidden' });
         const row = await asService(db, async () => {
@@ -115,7 +116,7 @@ export async function browserPreviewRoutes(app: FastifyInstance) {
     });
 
     // The screenshot a finished preview posted, for the agent that asked (bots can't download files)
-    app.get('/channels/:id/browser-previews/:previewId/screenshot', { schema: { params: { type: 'object', properties: { id: ID, previewId: ID } } } }, async (request, reply) => {
+    app.get('/channels/:id/browser-previews/:previewId/screenshot', { schema: { params: { type: 'object', properties: { id: ULID_SCHEMA, previewId: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id: channelId, previewId } = request.params as any, db = request.dbClient!;
         if (!(await canViewChannel(db, channelId, request.userId, !!request.isBot)).allowed) return reply.status(403).send({ error: 'forbidden' });
         const file = (await asService(db, () => db.query(`SELECT f.storage_key, f.encryption_iv, f.encryption_tag FROM browser_previews p
@@ -160,7 +161,7 @@ export async function browserPreviewRoutes(app: FastifyInstance) {
     });
 
     // Multipart: the text fields first, then the PNG screenshot (left out when it failed)
-    app.post('/agent-hosts/@me/browser-previews/:previewId/result', { schema: { params: { type: 'object', properties: { previewId: ID } } } }, async (request, reply) => {
+    app.post('/agent-hosts/@me/browser-previews/:previewId/result', { schema: { params: { type: 'object', properties: { previewId: ULID_SCHEMA } } } }, async (request, reply) => {
         const db = request.dbClient!, host = request.agentHost!, { previewId } = request.params as any;
         if (!request.isMultipart()) return reply.status(415).send({ error: 'multipart_required' });
         const maxBytes = Number(await getFileSetting(db, 'files.max_size_bytes'));

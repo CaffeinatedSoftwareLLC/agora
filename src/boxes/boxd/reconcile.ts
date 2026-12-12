@@ -24,8 +24,8 @@ import type { BoxRow, BoxStore, PendingAction } from './store';
  */
 
 export const BACKOFF_START_MS = 15_000;
-export const BACKOFF_MAX_MS = 10 * 60_000;
-export const FAIL_WINDOW_MS = 10 * 60_000;
+const BACKOFF_MAX_MS = 10 * 60_000;
+const FAIL_WINDOW_MS = 10 * 60_000;
 export const FAIL_LIMIT = 5;
 export const UPGRADE_WAIT_MS = 15 * 60_000;
 const SUBNET_ATTEMPTS = 8;
@@ -93,7 +93,7 @@ const errText = (err: unknown) => {
  * A side report (to Redis) must never hold boxd up: with Redis down, a client that queues
  * commands neither answers nor rejects. Rejects with a timeout after `ms` if `p` has not settled.
  */
-export const REPORT_TIMEOUT_MS = 2000;
+const REPORT_TIMEOUT_MS = 2000;
 export function settleWithin<T>(p: Promise<T>, ms = REPORT_TIMEOUT_MS): Promise<T> {
     let timer: NodeJS.Timeout;
     const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`no answer within ${ms} ms`)), ms); });

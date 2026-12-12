@@ -14,6 +14,8 @@ import { getRedis } from '../auth/token-blacklist';
 import { boxHasLogin } from '../lib/boxes/adapters';
 import { decideEdgeRequest, EdgeDecisionError, loginBlockedHosts, refreshCard } from '../lib/boxes/edge-requests';
 import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, changeBoxOwner, createBox, deleteBox, patchBox, purgeBox, restoreBox } from '../lib/boxes/service';
+import type { PoolClient } from 'pg';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * Agent boxes, owner API (docs/agent-boxes.md, docs/api-reference.md "Boxes").
@@ -25,12 +27,11 @@ import { BOX_ADAPTERS, BoxError, MODEL_PATTERN, REPO_PATTERN, boxAction, changeB
  * owner or member check. boxd and the edge read the rows these routes write.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 const NAME = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]*$', minLength: 1, maxLength: 32 } as const;
 const REPO = { type: 'string', pattern: REPO_PATTERN, maxLength: 140 } as const;
 const DOMAIN = { type: 'string', pattern: DOMAIN_ENTRY.source, maxLength: 255 } as const;
 /** How long a login's URL, code and pasted code may live in Agora (§8.2). */
-export const LOGIN_TTL_MINUTES = 10;
+const LOGIN_TTL_MINUTES = 10;
 const OPEN_LOGIN = `('requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent')`;
 
 const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
@@ -47,7 +48,7 @@ const BOX_SELECT = `SELECT b.*, p.name, p.adapter, p.auth_mode, p.bot_id,
  * `loginBlockedHosts`, what the login needs allowed first (loginBlockedHosts), so a box that runs
  * but can't log in says so instead of only "running".
  */
-export function boxJson(r: any, loginBlocked: string[] = []) {
+function boxJson(r: any, loginBlocked: string[] = []) {
     return {
         id: r.id.trim(), name: r.name, adapter: r.adapter, auth: r.auth_mode, state: r.state, desiredState: r.desired_state,
         // Whose box it is: the one person who opens its terminals and decides its edge requests. null:
@@ -71,13 +72,13 @@ export function boxJson(r: any, loginBlocked: string[] = []) {
 }
 
 /** The hosts a box's login waits on or failed on: only asked when that is the box's state. */
-async function boxLoginBlocked(db: any, r: any): Promise<string[]> {
+async function boxLoginBlocked(db: PoolClient, r: any): Promise<string[]> {
     const waiting = r.login_state === 'pending' || (r.login_state === 'failed' && r.login_error === 'needs_domain');
     return waiting ? loginBlockedHosts(db, r.id.trim(), r.adapter) : [];
 }
 
 /** Rows to JSON, with each failed or running login's blocked hosts. */
-export async function boxesJson(db: any, rows: any[]): Promise<any[]> {
+async function boxesJson(db: PoolClient, rows: any[]): Promise<any[]> {
     const out = [];
     for (const r of rows) out.push(boxJson(r, await boxLoginBlocked(db, r)));
     return out;
@@ -93,7 +94,7 @@ function loginJson(r: any, blockedHosts: string[] = []) {
 }
 
 /** Logins past their 10 minutes end, and their URL, code and pasted code go with them. */
-export async function expireBoxLogins(db: any, boxId: string): Promise<void> {
+export async function expireBoxLogins(db: PoolClient, boxId: string): Promise<void> {
     const r = await db.query(
         `UPDATE box_login_requests SET status = 'expired', verification_url = NULL, user_code = NULL,
                 pasted_code_enc = NULL, pasted_code_iv = NULL, pasted_code_tag = NULL, updated_at = NOW()
@@ -161,7 +162,7 @@ async function githubLogin(token: string): Promise<string | null> {
 
 export async function boxRoutes(app: FastifyInstance) {
     // GET /servers/:serverId/boxes → { boxes } (members, read-only)
-    app.get('/servers/:serverId/boxes', { schema: { params: { type: 'object', properties: { serverId: ID } } } }, async (request, reply) => {
+    app.get('/servers/:serverId/boxes', { schema: { params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA } } } }, async (request, reply) => {
         const userId = person(request, reply);
         if (!userId) return reply;
         const { serverId } = request.params as any;
@@ -180,7 +181,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // POST /servers/:serverId/boxes → 201 { box }
     app.post('/servers/:serverId/boxes', {
         schema: {
-            params: { type: 'object', properties: { serverId: ID } },
+            params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['name', 'adapter', 'homeChannelId'], additionalProperties: false,
                 properties: {
@@ -188,9 +189,9 @@ export async function boxRoutes(app: FastifyInstance) {
                     adapter: { type: 'string', enum: [...BOX_ADAPTERS] },
                     auth: { type: 'string', enum: ['subscription', 'api_key'] },
                     apiKey: { type: 'string', minLength: 8, maxLength: 512, pattern: '^[\\x21-\\x7e]+$' },
-                    homeChannelId: ID,
+                    homeChannelId: LENGTH_ID_SCHEMA,
                     // Whose box it is: a member of this server; the server owner when left out
-                    ownerId: ID,
+                    ownerId: LENGTH_ID_SCHEMA,
                     repos: { type: 'array', maxItems: 20, items: REPO },
                     // agora-host's claim schema refuses anything else, so such a box would never wake
                     model: { type: ['string', 'null'], minLength: 1, maxLength: 64, pattern: MODEL_PATTERN },
@@ -214,7 +215,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // PATCH /boxes/:boxId → { box }
     app.patch('/boxes/:boxId', {
         schema: {
-            params: { type: 'object', properties: { boxId: ID } },
+            params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, minProperties: 1,
                 properties: {
@@ -223,12 +224,12 @@ export async function boxRoutes(app: FastifyInstance) {
                     cpus: { type: 'number', exclusiveMinimum: 0, maximum: 16 },
                     memoryMb: { type: 'integer', minimum: 512, maximum: 65536 },
                     pids: { type: 'integer', minimum: 64, maximum: 16384 },
-                    homeChannelId: ID,
+                    homeChannelId: LENGTH_ID_SCHEMA,
                     terminalIdleMinutes: { type: 'integer', minimum: 1, maximum: 240 },
                     terminalMaxHours: { type: 'integer', minimum: 1, maximum: 24 },
                     terminalRateKbps: { type: 'integer', minimum: 16, maximum: 8192 },
                     // Give the box to someone else. That wipes it (a reset), so it takes the box's name in `confirm`
-                    ownerId: ID,
+                    ownerId: LENGTH_ID_SCHEMA,
                     confirm: { type: 'string', maxLength: 64 },
                 },
             },
@@ -266,7 +267,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // POST /boxes/:boxId/actions { action, confirm? } → { box }
     app.post('/boxes/:boxId/actions', {
         schema: {
-            params: { type: 'object', properties: { boxId: ID } },
+            params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['action'], additionalProperties: false,
                 properties: {
@@ -283,7 +284,7 @@ export async function boxRoutes(app: FastifyInstance) {
     }));
 
     // DELETE /boxes/:boxId → 204: its host and bot tokens stop working now
-    app.delete('/boxes/:boxId', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.delete('/boxes/:boxId', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
             if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
             await deleteBox(db, { id: box.id.trim(), host_id: box.host_id.trim(), bot_id: box.bot_id.trim() });
@@ -292,7 +293,7 @@ export async function boxRoutes(app: FastifyInstance) {
         }));
 
     // POST /boxes/:boxId/restore → { box } (within the 7 days)
-    app.post('/boxes/:boxId/restore', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.post('/boxes/:boxId/restore', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
             // Its owner may have been given a budget while it was deleted (routes/budgets.ts does not see deleted boxes)
             const refused = await unmeteredBoxRefusal(db, box.id.trim(), box.box_approver_id?.trim() ?? null);
@@ -304,7 +305,7 @@ export async function boxRoutes(app: FastifyInstance) {
         }));
 
     // POST /boxes/:boxId/purge → { box }: the home volume goes on boxd's next pass
-    app.post('/boxes/:boxId/purge', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.post('/boxes/:boxId/purge', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
             await purgeBox(db, box.id.trim());
             await audit(db, box, request.userId!, 'box_purge');
@@ -315,7 +316,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // PUT /boxes/:boxId/policies/:channelId { autoPush, autoPr } → { policy }
     app.put('/boxes/:boxId/policies/:channelId', {
         schema: {
-            params: { type: 'object', properties: { boxId: ID, channelId: ID } },
+            params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA, channelId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['autoPush', 'autoPr'], additionalProperties: false,
                 properties: { autoPush: { type: 'boolean' }, autoPr: { type: 'boolean' } } },
         },
@@ -338,7 +339,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // ─── CLI login inside the box (§8.2) ───
 
     // POST /boxes/:boxId/login → 201 { login }: a new request the box's host claims; an open one is cancelled
-    app.post('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.post('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
             if (box.desired_state === 'deleted') throw new BoxError(409, 'box_deleted');
             // An API-key-only CLI (opencode) has no login of its own to relay (adapters.ts)
@@ -359,7 +360,7 @@ export async function boxRoutes(app: FastifyInstance) {
         }));
 
     // GET /boxes/:boxId/login → { login | null }: the latest request
-    app.get('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.get('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, false, async (db, box) => {
             await expireBoxLogins(db, box.id);
             const row = await db.query(`SELECT * FROM box_login_requests WHERE box_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, [box.id]);
@@ -374,7 +375,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // POST /boxes/:boxId/login/code { code } → { login }: the code Anthropic showed (Claude only)
     app.post('/boxes/:boxId/login/code', {
         schema: {
-            params: { type: 'object', properties: { boxId: ID } },
+            params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['code'], additionalProperties: false,
                 // Up to 4096: Devin's paste flow can take a whole token, whose length isn't documented
                 properties: { code: { type: 'string', minLength: 1, maxLength: 4096, pattern: '^[\\x21-\\x7e]+$' } } },
@@ -395,7 +396,7 @@ export async function boxRoutes(app: FastifyInstance) {
     }));
 
     // DELETE /boxes/:boxId/login → 204: cancel the open login
-    app.delete('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: ID } } } },
+    app.delete('/boxes/:boxId/login', { schema: { params: { type: 'object', properties: { boxId: LENGTH_ID_SCHEMA } } } },
         async (request, reply) => owned(request, reply, true, async (db, box) => {
             const r = await db.query(
                 `UPDATE box_login_requests SET status = 'cancelled', verification_url = NULL, user_code = NULL,
@@ -412,7 +413,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // POST /box-edge-requests/:requestId { decision } → { status }
     app.post('/box-edge-requests/:requestId', {
         schema: {
-            params: { type: 'object', properties: { requestId: ID } },
+            params: { type: 'object', properties: { requestId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['decision'], additionalProperties: false,
                 properties: { decision: { type: 'string', enum: ['allow', 'deny', 'always', 'wildcard'] } } },
         },
@@ -436,7 +437,7 @@ export async function boxRoutes(app: FastifyInstance) {
     // PUT /servers/:serverId/github-credential { token } → { accountLogin }
     app.put('/servers/:serverId/github-credential', {
         schema: {
-            params: { type: 'object', properties: { serverId: ID } },
+            params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['token'], additionalProperties: false,
                 properties: { token: { type: 'string', minLength: 20, maxLength: 255, pattern: '^[A-Za-z0-9_]+$' } } },
         },
@@ -459,7 +460,7 @@ export async function boxRoutes(app: FastifyInstance) {
     });
 
     // GET /servers/:serverId/github-credential → { set, accountLogin, setAt }
-    app.get('/servers/:serverId/github-credential', { schema: { params: { type: 'object', properties: { serverId: ID } } } }, async (request, reply) => {
+    app.get('/servers/:serverId/github-credential', { schema: { params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA } } } }, async (request, reply) => {
         const serverId = await requireServerOwner(request, reply);
         if (!serverId) return reply;
         const db = request.dbClient!;
@@ -468,7 +469,7 @@ export async function boxRoutes(app: FastifyInstance) {
     });
 
     // DELETE /servers/:serverId/github-credential → 204
-    app.delete('/servers/:serverId/github-credential', { schema: { params: { type: 'object', properties: { serverId: ID } } } }, async (request, reply) => {
+    app.delete('/servers/:serverId/github-credential', { schema: { params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA } } } }, async (request, reply) => {
         const serverId = await requireServerOwner(request, reply);
         if (!serverId) return reply;
         const db = request.dbClient!;
@@ -477,7 +478,7 @@ export async function boxRoutes(app: FastifyInstance) {
     });
 }
 
-async function audit(db: any, box: any, userId: string, action: string) {
+async function audit(db: PoolClient, box: any, userId: string, action: string) {
     await db.query(
         `INSERT INTO audit_log (id, server_id, actor_id, action, target_type, target_id, changes) VALUES ($1, $2, $3, $4, 'box', $5, $6)`,
         [generateUlid(), box.server_id, userId, action, box.id, JSON.stringify({ name: box.name })]
@@ -486,7 +487,7 @@ async function audit(db: any, box: any, userId: string, action: string) {
 
 /** Run `fn` as the table owner on a box the caller owns (the box tables aren't visible to app_user). */
 async function owned(request: FastifyRequest, reply: FastifyReply, lock: boolean,
-                     fn: (db: any, box: any) => Promise<{ status: number; body?: any }>, by: 'server' | 'box' = 'server') {
+                     fn: (db: PoolClient, box: any) => Promise<{ status: number; body?: any }>, by: 'server' | 'box' = 'server') {
     const db = request.dbClient!;
     return run(reply, () => asService(db, async () => fn(db, await ownedBox(request, lock, by))));
 }

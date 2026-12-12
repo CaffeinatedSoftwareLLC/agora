@@ -1,10 +1,9 @@
 import { FastifyInstance } from 'fastify';
-import path from 'path';
 import { generateUlid } from '../utils/ulid';
 import { Permissions } from '../permissions';
 import { checkChannelPermissions as checkFilePermissions, uploadPermissions } from '../lib/channel-access';
 import { storage } from '../lib/storage';
-import { encryptFile, decryptFile } from '../lib/encryption';
+import { decryptFile } from '../lib/encryption';
 import { INLINE_SAFE_MIMES } from '../lib/file-validation';
 import { storeFile, uploadByteLimit, FILE_TOO_LARGE, readUploadPart } from '../lib/file-store';
 import { searchChannelFiles, MAX_LIMIT } from '../lib/file-search';
@@ -15,6 +14,7 @@ import { encodeRfc5987 } from '../lib/http-utils';
 import { config } from '../config';
 import { fileAttachmentUpdateInTransaction } from '../lib/file-attachment-updates';
 import { asService } from '../lib/agent-sessions';
+import { ULID_SCHEMA } from './shared';
 
 /** Bound uploader text for a plain-text audit notice (no Markdown interpretation). */
 function auditFilename(filename: string): string {
@@ -28,7 +28,7 @@ export async function fileRoutes(app: FastifyInstance) {
     app.route({
         method: ['POST', 'DELETE'], url: '/files/:fileId/trust',
         schema: { params: { type: 'object', required: ['fileId'], properties: {
-            fileId: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+            fileId: ULID_SCHEMA,
         } } },
         handler: async (request, reply) => {
             if (request.isBot) return reply.status(403).send({ error: 'Only the server owner may change file trust' });

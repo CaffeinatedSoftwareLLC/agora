@@ -15,7 +15,7 @@ import type { Queryable } from './routing';
 /** The request is cut to this many characters before it is shown to the model. */
 const MAX_REQUEST_CHARS = 2000;
 
-export interface IntentDecision {
+interface IntentDecision {
     intent: AssistantIntent;
     /** `model`: the decision model chose. `rules`: the keyword rules chose. */
     source: 'model' | 'rules';

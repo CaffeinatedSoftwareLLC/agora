@@ -177,7 +177,7 @@ async function authorize(deps: EdgeDeps, box: EdgeBox, repo: BoxRepo, token: str
 }
 
 /** Current values of the repo's refs on GitHub (absent refs are missing from the map), or null. */
-export async function readRefs(deps: EdgeDeps, repo: BoxRepo, token: string): Promise<Map<string, string> | null> {
+async function readRefs(deps: EdgeDeps, repo: BoxRepo, token: string): Promise<Map<string, string> | null> {
     try {
         const res = await requestBuffered(upstreamUrl(deps, repo, 'info/refs?service=git-upload-pack'), {
             headers: { authorization: gitAuth(token), 'user-agent': GIT_UA }, maxBytes: 32 * 1024 * 1024,

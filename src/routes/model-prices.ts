@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { requireInstanceAdmin } from '../auth/middleware';
 import { generateUlid } from '../utils/ulid';
 import { keepsWholeId, listModelPrices, MODEL_PRICE_COLUMNS, modelPriceRow, normalizeModel, priceProvider, STORED_MODEL } from '../lib/model-prices';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * The price table per model (docs/model-prices.md): read, add or correct a row, remove a row.
@@ -9,7 +10,7 @@ import { keepsWholeId, listModelPrices, MODEL_PRICE_COLUMNS, modelPriceRow, norm
  * capability routes and model agents.
  */
 
-const idParams = { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } } };
+const idParams = { type: 'object', additionalProperties: false, required: ['id'], properties: { id: ULID_SCHEMA } };
 // Up to $1,000,000 per million tokens: far above any real price, far below what a BIGINT sum can hold
 const price = { type: 'integer', minimum: 0, maximum: 1_000_000_000_000 };
 const nullablePrice = { type: ['integer', 'null'], minimum: 0, maximum: 1_000_000_000_000 };

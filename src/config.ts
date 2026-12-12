@@ -37,6 +37,24 @@ function webauthnOrigins(): string[] {
     return [...new Set(defaults)];
 }
 
+/**
+ * TRUST_PROXY, as Fastify's `trustProxy`: 'true' trusts every X-Forwarded-For hop (a client can
+ * write its own leftmost entry, so it is only right when the client address does not matter),
+ * a number trusts that many hops from the socket, anything else is a comma-separated list of
+ * addresses, CIDR ranges or proxy-addr's names (loopback, linklocal, uniquelocal) of the proxies
+ * to believe. The first address on the chain that is not one of them is the client.
+ */
+export function parseTrustProxy(v: string | undefined): boolean | string[] | ((address: string, hop: number) => boolean) {
+    const t = v?.trim().toLowerCase() ?? '';
+    if (t === '' || t === 'false' || t === '0') return false;
+    if (t === 'true') return true;
+    // Fastify 5 treats a bare number as "trust nobody" (lib/request.js, getTrustProxyFn), so a hop
+    // count is a function: hop 0 is the socket's peer, hop i the i-th entry from the right of
+    // X-Forwarded-For (@fastify/proxy-addr, which calls trust(address, i))
+    if (/^\d+$/.test(t)) { const n = Number(t); return (_address, hop) => hop < n; }
+    return t.split(/\s*,\s*/).filter(Boolean);
+}
+
 export const config = {
     dbUrl: process.env.DATABASE_URL ?? 'postgres://accord:accord@localhost:5432/accord_test',
     testDbUrl: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? 'postgres://accord:accord@localhost:5432/accord_test',
@@ -46,7 +64,7 @@ export const config = {
     // The port agents on this machine reach the API at. In the Docker install the API listens
     // on 3000 inside its container and compose publishes it on AGORA_API_PORT.
     agentApiPort: parseInt(process.env.AGORA_API_PORT ?? process.env.PORT ?? '3000', 10),
-    trustProxy: process.env.TRUST_PROXY === 'true',
+    trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
     // How long one speech/transcription call to a provider may take before it is abandoned
     voiceProviderTimeoutMs: parseInt(process.env.VOICE_PROVIDER_TIMEOUT_MS ?? '60000', 10),
     corsOrigin: process.env.CORS_ORIGIN || undefined,

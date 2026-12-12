@@ -109,7 +109,7 @@ Fixed in the compose file: `AGORA_API_URL=http://api:3000`, and port 3100, which
 
 Before the token is checked, a request may only be an `initialize` of at most 64 KB; requests on a session may be up to 16 MB. A body must arrive within 30 s.
 
-The service passes the `X-Forwarded-For` chain it received on to the API, so the token list shows the address the API would have seen for a direct request, not the service's. Like any `X-Forwarded-For` behind `TRUST_PROXY=true`, a client can write its own leftmost entry: treat it as a hint, not proof of where a request came from.
+The service passes the `X-Forwarded-For` chain it received on to the API, so the token list shows the address the API would have seen for a direct request, not the service's. The Docker install sets `TRUST_PROXY=loopback,uniquelocal`: the API takes the first address on the chain that is not a private one, so an entry a client wrote in front of the real address does not count.
 
 ## Health
 

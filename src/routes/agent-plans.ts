@@ -1,6 +1,8 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { isServerOwner } from '../lib/direct-agents';
 import { asService } from '../lib/agent-sessions';
+import type { PoolClient } from 'pg';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * ChatGPT plan connections for 'siwc' profiles (docs/codex-chatgpt-plan.md).
@@ -25,12 +27,12 @@ import { asService } from '../lib/agent-sessions';
  */
 
 /** The host polls every few seconds: a request it hasn't picked up after this, it isn't running or can't. */
-export const REQUEST_TIMEOUT_SECONDS = 120;
+const REQUEST_TIMEOUT_SECONDS = 120;
 /** The host's own sign-in times out after 5 minutes; this is the server's backstop. */
-export const SIGN_IN_TIMEOUT_SECONDS = 600;
+const SIGN_IN_TIMEOUT_SECONDS = 600;
 
 /** Fail this server's stale plan requests (#115). */
-export async function expireStalePlanRequests(db: any, serverId: string): Promise<void> {
+async function expireStalePlanRequests(db: PoolClient, serverId: string): Promise<void> {
     await db.query(
         `UPDATE agent_plan_connections SET status = 'failed', updated_at = NOW(),
              error = CASE WHEN status = 'in_progress' THEN 'sign_in_timeout' ELSE 'request_timed_out' END
@@ -41,7 +43,6 @@ export async function expireStalePlanRequests(db: any, serverId: string): Promis
     );
 }
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 const NAME = { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]*$', minLength: 1, maxLength: 32 } as const;
 
 function planJson(r: any) {
@@ -79,7 +80,7 @@ export async function agentPlanRoutes(app: FastifyInstance) {
     // Ask the profile's host to start Sign in with ChatGPT (connect) or sign out (disconnect).
     app.post('/servers/:serverId/agent-profiles/:profileId/plan', {
         schema: {
-            params: { type: 'object', properties: { serverId: ID, profileId: ID } },
+            params: { type: 'object', properties: { serverId: LENGTH_ID_SCHEMA, profileId: LENGTH_ID_SCHEMA } },
             body: { type: 'object', required: ['action'], additionalProperties: false,
                 properties: { action: { type: 'string', enum: ['connect', 'disconnect'] } } },
         },

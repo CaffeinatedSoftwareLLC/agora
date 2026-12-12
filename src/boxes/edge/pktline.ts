@@ -6,10 +6,10 @@
  * pkt-line: 4 hex digits of length (including themselves), then the payload; "0000" is a flush.
  */
 
-export const MAX_PKT_LEN = 65520;
+const MAX_PKT_LEN = 65520;
 export const MAX_COMMANDS = 50;
 /** The command section is small: 50 commands with long refs and the capability list fit easily. */
-export const MAX_COMMAND_SECTION = 64 * 1024;
+const MAX_COMMAND_SECTION = 64 * 1024;
 export const ZERO_OID = /^0+$/;
 
 export function pkt(payload: string | Buffer): Buffer {

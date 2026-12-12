@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 
 export const GITHUB_BASE = 'https://github.com';
 export const GITHUB_API_BASE = 'https://api.github.com';
-export const USER_AGENT = 'agora-edge';
+const USER_AGENT = 'agora-edge';
 
 export interface Upstream { req: ClientRequest; response: Promise<IncomingMessage> }
 

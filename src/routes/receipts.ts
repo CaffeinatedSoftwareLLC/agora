@@ -11,6 +11,8 @@ import {
     RECEIPT_KINDS, attachEvidence, listChannelReceipts, listThreadReceipts, readReceipt, receiptUpdate, setVerdict, settleFinishedRuns,
     type Receipt, type SelfReport,
 } from '../lib/receipts';
+import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * The receipts ledger over HTTP (docs/receipts.md, src/lib/receipts.ts).
@@ -25,7 +27,6 @@ import {
  *   (src/lib/commit-check.ts); the answer is kept beside the grade, never in it.
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const KIND = { type: 'string', enum: [...RECEIPT_KINDS] } as const;
 
 function emit(request: FastifyRequest, notices: Notice[]) {
@@ -48,7 +49,7 @@ export interface DisputeWake { woke: boolean; sessionId?: string; reason?: 'no_l
  * a plan-owned agent only from its plan owner, in a session that owner started. A refused wake
  * gets the usual notice. Runs as the service role.
  */
-async function postDispute(db: any, receipt: Receipt, userId: string, note: string, notices: Notice[]): Promise<{ messageId: string; wake: DisputeWake }> {
+async function postDispute(db: PoolClient, receipt: Receipt, userId: string, note: string, notices: Notice[]): Promise<{ messageId: string; wake: DisputeWake }> {
     const channelId = receipt.channelId;
     const parent = (await db.query(`SELECT thread_closed_at FROM messages WHERE id = $1 AND channel_id = $2`, [receipt.threadId, channelId])).rows[0];
     // A closed thread takes no replies: the dispute goes to the channel
@@ -83,7 +84,7 @@ async function postDispute(db: any, receipt: Receipt, userId: string, note: stri
 }
 
 /** The message this person's dispute of the receipt was posted as, the latest if there are several. */
-async function disputeMessageOf(db: any, receiptId: string, userId: string): Promise<string | null> {
+async function disputeMessageOf(db: PoolClient, receiptId: string, userId: string): Promise<string | null> {
     const row = (await db.query(
         `SELECT btrim(id) AS id FROM messages WHERE system_event = 'receipt_verdict' AND author_id = $2 AND system_data->>'receiptId' = $1
          ORDER BY id DESC LIMIT 1`,
@@ -92,7 +93,7 @@ async function disputeMessageOf(db: any, receiptId: string, userId: string): Pro
     return row?.id ?? null;
 }
 
-async function wakeAuthor(db: any, receipt: Receipt, userId: string, messageId: string, threadId: string | null,
+async function wakeAuthor(db: PoolClient, receipt: Receipt, userId: string, messageId: string, threadId: string | null,
                           say: (text: string) => Promise<void>): Promise<DisputeWake> {
     if (!receipt.author?.bot) return { woke: false, reason: 'not_an_agent' };
     const botId = receipt.author.id;
@@ -132,7 +133,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // GET /channels/:id/threads/:threadId/receipts?kind → 200 { receipts }, oldest first
     app.get('/channels/:id/threads/:threadId/receipts', {
         schema: {
-            params: { type: 'object', required: ['id', 'threadId'], properties: { id: ID, threadId: ID } },
+            params: { type: 'object', required: ['id', 'threadId'], properties: { id: ULID_SCHEMA, threadId: ULID_SCHEMA } },
             querystring: { type: 'object', additionalProperties: false, properties: { kind: KIND } },
         },
     }, async (request, reply) => {
@@ -150,7 +151,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // GET /channels/:id/receipts?since&kind&limit → 200 { receipts }, most recently changed first
     app.get('/channels/:id/receipts', {
         schema: {
-            params: { type: 'object', required: ['id'], properties: { id: ID } },
+            params: { type: 'object', required: ['id'], properties: { id: ULID_SCHEMA } },
             querystring: { type: 'object', additionalProperties: false, properties: {
                 since: { type: 'string', minLength: 1, maxLength: 64 },
                 kind: KIND,
@@ -174,7 +175,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // POST /channels/:id/receipts/:receiptId/verdict → 200 { receipt, messageId?, wake? }
     app.post('/channels/:id/receipts/:receiptId/verdict', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, required: ['verdict'],
                 properties: {
@@ -226,7 +227,7 @@ export async function receiptRoutes(app: FastifyInstance) {
     // POST /channels/:id/receipts/:receiptId/attach → 200 { receipt }
     app.post('/channels/:id/receipts/:receiptId/attach', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, minProperties: 1,
                 properties: {
@@ -269,10 +270,10 @@ export async function receiptRoutes(app: FastifyInstance) {
     // Ask an agent host whether a commit the claim's author reported exists in its profile's repository.
     app.post('/channels/:id/receipts/:receiptId/commit-check', {
         schema: {
-            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ID, receiptId: ID } },
+            params: { type: 'object', required: ['id', 'receiptId'], properties: { id: ULID_SCHEMA, receiptId: ULID_SCHEMA } },
             body: {
                 type: 'object', additionalProperties: false, required: ['sha'],
-                properties: { sha: { type: 'string', pattern: '^[0-9a-f]{7,64}$' }, sessionId: ID },
+                properties: { sha: { type: 'string', pattern: '^[0-9a-f]{7,64}$' }, sessionId: ULID_SCHEMA },
             },
         },
     }, async (request, reply) => {

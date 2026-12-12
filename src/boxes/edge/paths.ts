@@ -6,7 +6,7 @@
 
 export const OWNER = /^[A-Za-z0-9-]{1,39}$/;
 export const REPO = /^[A-Za-z0-9._-]{1,100}$/;
-export const validRepoName = (owner: string, repo: string) => OWNER.test(owner) && REPO.test(repo) && repo !== '.' && repo !== '..';
+const validRepoName = (owner: string, repo: string) => OWNER.test(owner) && REPO.test(repo) && repo !== '.' && repo !== '..';
 
 /** Decode a raw path once and refuse anything that could mean something else after another decode. */
 export function decodeOnce(rawPath: string): string | null {
@@ -22,7 +22,7 @@ export function decodeOnce(rawPath: string): string | null {
 }
 
 /** Split a request URL into the raw path and query, refusing a fragment or absolute form. */
-export function splitUrl(url: string): { path: string; query: string } | null {
+function splitUrl(url: string): { path: string; query: string } | null {
     if (!url.startsWith('/') || url.includes('#')) return null;
     const q = url.indexOf('?');
     return q < 0 ? { path: url, query: '' } : { path: url.slice(0, q), query: url.slice(q + 1) };

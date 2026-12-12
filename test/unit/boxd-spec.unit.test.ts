@@ -90,6 +90,7 @@ describe('boxd container spec', () => {
             AGORA_BOX_ID: BOX, AGORA_BOX_GENERATION: '3', AGORA_INSTANCE_URL: 'http://edge:8080',
             AGORA_HOST_TOKEN: 'ah_H.secret', AGORA_RELAY_TOKEN: 'ar_H.relay', AGORA_BOT_ID: 'B'.repeat(26), AGORA_BOT_TOKEN: 'bot_T.secret',
             HTTPS_PROXY: 'http://edge:3128', HTTP_PROXY: 'http://edge:3128', NO_PROXY: 'edge', HOME: '/home/agent',
+            AGORA_ALLOW_INSECURE_HTTP: '1',
         });
         expect(JSON.parse(e.AGORA_BOX_PROFILE)).toEqual({
             name: 'claude-1', adapter: 'claude', auth: 'subscription', apiKeyEnv: null, workdirAlias: 'work', repos: ['acme/app'],

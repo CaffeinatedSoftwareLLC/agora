@@ -78,7 +78,7 @@ export function relevanceQuestion(): DecideQuestion {
 }
 
 /** What an `@assistant` request can be handed to. `chat` is always available and is the fallback. */
-export const ASSISTANT_INTENTS = ['chat', 'audio_overview', 'search'] as const;
+const ASSISTANT_INTENTS = ['chat', 'audio_overview', 'search'] as const;
 export type AssistantIntent = typeof ASSISTANT_INTENTS[number];
 
 const INTENT_CRITERIA: Record<AssistantIntent, { what: string; not_for: string; examples: string[] }> = {

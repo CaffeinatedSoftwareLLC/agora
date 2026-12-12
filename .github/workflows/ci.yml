@@ -39,6 +39,7 @@ jobs:
       host: ${{ steps.filter.outputs.host }}
       mcp: ${{ steps.filter.outputs.mcp }}
       relay: ${{ steps.filter.outputs.relay }}
+      mobile: ${{ steps.filter.outputs.mobile }}
       boxes: ${{ steps.filter.outputs.boxes }}
       sandbox: ${{ steps.filter.outputs.sandbox }}
       install: ${{ steps.filter.outputs.install }}
@@ -78,6 +79,9 @@ jobs:
               - '.github/workflows/ci.yml'
             relay:
               - 'agora-push-relay/**'
+              - '.github/workflows/ci.yml'
+            mobile:
+              - 'agora-mobile/**'
               - '.github/workflows/ci.yml'
             # The box stack end to end (docs/agent-boxes.md §14): anything a box, boxd, the edge,
             # their auth or the installer is made of
@@ -314,6 +318,26 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: agora-push-relay/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+
+  agora-mobile:
+    name: agora-mobile (type-check + tests)
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: agora-mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: agora-mobile/package-lock.json
       - run: npm ci
       - run: npm run check
       - run: npm test
