@@ -1,7 +1,7 @@
 import { guardedFetch } from '../../lib/guarded-fetch';
 import type { Adapter, Capability, ChatRequest, MediaResult, ProviderCredentials, SpeechRequest, StreamCallbacks, ToolCall, ToolChatMessage, ToolChatRequest, ToolChatResult, TranscriptionRequest, TranscriptionResult } from './types';
 import { ProviderHttpError } from './types';
-import { apiError, joinUrl, networkError, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
+import { apiError, joinUrl, orNetworkError, providerFetch, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
 import { testOpenAISpeechConnection } from './openai-speech-test';
 
 const DEFAULT_BASE = 'https://api.openai.com/v1';
@@ -162,59 +162,39 @@ export const openaiAdapter: Adapter = {
 
     async chatWithTools(creds: ProviderCredentials, req: ToolChatRequest): Promise<ToolChatResult> {
         const base = creds.baseUrl || DEFAULT_BASE;
-        let res: Response;
-        try {
-            res = await guardedFetch(creds, joinUrl(base, '/chat/completions'), {
-                signal: req.signal,
-                redirect: 'manual',
-                method: 'POST',
-                headers: headers(creds),
-                body: JSON.stringify({
-                    model: req.model,
-                    ...tokenLimit(base, req.maxTokens ?? 4096),
-                    messages: toOpenAIToolMessages(req.systemPrompt, req.messages),
-                    ...(req.tools.length > 0 ? {
-                        tools: req.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
-                        tool_choice: 'auto',
-                    } : {}),
-                }),
-            });
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const res = await providerFetch(creds, joinUrl(base, '/chat/completions'), {
+            signal: req.signal,
+            redirect: 'manual',
+            method: 'POST',
+            headers: headers(creds),
+            body: JSON.stringify({
+                model: req.model,
+                ...tokenLimit(base, req.maxTokens ?? 4096),
+                messages: toOpenAIToolMessages(req.systemPrompt, req.messages),
+                ...(req.tools.length > 0 ? {
+                    tools: req.tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
+                    tool_choice: 'auto',
+                } : {}),
+            }),
+        });
         refuseRedirect(res, 'OpenAI');
         if (!res.ok) throw new ProviderHttpError(res.status, await apiError('OpenAI', res));
-        let json: any;
-        try {
-            json = await res.json();
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const json: any = await orNetworkError(() => res.json());
         return parseToolChatResponse(json);
     },
 
     /** WAV, so audio overviews can join lines voiced one at a time (src/ai/speech.ts). */
     async tts(creds: ProviderCredentials, req: SpeechRequest): Promise<MediaResult> {
-        let res: Response;
-        try {
-            res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/speech'), {
-                signal: audioSignal(req.signal),
-                redirect: 'manual',
-                method: 'POST',
-                headers: headers(creds),
-                body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice ?? DEFAULT_VOICE, response_format: 'wav' }),
-            });
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const res = await providerFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/speech'), {
+            signal: audioSignal(req.signal),
+            redirect: 'manual',
+            method: 'POST',
+            headers: headers(creds),
+            body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice ?? DEFAULT_VOICE, response_format: 'wav' }),
+        });
         refuseRedirect(res, 'OpenAI speech');
         if (!res.ok) throw new Error(await apiError('OpenAI speech', res));
-        let data: Buffer;
-        try {
-            data = Buffer.from(await res.arrayBuffer());
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const data = Buffer.from(await orNetworkError(() => res.arrayBuffer()));
         // A server that ignores response_format still says what it sent
         const mime = data.toString('ascii', 0, 4) === 'RIFF' ? 'audio/wav' : (res.headers.get('content-type') ?? 'audio/mpeg').split(';')[0].trim();
         // The Audio API reports no token usage for speech
@@ -230,27 +210,17 @@ export const openaiAdapter: Adapter = {
         form.append('response_format', 'json');
         if (req.language) form.append('language', req.language);
 
-        let res: Response;
-        try {
-            res = await guardedFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/transcriptions'), {
-                signal: audioSignal(req.signal),
-                redirect: 'manual',
-                method: 'POST',
-                // fetch sets the multipart Content-Type (with its boundary) itself
-                headers: creds.apiKey ? { Authorization: `Bearer ${creds.apiKey}` } : {},
-                body: form,
-            });
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const res = await providerFetch(creds, joinUrl(creds.baseUrl || DEFAULT_BASE, '/audio/transcriptions'), {
+            signal: audioSignal(req.signal),
+            redirect: 'manual',
+            method: 'POST',
+            // fetch sets the multipart Content-Type (with its boundary) itself
+            headers: creds.apiKey ? { Authorization: `Bearer ${creds.apiKey}` } : {},
+            body: form,
+        });
         refuseRedirect(res, 'OpenAI transcription');
         if (!res.ok) throw new Error(await apiError('OpenAI transcription', res));
-        let json: any;
-        try {
-            json = await res.json();
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const json: any = await orNetworkError(() => res.json());
         if (typeof json?.text !== 'string') throw new Error('OpenAI transcription returned no text');
         // gpt-4o-transcribe reports tokens; whisper models report seconds, which aren't tokens
         const usage = json.usage?.type === 'tokens'

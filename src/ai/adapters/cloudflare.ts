@@ -31,7 +31,7 @@ const MODEL_IDS = Object.keys(MODELS);
  * "message (code)" from Cloudflare's envelope, `{ success: false, errors: [{ code, message }] }`.
  * Anything else is returned as it came, for `decideErrorText` to truncate.
  */
-export function cloudflareErrorMessage(text: string): string {
+function cloudflareErrorMessage(text: string): string {
     try {
         const errors = JSON.parse(text)?.errors;
         if (Array.isArray(errors) && errors.length > 0) {

@@ -12,19 +12,10 @@ import { postSystemMessage } from '../gateway/post-message';
 import type { SearchCitation, SearchResult } from './adapters';
 import { classifyIntent, intentByRules } from './intent-routing';
 import type { AssistantIntent } from './decision-questions';
+import { consoleLogger } from './console-logger';
 
 /** Fallback logger when Fastify logger is not available (e.g. tests with logger: false) */
-const noopLogger: FastifyBaseLogger = {
-    info: () => {},
-    error: (...args: any[]) => console.error('[AI Assistant]', ...args),
-    warn: (...args: any[]) => console.warn('[AI Assistant]', ...args),
-    debug: () => {},
-    fatal: (...args: any[]) => console.error('[AI Assistant FATAL]', ...args),
-    trace: () => {},
-    child: () => noopLogger,
-    silent: () => {},
-    level: 'error',
-} as any;
+const noopLogger = consoleLogger('AI Assistant');
 
 let log: FastifyBaseLogger = noopLogger;
 

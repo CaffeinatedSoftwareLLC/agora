@@ -15,7 +15,7 @@ import { checkBudget, recordUsage, resolveRoute, type Queryable, type ResolvedRo
 export const DECISION_USES = ['routing', 'search_screening', 'file_tagging', 'file_ranking'] as const;
 export type DecisionUse = typeof DECISION_USES[number];
 
-export interface DecisionUseSettings {
+interface DecisionUseSettings {
     enabled: boolean;
     /** Percent of the route's daily budget this use may spend. 0 switches the use off. */
     sharePct: number;
@@ -93,11 +93,11 @@ export async function loadDecisionSettings(db: Queryable, serverId: string): Pro
  */
 export type DecideFailure = 'disabled' | 'unconfigured' | 'over_budget' | 'too_large' | 'provider_error' | 'invalid_response';
 
-export type DecideOutcome =
+type DecideOutcome =
     | { status: 'ok'; answers: Record<string, DecideAnswer>; model: string; usage: Usage; /** The server's thresholds, for the caller to apply. */ settings: DecisionSettings }
     | { status: DecideFailure; reason: string; /** Worth trying again later (rate limit, timeout, budget). */ retryable: boolean };
 
-export type DecideReady =
+type DecideReady =
     | { ok: true; settings: DecisionSettings; route: ResolvedRoute }
     | { ok: false; status: 'disabled' | 'unconfigured' | 'over_budget'; reason: string; settings: DecisionSettings };
 
@@ -169,7 +169,7 @@ export async function decisionReady(db: Queryable, serverId: string, use: Decisi
     return { ok: true, settings, route: resolved.value };
 }
 
-export interface DecideCall {
+interface DecideCall {
     serverId: string;
     use: DecisionUse;
     /** The content being judged. Untrusted text goes here and only here. */

@@ -187,7 +187,7 @@ export function formatTranscript(rows: TranscriptRow[]): string {
     return lines.join('\n');
 }
 
-export const SCRIPT_SYSTEM_PROMPT = [
+const SCRIPT_SYSTEM_PROMPT = [
     'You write scripts for short two-host audio overviews of team conversations, in the style of a friendly podcast.',
     'The hosts are Alex and Sam. Output ONLY dialogue lines, each starting with "Alex:" or "Sam:". Alternate naturally.',
     'Length: 12 to 24 lines, 250 to 450 words in total.',
@@ -205,7 +205,7 @@ export function scriptRequest(transcript: string, request: string): Conversation
     }];
 }
 
-export interface ScriptLine {
+interface ScriptLine {
     speaker: string;
     text: string;
 }
@@ -237,11 +237,11 @@ export function parseScript(raw: string): ScriptLine[] {
     return lines;
 }
 
-export type OverviewResult =
+type OverviewResult =
     | { ok: true; mp3: Buffer; durationSec: number | null; script: ScriptLine[] }
     | { ok: false; error: string };
 
-export interface OverviewInput {
+interface OverviewInput {
     serverId: string;
     channelId: string;
     botId: string;

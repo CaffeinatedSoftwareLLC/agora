@@ -10,7 +10,7 @@ const FRAMING_MARGIN = 2_048;
  * object, although its docs allow one (seen live 2026-10-22; object criteria are
  * fine). Such instructions go as their JSON text, which reads the same to the model.
  */
-export function metisQuestions(questions: Record<string, DecideQuestion>): Record<string, DecideQuestion> {
+function metisQuestions(questions: Record<string, DecideQuestion>): Record<string, DecideQuestion> {
     return Object.fromEntries(Object.entries(questions).map(([id, q]) =>
         [id, q.instructions !== null && typeof q.instructions === 'object' ? { ...q, instructions: JSON.stringify(q.instructions) } as DecideQuestion : q]));
 }
