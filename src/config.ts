@@ -44,11 +44,14 @@ function webauthnOrigins(): string[] {
  * addresses, CIDR ranges or proxy-addr's names (loopback, linklocal, uniquelocal) of the proxies
  * to believe. The first address on the chain that is not one of them is the client.
  */
-export function parseTrustProxy(v: string | undefined): boolean | number | string[] {
+export function parseTrustProxy(v: string | undefined): boolean | string[] | ((address: string, hop: number) => boolean) {
     const t = v?.trim().toLowerCase() ?? '';
     if (t === '' || t === 'false' || t === '0') return false;
     if (t === 'true') return true;
-    if (/^\d+$/.test(t)) return Number(t);
+    // Fastify 5 treats a bare number as "trust nobody" (lib/request.js, getTrustProxyFn), so a hop
+    // count is a function: hop 0 is the socket's peer, hop i the i-th entry from the right of
+    // X-Forwarded-For (@fastify/proxy-addr, which calls trust(address, i))
+    if (/^\d+$/.test(t)) { const n = Number(t); return (_address, hop) => hop < n; }
     return t.split(/\s*,\s*/).filter(Boolean);
 }
 

@@ -22,7 +22,8 @@ describe('TRUST_PROXY parsing', () => {
         expect(parseTrustProxy('false')).toBe(false);
         expect(parseTrustProxy('0')).toBe(false);
         expect(parseTrustProxy('true')).toBe(true);
-        expect(parseTrustProxy('2')).toBe(2);
+        const two = parseTrustProxy('2') as (a: string, hop: number) => boolean;
+        expect([0, 1, 2].map(h => two('x', h))).toEqual([true, true, false]);
         expect(parseTrustProxy('loopback, uniquelocal')).toEqual(['loopback', 'uniquelocal']);
     });
 });
@@ -47,6 +48,14 @@ describe('the address the API sees behind the compose proxies', () => {
         expect(await seenIp(trust, '172.18.0.9', `6.6.6.6, ${real}, 172.18.0.5`)).toBe(real);
         // Same with `true`: this is what the old setting did
         expect(await seenIp(true, '172.18.0.5', `6.6.6.6, ${real}`)).toBe('6.6.6.6');
+    });
+
+    it('a hop count trusts that many hops from the socket (Fastify 5 would trust nobody for a bare number)', async () => {
+        const one = parseTrustProxy('1');
+        expect(await seenIp(one, '172.18.0.5', '6.6.6.6, 203.0.113.9')).toBe('203.0.113.9');
+        expect(await seenIp(one, '198.51.100.20', '6.6.6.6')).toBe('6.6.6.6');
+        const two = parseTrustProxy('2');
+        expect(await seenIp(two, '172.18.0.5', '6.6.6.6, 203.0.113.9, 172.18.0.4')).toBe('203.0.113.9');
     });
 
     it('a peer that is not a private proxy cannot set the address at all', async () => {
