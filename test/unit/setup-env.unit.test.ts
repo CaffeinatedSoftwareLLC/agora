@@ -85,6 +85,9 @@ describe.skipIf(process.platform === 'win32')('setup-env --prod (#209)', () => {
         const e = env();
         expect(e.AGORA_EDGE_SECRET).toMatch(/^[0-9a-f]{64}$/);
         expect(e.AGORA_EDGE_SECRET).not.toBe(e.AGORA_ENCRYPTION_KEY);
+        // Redis password: hex (it goes into REDIS_URL), its own value, no placeholder left
+        expect(e.REDIS_PASSWORD).toMatch(/^[0-9a-f]{64}$/);
+        expect(e.REDIS_PASSWORD).not.toBe(e.AGORA_EDGE_SECRET);
         expect(e.AGORA_TELEMETRY).toBe('off');
         expect(e.AGORA_BOX_VERSION).toBe('7');
         expect(e.AGORA_BOX_TARGET).toBeUndefined();

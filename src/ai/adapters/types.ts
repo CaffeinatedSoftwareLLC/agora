@@ -259,7 +259,7 @@ export interface DecideLimits {
     countBytes?: boolean;
 }
 
-export type DecideFailureKind = 'transient' | 'permanent' | 'timeout' | 'invalid_response';
+type DecideFailureKind = 'transient' | 'permanent' | 'timeout' | 'invalid_response';
 
 /** A failed decision call. `message` is safe to store and show: no key material, truncated. */
 export class DecideError extends Error {

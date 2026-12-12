@@ -13,6 +13,7 @@ import { expireLiveRequests } from '../lib/agent-permissions';
 import { noticeStandby } from '../lib/terminal-sessions';
 import { CONTROLS, controlsOf, LIVE_COMMAND_SQL, runControl, type ControlName } from '../lib/session-commands';
 import { PLAN_OWNER_ONLY, PLAN_OWNER_ONLY_MESSAGE, SUBSCRIPTION_OWNER_ONLY, SUBSCRIPTION_OWNER_ONLY_MESSAGE, terminalOwnerStateSql, wakeAuthMode } from '../lib/provider-terms';
+import type { PoolClient } from 'pg';
 
 /**
  * Session commands (docs/planning/agent-sessions-wbs.md, "Commands"): /start, /end,
@@ -116,7 +117,7 @@ export const SESSION_SELECT = `SELECT s.*, COALESCE(p.name, u.username) AS profi
     FROM agent_sessions s LEFT JOIN agent_profiles p ON p.id = s.profile_id JOIN users u ON u.id = s.bot_id
     LEFT JOIN servers srv_wakes ON srv_wakes.id = s.server_id`;
 
-export async function profileByName(db: any, channelId: string, name: string) {
+export async function profileByName(db: PoolClient, channelId: string, name: string) {
     // Lock order is profile → session (as in profile edits and completions): take the
     // profile first, before any session lock, so /start can't deadlock with a PATCH.
     const row = await db.query(
@@ -133,7 +134,7 @@ export async function profileByName(db: any, channelId: string, name: string) {
  * A box whose image was built without this agent's CLI (its download was not available, box/agora-optional-cli)
  * can't run it: refuse to start it, with the reason (docs/agent-boxes.md §6.1). Other agents are unaffected.
  */
-export async function requireBoxCli(db: any, profileId: string, adapter: string) {
+export async function requireBoxCli(db: PoolClient, profileId: string, adapter: string) {
     const box = (await asService(db, (): Promise<any> => db.query(
         `SELECT cli_missing_code FROM agent_boxes WHERE profile_id = $1 AND deleted_at IS NULL`, [profileId]))).rows[0];
     if (!box?.cli_missing_code) return;
@@ -145,7 +146,7 @@ export async function requireBoxCli(db: any, profileId: string, adapter: string)
  * A siwc profile runs on its plan owner's ChatGPT plan: only that person does. Callers pass
  * wakeAuthMode(profile), so a host-mode api_key profile is owner-only too (§10).
  */
-export async function requireOwnerForSubscription(db: any, authMode: string | null, serverId: string, userId: string, planOwnerId: string | null = null) {
+export async function requireOwnerForSubscription(db: PoolClient, authMode: string | null, serverId: string, userId: string, planOwnerId: string | null = null) {
     if (authMode === 'api_key') return;
     if (authMode === 'siwc') {
         if (!planOwnerId || planOwnerId.trim() !== userId) throw new CommandError(403, { error: PLAN_OWNER_ONLY, message: PLAN_OWNER_ONLY_MESSAGE });
@@ -156,7 +157,7 @@ export async function requireOwnerForSubscription(db: any, authMode: string | nu
     }
 }
 
-export async function botInChannel(db: any, botId: string, channelId: string) {
+export async function botInChannel(db: PoolClient, botId: string, channelId: string) {
     const row = await db.query(
         `SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2`, [botId, channelId]
     );
@@ -164,20 +165,20 @@ export async function botInChannel(db: any, botId: string, channelId: string) {
 }
 
 /** The agent's live channel session, or with `threadId` its live session in that thread. */
-async function liveFor(db: any, channelId: string, botId: string, threadId: string | null = null) {
+async function liveFor(db: PoolClient, channelId: string, botId: string, threadId: string | null = null) {
     const row = await db.query(`${SESSION_SELECT} WHERE s.channel_id = $1 AND s.bot_id = $2 AND s.state = 'live' AND s.kind = 'hosted'
         AND s.thread_id IS NOT DISTINCT FROM $3 FOR UPDATE OF s`, [channelId, botId, threadId]);
     return row.rows[0] ?? null;
 }
 
 /** The agent's live terminal session here (its user's own CLI, connected through agora-mcp). */
-async function terminalFor(db: any, channelId: string, botId: string) {
+async function terminalFor(db: PoolClient, channelId: string, botId: string) {
     const row = await db.query(`${SESSION_SELECT} WHERE s.channel_id = $1 AND s.bot_id = $2 AND s.state = 'live' AND s.kind = 'terminal'`, [channelId, botId]);
     return row.rows[0] ?? null;
 }
 
 /** Shelve or end a session: queued work is dropped and a run in progress is asked to stop. */
-async function stopSession(db: any, sessionId: string, to: 'shelved' | 'ended', reason: string, notices: Notice[] = []) {
+async function stopSession(db: PoolClient, sessionId: string, to: 'shelved' | 'ended', reason: string, notices: Notice[] = []) {
     if (to === 'shelved') {
         await db.query(`UPDATE agent_sessions SET state = 'shelved', end_reason = $2, shelved_at = NOW() WHERE id = $1`, [sessionId, reason]);
     } else {
@@ -200,7 +201,7 @@ async function stopSession(db: any, sessionId: string, to: 'shelved' | 'ended', 
  * Post the session notice and queue it as the agent's first wake. A session scoped to a
  * thread hears it in that thread.
  */
-export async function announce(db: any, channelId: string, sessionId: string, text: string, notices: Notice[], threadId: string | null = null) {
+export async function announce(db: PoolClient, channelId: string, sessionId: string, text: string, notices: Notice[], threadId: string | null = null) {
     const posted = await postSessionNotice(db, channelId, threadId, text);
     notices.push(...posted);
     await db.query(
@@ -379,7 +380,7 @@ export async function agentCommandRoutes(app: FastifyInstance) {
     });
 }
 
-async function startSession(db: any, channelId: string, profileName: string, onLive: string, fresh: boolean,
+async function startSession(db: PoolClient, channelId: string, profileName: string, onLive: string, fresh: boolean,
                             userId: string, who: string, notices: Notice[]) {
     const profile = await profileByName(db, channelId, profileName);
     await requireOwnerForSubscription(db, wakeAuthMode(profile), profile.server_id, userId, profile.plan_owner_id);
@@ -466,13 +467,13 @@ async function startSession(db: any, channelId: string, profileName: string, onL
  * A session at one of its limits can't be resumed: 409 budget_exhausted, with the limit
  * (`limit.kind` 'wake' or 'token', the numbers, whose it is) so the caller can name it.
  */
-export async function refuseAtLimit(db: any, sessionId: string): Promise<void> {
+export async function refuseAtLimit(db: PoolClient, sessionId: string): Promise<void> {
     const limit = await limitReached(db, sessionId);
     if (limit) throw new CommandError(409, { error: 'budget_exhausted', limit, message: limitStopSummary(limit, sessionId.trim()) });
 }
 
 /** End one session by ID: how a task card's or subtask's session is stopped. */
-async function endSessionById(db: any, channelId: string, sessionId: string, who: string, notices: Notice[]) {
+async function endSessionById(db: PoolClient, channelId: string, sessionId: string, who: string, notices: Notice[]) {
     // Profile before session, as everywhere else
     const profileOf = await db.query(`SELECT profile_id, kind FROM agent_sessions WHERE id = $1 AND channel_id = $2`, [sessionId, channelId]);
     if (!profileOf.rows[0]) throw new CommandError(404, { error: 'no_live_session' });
@@ -488,7 +489,7 @@ async function endSessionById(db: any, channelId: string, sessionId: string, who
     return { status: 200, body: { action: 'ended', session: sessionJson(row.rows[0]) } };
 }
 
-async function endSession(db: any, channelId: string, profileName: string, who: string, notices: Notice[]) {
+async function endSession(db: PoolClient, channelId: string, profileName: string, who: string, notices: Notice[]) {
     const profile = await profileByName(db, channelId, profileName);
     const live = await liveFor(db, channelId, profile.bot_id.trim());
     if (!live) throw new CommandError(404, { error: 'no_live_session' });
@@ -498,7 +499,7 @@ async function endSession(db: any, channelId: string, profileName: string, who: 
     return { status: 200, body: { action: 'ended', session: sessionJson(row.rows[0]) } };
 }
 
-async function resumeSession(db: any, channelId: string, sessionId: string, onLive: string, userId: string, who: string, notices: Notice[], tokenBudget?: number | null) {
+async function resumeSession(db: PoolClient, channelId: string, sessionId: string, onLive: string, userId: string, who: string, notices: Notice[], tokenBudget?: number | null) {
     // Profile before session, as everywhere else
     const profileOf = await db.query(`SELECT profile_id FROM agent_sessions WHERE id = $1`, [sessionId]);
     if (profileOf.rows[0]) {

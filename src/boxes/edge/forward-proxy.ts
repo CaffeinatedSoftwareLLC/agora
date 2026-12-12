@@ -17,7 +17,7 @@ import { looksLikeIpLiteral, pinAddress, type Resolver, type Subnet } from './ss
  */
 
 export type Dial = (address: string, port: number) => net.Socket;
-export const systemDial: Dial = (address, port) => net.connect({ host: address, port });
+const systemDial: Dial = (address, port) => net.connect({ host: address, port });
 
 export interface ForwardProxyOptions {
     deps: EdgeDeps;
@@ -36,7 +36,7 @@ export interface ForwardProxyOptions {
 
 const CONNECT_TIMEOUT_MS = 10_000;
 /** How long a login's request waits for its card, how often it looks, and how many wait per box. */
-export const LOGIN_HOLD_MS = 120_000;
+const LOGIN_HOLD_MS = 120_000;
 const LOGIN_HOLD_POLL_MS = 1000;
 const MAX_HOLDS_PER_BOX = 4;
 const OPEN_LOGIN = OPEN_LOGIN_STATUSES;

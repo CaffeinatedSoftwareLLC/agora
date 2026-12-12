@@ -1,4 +1,5 @@
-import Fastify, { type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyHttpOptions, type FastifyRequest } from 'fastify';
+import type { Server } from 'node:http';
 import { Pool } from 'pg';
 import rateLimit from '@fastify/rate-limit';
 import multipart from '@fastify/multipart';
@@ -76,7 +77,9 @@ export async function buildApp(opts?: {
     rateLimit?: boolean;
     loginLimits?: LoginLimits;
 }) {
-    const app = Fastify({ logger: opts?.logger ?? false, trustProxy: config.trustProxy });
+    // Typed as plain HTTP options: with a union-typed trustProxy, Fastify's overloads would otherwise infer an HTTP/2 server
+    const fastifyOptions: FastifyHttpOptions<Server> = { logger: opts?.logger ?? false, trustProxy: config.trustProxy };
+    const app = Fastify(fastifyOptions);
 
     const db = new Pool({
         connectionString: opts?.dbUrl ?? process.env.DATABASE_URL,

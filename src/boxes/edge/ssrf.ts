@@ -32,7 +32,7 @@ GLOBAL_V6.addSubnet('2000::', 3, 'ipv6');
 export interface Subnet { address: string; prefix: number; family: 'ipv4' | 'ipv6' }
 
 /** The subnets of the edge's own interfaces: every Docker network it sits on (box networks, the default one). */
-export function localSubnets(): Subnet[] {
+function localSubnets(): Subnet[] {
     const out: Subnet[] = [];
     for (const list of Object.values(os.networkInterfaces())) {
         for (const ni of list ?? []) {
@@ -68,7 +68,7 @@ export function isBlockedAddress(address: string, subnets: Subnet[] = []): boole
 
 export type Resolver = (host: string) => Promise<string[]>;
 
-export const systemResolver: Resolver = async (host) => {
+const systemResolver: Resolver = async (host) => {
     const results = await lookup(host, { all: true, verbatim: true });
     return results.map(r => r.address);
 };

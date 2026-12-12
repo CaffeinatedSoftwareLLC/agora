@@ -3,8 +3,9 @@ import { requireInstanceAdmin } from '../auth/middleware';
 import { generateUlid } from '../utils/ulid';
 import { termsUrl } from '../lib/terms-fetch';
 import { termsAlertChannel } from '../workers/terms-watch';
+import { ULID_SCHEMA } from './shared';
 
-const idParams = { type: 'object', additionalProperties: false, required: ['id'], properties: { id: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } } };
+const idParams = { type: 'object', additionalProperties: false, required: ['id'], properties: { id: ULID_SCHEMA } };
 const hostSchema = { type: 'string', minLength: 1, maxLength: 253, pattern: '^[a-z0-9]+(?:[.-][a-z0-9]+)*$' };
 const guard = [requireInstanceAdmin];
 
@@ -60,7 +61,7 @@ export async function termsWatchRoutes(app: FastifyInstance) {
     });
     app.patch('/terms-watch/settings', { preHandler: guard, schema: { body: {
         type: 'object', additionalProperties: false, minProperties: 1, properties: {
-            intervalHours: { type: 'integer', minimum: 1, maximum: 720 }, channelId: { anyOf: [{ type: 'null' }, { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' }] },
+            intervalHours: { type: 'integer', minimum: 1, maximum: 720 }, channelId: { anyOf: [{ type: 'null' }, ULID_SCHEMA] },
         },
     } } }, async (request, reply) => {
         const b = request.body as { intervalHours?: number; channelId?: string | null }; const db = request.dbClient!;
@@ -81,7 +82,7 @@ export async function termsWatchRoutes(app: FastifyInstance) {
         return reply.code(202).send({ queued: true });
     });
     app.get('/terms-watch/documents/:id/changes', { preHandler: guard, schema: { params: idParams, querystring: {
-        type: 'object', additionalProperties: false, properties: { before: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
+        type: 'object', additionalProperties: false, properties: { before: ULID_SCHEMA, limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 } },
     } } }, async (request, reply) => {
         const { id } = request.params as { id: string }; const q = request.query as { before?: string; limit: number };
         if (!(await request.dbClient!.query('SELECT 1 FROM terms_documents WHERE id=$1',[id])).rowCount) return reply.code(404).send({ error: 'document_not_found' });

@@ -7,9 +7,10 @@ import { codeRetentionDays, countRunsPrunedBy } from '../runtime/service';
 import { DELETED_ACCOUNT_MESSAGES_KEY, deletedAccountMessages } from '../lib/account-deletion';
 import { allowedRelays, isHttpsOrigin } from '../lib/notifications';
 import { denyApprovalCards } from '../lib/run-cards';
+import type { PoolClient } from 'pg';
 
 async function logAdminAction(
-    db: any,
+    db: PoolClient,
     actorId: string,
     action: string,
     targetType: string,
@@ -493,7 +494,7 @@ export async function adminRoutes(app: FastifyInstance) {
     // GET /admin/settings/runtime — sandbox code retention
     app.get('/admin/settings/runtime', {
         preHandler: [requireInstanceAdmin],
-    }, async (request, reply) => {
+    }, async (_request, reply) => {
         const days = await codeRetentionDays(app.db);
         return reply.send({ codeRetentionDays: days });
     });

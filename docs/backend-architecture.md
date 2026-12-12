@@ -769,7 +769,7 @@ All database queries use **parameterized queries** (`$1`, `$2`, etc.) -- there i
 
 ## Bot Infrastructure
 
-**Source:** `src/routes/bots.ts`, `src/auth/bot-tokens.ts`, `src/auth/middleware.ts`
+**Source:** `src/routes/bots.ts`, `src/routes/bot-self.ts`, `src/auth/bot-tokens.ts`, `src/auth/middleware.ts`
 
 ### Architecture
 

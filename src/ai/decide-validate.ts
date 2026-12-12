@@ -62,7 +62,7 @@ export function splitToFit(text: string, budget: number, limits?: Pick<DecideLim
 }
 
 /** The questions as the adapter will send them. */
-export function wireQuestions(adapter: Pick<Adapter, 'decideWireQuestions'>, questions: Record<string, DecideQuestion>) {
+function wireQuestions(adapter: Pick<Adapter, 'decideWireQuestions'>, questions: Record<string, DecideQuestion>) {
     return adapter.decideWireQuestions ? adapter.decideWireQuestions(questions) : questions;
 }
 

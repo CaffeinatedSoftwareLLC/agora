@@ -1,6 +1,14 @@
+import type { PoolClient } from 'pg';
+
 /**
  * Shared route utilities used across multiple route modules.
  */
+
+/** The shape of an ID (a ULID, 26 characters), for Fastify JSON schemas. */
+export const ULID_PATTERN = '^[0-9A-HJKMNP-TV-Z]{26}$';
+export const ULID_SCHEMA = { type: 'string', pattern: ULID_PATTERN } as const;
+/** The looser check that an ID is 26 characters long, without the alphabet. */
+export const LENGTH_ID_SCHEMA = { type: 'string', minLength: 26, maxLength: 26 } as const;
 
 /** The usernames a message @mentions, lowercased (mentions are case-insensitive). */
 export function mentionTokens(content: string | null): string[] {
@@ -19,7 +27,7 @@ export function mentionsEveryoneIn(content: string | null): boolean {
  * handle @everyone. Returns the resolved mention data for event payloads.
  */
 export async function resolveMentions(
-    db: any,
+    db: PoolClient,
     messageId: string,
     channelId: string,
     serverId: string | null,
@@ -123,7 +131,7 @@ export async function resolveMentions(
  * - Server channels: user must be a server member
  * - DM channels: user must be a channel member
  */
-export async function checkChannelMembership(db: any, channelId: string, userId: string, isBot?: boolean): Promise<boolean> {
+export async function checkChannelMembership(db: PoolClient, channelId: string, userId: string, isBot?: boolean): Promise<boolean> {
     if (isBot) {
         const result = await db.query(
             'SELECT 1 FROM bot_channel_access WHERE bot_id = $1 AND channel_id = $2',

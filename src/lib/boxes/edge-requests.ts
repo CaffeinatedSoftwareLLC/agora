@@ -23,16 +23,16 @@ export type EdgeStatus = 'pending' | 'allowed' | 'denied' | 'expired' | 'in_flig
 export type EdgeDecision = 'allow' | 'deny' | 'always' | 'wildcard';
 
 /** How long a card waits for the owner, and how long an allowed approval stays usable. */
-export const PENDING_TTL_HOURS = 24;
+const PENDING_TTL_HOURS = 24;
 export const ALLOWED_TTL_MINUTES = 30;
 /** A box can have at most this many cards waiting; past it, the edge refuses without a new card. */
 export const MAX_PENDING_PER_BOX = 25;
 /** The owner's phone hears about a box's new requests at most this often. */
-export const NOTIFY_QUIET_MINUTES = 5;
+const NOTIFY_QUIET_MINUTES = 5;
 /** After a deny, the same domain makes no new card for this long. */
-export const DOMAIN_DENY_QUIET_HOURS = 24;
+const DOMAIN_DENY_QUIET_HOURS = 24;
 
-export const EDGE_SYSTEM_EVENT = 'box_edge_request';
+const EDGE_SYSTEM_EVENT = 'box_edge_request';
 
 export interface DomainSubject { host: string }
 /** Sorted by ref; old/new are full hex object IDs, `0`×40 for create/delete. */

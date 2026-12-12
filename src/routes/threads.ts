@@ -2,7 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { collabOutcome, notifyCollab, notifyMentions } from '../lib/notifications';
 import { addTaggingToAttachments } from '../lib/file-tags';
 import { generateUlid } from '../utils/ulid';
-import { resolveMentions, mentionsEveryoneIn } from './shared';
+import { resolveMentions, mentionsEveryoneIn, ULID_SCHEMA } from './shared';
 import { canPostInChannel, canViewChannel, loadChannelPermissions } from '../lib/channel-access';
 import { loadAndComputePermissions } from './bots';
 import { Permissions } from '../permissions';
@@ -18,6 +18,7 @@ import { sanitizeMessageText } from '../lib/sanitize-text';
 import { hopLimitOf, loopGuardNotice } from '../lib/agent-budget-notice';
 import { artifactBodySchema, artifactsForMessages, attachArtifact, checkArtifact } from '../lib/artifacts';
 import { messageAttachmentsSchema, prepareMessageAttachments, bindMessageAttachments } from '../lib/message-attachments';
+import type { PoolClient } from 'pg';
 
 /** The thread list's `waiting` field: null, or who the thread waits on, for what, since when. */
 function waitingJson(protocol: any, messageId: string | null, authorUsername: string | null) {
@@ -31,7 +32,7 @@ function waitingJson(protocol: any, messageId: string | null, authorUsername: st
  * permissions already gave it: an override can take a bit from a bot here, never add one.
  * No access at all is no permissions.
  */
-async function channelPerms(db: any, channelId: string, serverId: string, userId: string, isBot: boolean): Promise<bigint> {
+async function channelPerms(db: PoolClient, channelId: string, serverId: string, userId: string, isBot: boolean): Promise<bigint> {
     const result = await loadChannelPermissions(db, channelId, userId, { isBot });
     if ('error' in result) return 0n;
     return isBot ? result.perms & await loadAndComputePermissions(db, userId, serverId) : result.perms;
@@ -360,8 +361,8 @@ export async function threadRoutes(app: FastifyInstance) {
     app.get('/channels/:id/messages/:msgId/replies', {
         schema: { querystring: { type: 'object', additionalProperties: false, properties: {
             limit: { type: 'integer' },
-            after: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
-            before: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+            after: ULID_SCHEMA,
+            before: ULID_SCHEMA,
             order: { type: 'string', enum: ['asc', 'desc'] },
         } } },
     }, async (request, reply) => {
@@ -635,7 +636,7 @@ export async function threadRoutes(app: FastifyInstance) {
                 properties: {
                     closed: { type: 'boolean' },
                     reason: { type: 'string', enum: ['done', 'blocked', 'cancelled', 'superseded'] },
-                    successor: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+                    successor: ULID_SCHEMA,
                 },
             },
         },
@@ -808,7 +809,7 @@ export async function threadRoutes(app: FastifyInstance) {
  * thread's first START reply, unedited and not deleted, by a bot or by someone who could direct
  * agents. A later or edited START, or an ordinary member's, gives no right to close it.
  */
-async function collabStarter(db: any, threadId: string): Promise<string | null> {
+async function collabStarter(db: PoolClient, threadId: string): Promise<string | null> {
     const row = (await db.query(
         `SELECT s.author_id, s.edited_at, s.deleted_at, s.author_could_direct, su.bot
          FROM messages s LEFT JOIN users su ON su.id = s.author_id
@@ -825,7 +826,7 @@ async function collabStarter(db: any, threadId: string): Promise<string | null> 
  * its username or a profile name it runs under), not written by the caller. Two indexed lookups
  * per list request instead of a scan per listed thread.
  */
-async function newestRequest(db: any, channelId: string, userId: string): Promise<{ id: string; at: number } | null> {
+async function newestRequest(db: PoolClient, channelId: string, userId: string): Promise<{ id: string; at: number } | null> {
     const names = (await db.query(
         `SELECT lower(u.username) AS name FROM users u WHERE u.id = $1
          UNION SELECT lower(p.name) FROM agent_sessions s JOIN agent_profiles p ON p.id = s.profile_id
@@ -853,7 +854,7 @@ const CLOSE_WORDS: Record<string, string> = {
 };
 
 /** "Closed by codex as superseded. The work continues in thread 01H…; don't resume it here." */
-export function closedNotice(closer: string, reason: string | null, successorId: string | null): string {
+function closedNotice(closer: string, reason: string | null, successorId: string | null): string {
     const how = reason ? ` ${CLOSE_WORDS[reason]}` : '';
     const next = successorId ? ` The work continues in thread ${successorId}; don't resume it here.` : '';
     return `Closed by ${closer}${how}.${next}`;

@@ -6,6 +6,7 @@ import { asService } from '../lib/agent-sessions';
 import { cancelReason, postNotice, sessionUpdate, type Notice } from '../lib/agent-runs';
 import { cardText, liveCardText, REQUEST_TTL_HOURS } from '../lib/agent-permissions';
 import { runCardText, RUN_APPROVAL_TTL_HOURS, wakeAuthMode } from '../lib/provider-terms';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * Approve or deny a tool a hosted agent was denied (#73), from the card in the channel.
@@ -27,7 +28,6 @@ import { runCardText, RUN_APPROVAL_TTL_HOURS, wakeAuthMode } from '../lib/provid
  * wake; only the server owner approves or denies it.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 
 class Refusal extends Error {
     constructor(public status: number, public body: any) { super(body?.error ?? 'error'); }
@@ -37,7 +37,7 @@ export async function agentToolRequestRoutes(app: FastifyInstance) {
     // POST /channels/:id/agent-tool-requests/:requestId → 200 { id, status }
     app.post('/channels/:id/agent-tool-requests/:requestId', {
         schema: {
-            params: { type: 'object', properties: { id: ID, requestId: ID } },
+            params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA, requestId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['decision'], additionalProperties: false,
                 properties: { decision: { type: 'string', enum: ['once', 'always', 'deny'] } },
@@ -162,7 +162,7 @@ export async function agentToolRequestRoutes(app: FastifyInstance) {
     // Owner only: the card stands for one wake of an agent the owner approves run by run.
     app.post('/channels/:id/agent-run-approvals/:approvalId', {
         schema: {
-            params: { type: 'object', properties: { id: ID, approvalId: ID } },
+            params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA, approvalId: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['decision'], additionalProperties: false,
                 properties: { decision: { type: 'string', enum: ['approve', 'deny'] } },

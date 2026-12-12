@@ -1,9 +1,19 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { generateUlid } from '../utils/ulid';
-import { Permissions, computePermissions, KNOWN_PERMS_MASK } from '../permissions';
+import { Permissions, KNOWN_PERMS_MASK } from '../permissions';
 import { loadAndComputePermissions } from './bots';
 import { DIRECTOR_ROLE_ERROR, isServerOwner, OWNER_ONLY_ERROR, roleCarriesDirectAgents, touchesDirectAgents } from '../lib/direct-agents';
 import { loadChannelPermissions } from '../lib/channel-access';
+import type { PoolClient } from 'pg';
+
+declare module 'fastify' {
+    interface FastifyRequest {
+        /** Set by requireManageRolesForChannel: the channel's server, the caller's server-wide permissions, and their permissions in that channel. */
+        _serverId: string;
+        _callerPerms: bigint;
+        _channelPerms: bigint;
+    }
+}
 
 /** A permission bitmask from the API, or null if it isn't one or has unknown bits. */
 function parsePerms(value: unknown): bigint | null {
@@ -13,13 +23,13 @@ function parsePerms(value: unknown): bigint | null {
 }
 
 /** Assigning, unassigning, deleting or editing a role that carries DirectAgents in any way: owner only. */
-async function directorRoleGuard(db: any, serverId: string, callerId: string, roleId: string): Promise<string | null> {
+async function directorRoleGuard(db: PoolClient, serverId: string, callerId: string, roleId: string): Promise<string | null> {
     if (!await roleCarriesDirectAgents(db, roleId)) return null;
     return await isServerOwner(db, serverId, callerId) ? null : OWNER_ONLY_ERROR;
 }
 
 /** DirectAgents changes are the owner's alone (src/lib/direct-agents.ts). */
-async function directorGuard(db: any, serverId: string, callerId: string, before: bigint, after: bigint): Promise<string | null> {
+async function directorGuard(db: PoolClient, serverId: string, callerId: string, before: bigint, after: bigint): Promise<string | null> {
     if (!touchesDirectAgents(before, after)) return null;
     return await isServerOwner(db, serverId, callerId) ? null : OWNER_ONLY_ERROR;
 }
@@ -53,7 +63,7 @@ async function requireManageRoles(request: FastifyRequest, reply: FastifyReply) 
  * the caller doesn't have (unless caller is server owner or Administrator).
  */
 async function checkEscalation(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     rolePermissions: bigint,
     serverId: string,
@@ -73,7 +83,7 @@ async function checkEscalation(
 }
 
 /** A user's permissions in a channel; none when they can't be worked out (no access). */
-async function channelPermsOf(db: any, channelId: string, userId: string): Promise<bigint> {
+async function channelPermsOf(db: PoolClient, channelId: string, userId: string): Promise<bigint> {
     const result = await loadChannelPermissions(db, channelId, userId);
     return 'perms' in result ? result.perms : 0n;
 }
@@ -86,7 +96,7 @@ async function channelPermsOf(db: any, channelId: string, userId: string): Promi
  * roles carrying Administrator, or granting a bit the caller lacks anywhere, out of reach.
  */
 async function checkRoleHierarchy(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     roleId: string,
     currentRolePermissions: bigint,
@@ -112,7 +122,7 @@ async function checkRoleHierarchy(
  * they hold in each of those channels. That keeps a muted member from unmuting themselves (or
  * everyone) by removing the role that mutes them. Assigning a role only adds denies.
  */
-async function checkLiftedRoleDenies(db: any, callerPerms: bigint, roleId: string, callerId: string): Promise<string | null> {
+async function checkLiftedRoleDenies(db: PoolClient, callerPerms: bigint, roleId: string, callerId: string): Promise<string | null> {
     if (callerPerms & Permissions.Administrator) return null;
     const overrides = await db.query(
         'SELECT channel_id, deny FROM channel_role_overrides WHERE role_id = $1 AND deny <> 0',
@@ -144,7 +154,7 @@ function checkChannelGrant(channelPerms: bigint, prevDeny: bigint, allowBits: bi
  * "Muted") is within anyone's reach, so the target is what keeps it off a more powerful member.
  */
 async function checkMemberTarget(
-    db: any,
+    db: PoolClient,
     callerPerms: bigint,
     serverId: string,
     targetUserId: string,
@@ -211,9 +221,9 @@ async function requireManageRolesForChannel(request: FastifyRequest, reply: Fast
     }
 
     // Stash serverId + perms for route handler
-    (request as any)._serverId = serverId;
-    (request as any)._callerPerms = perms;
-    (request as any)._channelPerms = channelPerms;
+    request._serverId = serverId;
+    request._callerPerms = perms;
+    request._channelPerms = channelPerms;
 }
 
 export async function roleRoutes(app: FastifyInstance) {
@@ -618,8 +628,8 @@ export async function roleRoutes(app: FastifyInstance) {
         const { channelId, roleId } = request.params as any;
         const { allow, deny } = request.body as any;
         const db = request.dbClient!;
-        const serverId = (request as any)._serverId;
-        const callerPerms = (request as any)._callerPerms as bigint;
+        const serverId = request._serverId;
+        const callerPerms = request._callerPerms;
         const userId = request.userId;
 
         // Verify role belongs to the server
@@ -650,7 +660,7 @@ export async function roleRoutes(app: FastifyInstance) {
         if (hierarchyErr) return reply.status(403).send({ error: hierarchyErr });
 
         // Escalation check on what the override grants in this channel
-        const err = checkChannelGrant((request as any)._channelPerms, BigInt(prev.rows[0]?.deny ?? 0), allowBits, denyBits);
+        const err = checkChannelGrant(request._channelPerms, BigInt(prev.rows[0]?.deny ?? 0), allowBits, denyBits);
         if (err) return reply.status(403).send({ error: err });
 
         await db.query(
@@ -677,19 +687,19 @@ export async function roleRoutes(app: FastifyInstance) {
 
         const prev = await db.query('SELECT allow, deny FROM channel_role_overrides WHERE channel_id = $1 AND role_id = $2', [channelId, roleId]);
         if (prev.rows[0]) {
-            const ownerErr = await directorGuard(db, (request as any)._serverId, request.userId, BigInt(prev.rows[0].allow) | BigInt(prev.rows[0].deny), 0n);
+            const ownerErr = await directorGuard(db, request._serverId, request.userId, BigInt(prev.rows[0].allow) | BigInt(prev.rows[0].deny), 0n);
             if (ownerErr) return reply.status(403).send({ error: ownerErr });
             const role = await db.query('SELECT permissions, is_everyone FROM roles WHERE id = $1', [roleId]);
             if (role.rows[0]?.is_everyone) {
-                const everyoneErr = everyoneGuard((request as any)._callerPerms);
+                const everyoneErr = everyoneGuard(request._callerPerms);
                 if (everyoneErr) return reply.status(403).send({ error: everyoneErr });
             }
             if (role.rows[0]) {
-                const hierarchyErr = await checkRoleHierarchy(db, (request as any)._callerPerms, roleId, BigInt(role.rows[0].permissions), request.userId);
+                const hierarchyErr = await checkRoleHierarchy(db, request._callerPerms, roleId, BigInt(role.rows[0].permissions), request.userId);
                 if (hierarchyErr) return reply.status(403).send({ error: hierarchyErr });
             }
             // Removing an override lifts its denies
-            const grantErr = checkChannelGrant((request as any)._channelPerms, BigInt(prev.rows[0].deny), 0n, 0n);
+            const grantErr = checkChannelGrant(request._channelPerms, BigInt(prev.rows[0].deny), 0n, 0n);
             if (grantErr) return reply.status(403).send({ error: grantErr });
         }
 
@@ -721,8 +731,8 @@ export async function roleRoutes(app: FastifyInstance) {
         const { channelId, userId: targetUserId } = request.params as any;
         const { allow, deny } = request.body as any;
         const db = request.dbClient!;
-        const serverId = (request as any)._serverId;
-        const callerPerms = (request as any)._callerPerms as bigint;
+        const serverId = request._serverId;
+        const callerPerms = request._callerPerms;
         const callerId = request.userId;
 
         // Verify target is a member
@@ -748,7 +758,7 @@ export async function roleRoutes(app: FastifyInstance) {
         if (targetErr) return reply.status(403).send({ error: targetErr });
 
         // Escalation check on what the override grants in this channel
-        const err = checkChannelGrant((request as any)._channelPerms, BigInt(prev.rows[0]?.deny ?? 0), allowBits, denyBits);
+        const err = checkChannelGrant(request._channelPerms, BigInt(prev.rows[0]?.deny ?? 0), allowBits, denyBits);
         if (err) return reply.status(403).send({ error: err });
 
         await db.query(
@@ -775,12 +785,12 @@ export async function roleRoutes(app: FastifyInstance) {
 
         const prev = await db.query('SELECT allow, deny FROM channel_member_overrides WHERE channel_id = $1 AND user_id = $2', [channelId, targetUserId]);
         if (prev.rows[0]) {
-            const ownerErr = await directorGuard(db, (request as any)._serverId, request.userId, BigInt(prev.rows[0].allow) | BigInt(prev.rows[0].deny), 0n);
+            const ownerErr = await directorGuard(db, request._serverId, request.userId, BigInt(prev.rows[0].allow) | BigInt(prev.rows[0].deny), 0n);
             if (ownerErr) return reply.status(403).send({ error: ownerErr });
-            const targetErr = await checkMemberTarget(db, (request as any)._callerPerms, (request as any)._serverId, targetUserId, 'overrides');
+            const targetErr = await checkMemberTarget(db, request._callerPerms, request._serverId, targetUserId, 'overrides');
             if (targetErr) return reply.status(403).send({ error: targetErr });
             // Removing an override lifts its denies
-            const grantErr = checkChannelGrant((request as any)._channelPerms, BigInt(prev.rows[0].deny), 0n, 0n);
+            const grantErr = checkChannelGrant(request._channelPerms, BigInt(prev.rows[0].deny), 0n, 0n);
             if (grantErr) return reply.status(403).send({ error: grantErr });
         }
 

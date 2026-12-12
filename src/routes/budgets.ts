@@ -3,15 +3,16 @@ import { asService } from '../lib/agent-sessions';
 import { isServerOwner } from '../lib/direct-agents';
 import { boxLive } from '../lib/boxes/adapters';
 import { budgetOf, budgetsOf, liveBoxesOf, MAX_BUDGET_MICROS, removeBudget, setBudget, type BudgetState } from '../lib/person-budget';
+import type { PoolClient } from 'pg';
+import { ULID_PATTERN } from './shared';
 
 /**
  * A budget per person (docs/budgets.md). The server's owner sets, changes, resets and removes
  * budgets and sees everyone's; a member sees their own and nothing of anyone else's. People only.
  */
 
-const ID = '^[0-9A-HJKMNP-TV-Z]{26}$';
-const serverParams = { type: 'object', additionalProperties: false, required: ['serverId'], properties: { serverId: { type: 'string', pattern: ID } } };
-const personParams = { type: 'object', additionalProperties: false, required: ['serverId', 'userId'], properties: { serverId: { type: 'string', pattern: ID }, userId: { type: 'string', pattern: ID } } };
+const serverParams = { type: 'object', additionalProperties: false, required: ['serverId'], properties: { serverId: { type: 'string', pattern: ULID_PATTERN } } };
+const personParams = { type: 'object', additionalProperties: false, required: ['serverId', 'userId'], properties: { serverId: { type: 'string', pattern: ULID_PATTERN }, userId: { type: 'string', pattern: ULID_PATTERN } } };
 
 const view = (b: BudgetState) => ({
     limitMicros: b.limitMicros, period: b.period, periodStart: b.periodStart, resetsAt: b.resetsAt,
@@ -19,7 +20,7 @@ const view = (b: BudgetState) => ({
 });
 
 /** The caller, if a person and a member of the server; else the 403 was sent. */
-async function member(request: any, reply: any): Promise<{ db: any; serverId: string; userId: string; owner: boolean } | null> {
+async function member(request: any, reply: any): Promise<{ db: PoolClient; serverId: string; userId: string; owner: boolean } | null> {
     const { serverId } = request.params as { serverId: string };
     if (!request.userId || request.isBot) { reply.status(403).send({ error: 'forbidden' }); return null; }
     const db = request.dbClient!;

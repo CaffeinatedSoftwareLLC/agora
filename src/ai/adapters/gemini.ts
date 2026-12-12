@@ -3,7 +3,7 @@ import type {
     Adapter, ChatRequest, DialogueRequest, ImageRequest, MediaResult, ProviderCredentials, SearchRequest, SearchResult,
     SpeechRequest, StreamCallbacks, Usage, VideoRequest,
 } from './types';
-import { apiError, joinUrl, networkError, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
+import { apiError, joinUrl, providerFetch, redirectError, refuseRedirect, sseJson, testConnectionWithTimeout } from './sse';
 import { pcmRate, pcmToWav } from './audio';
 
 const DEFAULT_BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -39,12 +39,7 @@ function buildBody(req: ChatRequest, maxTokens: number): Record<string, unknown>
 /** One non-streaming generateContent call; throws a readable error on HTTP failure. */
 async function generate(creds: ProviderCredentials, model: string, body: Record<string, unknown>): Promise<any> {
     const url = joinUrl(creds.baseUrl || DEFAULT_BASE, `${modelPath(model)}:generateContent`);
-    let res: Response;
-    try {
-        res = await guardedFetch(creds, url, { method: 'POST', redirect: 'manual', headers: headers(creds), body: JSON.stringify(body) });
-    } catch (err) {
-        throw new Error(networkError(err));
-    }
+    const res = await providerFetch(creds, url, { method: 'POST', redirect: 'manual', headers: headers(creds), body: JSON.stringify(body) });
     refuseRedirect(res, 'Gemini');
     if (!res.ok) throw new Error(await apiError('Gemini', res));
     return res.json();
@@ -88,17 +83,12 @@ function inlineMedia(json: any, prefix: string): { data: Buffer; mime: string; t
 }
 
 /** Hard cap on a downloaded video; the instance file limit (storeFile) is usually lower. */
-export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const DEFAULT_VIDEO_TIMEOUT_MS = 540_000;
 const DEFAULT_VIDEO_POLL_MS = 10_000;
 
 async function getJson(url: string, creds: ProviderCredentials, label: string): Promise<any> {
-    let res: Response;
-    try {
-        res = await guardedFetch(creds, url, { redirect: 'manual', headers: headers(creds) });
-    } catch (err) {
-        throw new Error(networkError(err));
-    }
+    const res = await providerFetch(creds, url, { redirect: 'manual', headers: headers(creds) });
     refuseRedirect(res, label);
     if (!res.ok) throw new Error(await apiError(label, res));
     return res.json();
@@ -191,17 +181,12 @@ export const geminiAdapter: Adapter = {
         if (req.resolution) parameters.resolution = req.resolution;
         if (req.negativePrompt) parameters.negativePrompt = req.negativePrompt;
 
-        let res: Response;
-        try {
-            res = await guardedFetch(creds, joinUrl(base, `${modelPath(req.model)}:predictLongRunning`), {
-                method: 'POST',
-                redirect: 'manual',
-                headers: headers(creds),
-                body: JSON.stringify({ instances: [{ prompt: req.prompt }], ...(Object.keys(parameters).length ? { parameters } : {}) }),
-            });
-        } catch (err) {
-            throw new Error(networkError(err));
-        }
+        const res = await providerFetch(creds, joinUrl(base, `${modelPath(req.model)}:predictLongRunning`), {
+            method: 'POST',
+            redirect: 'manual',
+            headers: headers(creds),
+            body: JSON.stringify({ instances: [{ prompt: req.prompt }], ...(Object.keys(parameters).length ? { parameters } : {}) }),
+        });
         refuseRedirect(res, 'Veo');
         if (!res.ok) throw new Error(await apiError('Veo', res));
         let op = await res.json();

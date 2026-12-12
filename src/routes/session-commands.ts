@@ -3,13 +3,13 @@ import { asService } from '../lib/agent-sessions';
 import { canViewChannel } from '../lib/channel-access';
 import { hashClaimToken } from '../lib/agent-runs';
 import { claimCommand, COMMAND_RESULT_SCHEMA, expireStale, finishCommand } from '../lib/session-commands';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Agent commands, host side and read side (docs/agent-commands.md). Commands are queued from a
  * message or `POST /channels/:id/agent-commands` (src/lib/session-commands.ts runControl); the
  * session's host claims one when no run is going and reports what the CLI did.
  */
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const response = (httpStatus: number, body?: object) => ({ httpStatus, body });
 
 async function respondService(request: FastifyRequest, reply: FastifyReply, fn: () => Promise<any>) {
@@ -35,7 +35,7 @@ export async function sessionCommandRoutes(app: FastifyInstance) {
 
     // POST /agent-hosts/@me/session-commands/:commandId/result { claimToken, success, result } → 200 { ok }
     app.post('/agent-hosts/@me/session-commands/:commandId/result', {
-        schema: { params: { type: 'object', properties: { commandId: ID } }, body: COMMAND_RESULT_SCHEMA },
+        schema: { params: { type: 'object', properties: { commandId: ULID_SCHEMA } }, body: COMMAND_RESULT_SCHEMA },
     }, async (request, reply) => {
         const db = request.dbClient!, host = request.agentHost!;
         const { commandId } = request.params as any, b = request.body as any;

@@ -9,7 +9,7 @@ export { DECIDE_DEFAULT_TIMEOUT_MS } from './decide-http';
  * or, for validation, `{ detail: [{ msg, loc }] }`; GreenPT sends `{ error, code }`.
  * Anything else is returned as it came, for `decideErrorText` to truncate.
  */
-export function systemOneErrorMessage(text: string): string {
+function systemOneErrorMessage(text: string): string {
     try {
         const body = JSON.parse(text);
         const detail = body?.detail;

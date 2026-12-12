@@ -17,7 +17,7 @@ export function edgeSecret(): string | undefined {
 }
 
 /** Any edge header at all: requests without one skip the check entirely. */
-export function hasEdgeHeaders(headers: Record<string, unknown>): boolean {
+function hasEdgeHeaders(headers: Record<string, unknown>): boolean {
     return Object.values(EDGE_HEADERS).some(h => headers[h] !== undefined);
 }
 

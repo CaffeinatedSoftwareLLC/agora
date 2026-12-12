@@ -241,7 +241,7 @@ export const BOX_ADAPTER_REGISTRY = {
 export type BoxAdapter = keyof typeof BOX_ADAPTER_REGISTRY;
 export const BOX_ADAPTERS = Object.keys(BOX_ADAPTER_REGISTRY) as BoxAdapter[];
 
-export function isBoxAdapter(adapter: string): adapter is BoxAdapter {
+function isBoxAdapter(adapter: string): adapter is BoxAdapter {
     return Object.prototype.hasOwnProperty.call(BOX_ADAPTER_REGISTRY, adapter);
 }
 

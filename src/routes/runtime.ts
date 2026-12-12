@@ -6,6 +6,13 @@ import { canViewChannel } from '../lib/channel-access';
 import { MAX_CODE_BYTES } from '../runtime/container-spec';
 import { submitRun, reviewRun, codeRetentionDays, codeExpiresAt } from '../runtime/service';
 
+declare module 'fastify' {
+    interface FastifyRequest {
+        /** The exec_runs row, set by loadRun. */
+        execRun: any;
+    }
+}
+
 /**
  * Sandboxed runtime API (WBS 3.5). Bots submit runs; members with Manage Bots (or
  * Administrator) approve or deny them in the thread; bot owners configure access.
@@ -31,7 +38,7 @@ async function loadRun(request: FastifyRequest, reply: FastifyReply) {
     const canSee = request.isBot ? isSubmitter : (run.channel_id
         && (await canViewChannel(request.dbClient!, run.channel_id.trim(), userId, false)).allowed);
     if (!canSee) return reply.status(404).send({ error: 'Run not found' });
-    (request as any).execRun = run;
+    request.execRun = run;
 }
 
 async function runDto(request: FastifyRequest, run: any) {
@@ -122,12 +129,12 @@ export async function runtimeRoutes(app: FastifyInstance) {
 
     // GET /runtime/runs/:id — submitter bot, or a member who can see the run's channel
     app.get('/runtime/runs/:id', { preHandler: loadRun }, async (request, reply) => {
-        return reply.send(await runDto(request, (request as any).execRun));
+        return reply.send(await runDto(request, request.execRun));
     });
 
     // GET /runtime/runs/:id/code — download the code until retention prunes it
     app.get('/runtime/runs/:id/code', { preHandler: loadRun }, async (request, reply) => {
-        const run = (request as any).execRun;
+        const run = request.execRun;
         if (run.code === null) return reply.status(410).send({ error: 'Code for this run was deleted by the retention policy', prunedAt: run.code_pruned_at });
         return reply
             .header('Content-Type', 'text/plain; charset=utf-8')
@@ -140,7 +147,7 @@ export async function runtimeRoutes(app: FastifyInstance) {
     for (const action of ['approve', 'deny'] as const) {
         app.post(`/runtime/runs/:id/${action}`, { preHandler: loadRun }, async (request, reply) => {
             if (request.isBot) return reply.status(403).send({ error: 'Bots cannot review runs' });
-            const run = (request as any).execRun;
+            const run = request.execRun;
             const perms = await loadAndComputePermissions(request.dbClient!, request.userId!, run.server_id.trim());
             if (!(perms & Permissions.ManageBots) && !(perms & Permissions.Administrator)) {
                 return reply.status(403).send({ error: 'Missing Manage Bots permission' });

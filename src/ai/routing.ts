@@ -32,7 +32,7 @@ export interface ResolvedRoute {
     model: string;
 }
 
-export type ResolveResult = { ok: true; value: ResolvedRoute } | { ok: false; error: string };
+type ResolveResult = { ok: true; value: ResolvedRoute } | { ok: false; error: string };
 
 export async function allowPrivateBaseUrls(db: Queryable): Promise<boolean> {
     const res = await db.query("SELECT value FROM instance_settings WHERE key = 'ai.allow_private_base_urls'");
@@ -145,7 +145,7 @@ export async function checkBudget(db: Queryable, route: RouteRow): Promise<Budge
     return { ok: true };
 }
 
-export interface UsageRecord {
+interface UsageRecord {
     serverId: string;
     capability: Capability;
     providerId: string | null;

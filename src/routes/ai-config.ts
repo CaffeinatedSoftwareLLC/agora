@@ -8,6 +8,7 @@ import { BAD_KEY, badKey } from '../ai/credentials';
 import { getAdapter, LEGACY_PROVIDER_ADAPTER } from '../ai/adapters';
 import { config } from '../config';
 import { auditAiChange, changedFields, routeSnapshot } from '../lib/ai-audit';
+import type { PoolClient } from 'pg';
 
 /**
  * Built-in assistant config. The assistant's provider/model come from the server's
@@ -53,7 +54,7 @@ type EnsureResult = { ok: true; botId: string } | { ok: false; error: string };
  * an existing bot is reused; a missing one (deleted) is recreated.
  */
 async function ensureAssistant(
-    db: any,
+    db: PoolClient,
     serverId: string,
     ownerId: string,
     settings: { systemPrompt?: string | null; maxContext?: number },

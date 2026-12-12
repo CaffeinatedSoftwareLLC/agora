@@ -18,7 +18,7 @@ export type ModelAgentTool = typeof MODEL_AGENT_TOOLS[number];
 export const READ_ONLY_TOOLS: ReadonlySet<ModelAgentTool> = new Set(['read_history', 'file_search', 'file_read', 'task_list', 'receipt_list']);
 
 /** Characters of one tool result the model sees. */
-export const MAX_TOOL_RESULT_CHARS = 8000;
+const MAX_TOOL_RESULT_CHARS = 8000;
 
 /** Agora's REST API as the agent's bot. */
 export interface AgentApi {

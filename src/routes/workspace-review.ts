@@ -7,8 +7,9 @@ import { hashClaimToken, postNotice } from '../lib/agent-runs';
 import { generateUlid } from '../utils/ulid';
 import { trackWorkspaceResult } from '../lib/task-cards';
 import { expireStaleChecks, settle as settleCommitCheck } from '../lib/commit-check';
+import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 const SHA = { type: 'string', pattern: '^([0-9a-f]{40}|[0-9a-f]{64})$' } as const;
 /**
  * Actions only the server owner may queue: rewinding history, forking, and opening a PR with the owner's `gh` login.
@@ -26,7 +27,7 @@ function emit(request: FastifyRequest, n: Awaited<ReturnType<typeof postNotice>>
 async function access(request: FastifyRequest, channelId: string) {
     return (await canViewChannel(request.dbClient!, channelId, request.userId, !!request.isBot)).allowed;
 }
-async function boundSession(db: any, channelId: string, sessionId: string) {
+async function boundSession(db: PoolClient, channelId: string, sessionId: string) {
     // Same lock order as run completion and profile edits.
     const meta = await db.query('SELECT profile_id FROM agent_sessions WHERE id=$1 AND channel_id=$2', [sessionId, channelId]);
     if (!meta.rows[0]) return null;
@@ -41,7 +42,7 @@ export async function workspaceReviewRoutes(app: FastifyInstance) {
             action: { type: 'string', enum: ['diff','discard','commit','merge','pr','restore','fork','pr_status'] },
             path: { type: 'string', minLength: 1, maxLength: 4096 }, offset: { type: 'integer', minimum: 0, maximum: 131072 },
             revision: {type:'string',pattern:'^[0-9a-f]{64}$'},
-            message: { type: 'string', minLength: 1, maxLength: 2000 }, checkpointId: ID,
+            message: { type: 'string', minLength: 1, maxLength: 2000 }, checkpointId: ULID_SCHEMA,
         },
     } } }, async (request, reply) => {
         const { id, sessionId } = request.params as any, b = request.body as any, db = request.dbClient!;
@@ -90,7 +91,7 @@ export async function workspaceReviewRoutes(app: FastifyInstance) {
             WHERE c.session_id=$1 AND s.channel_id=$2 AND c.action<>'commit_check' ORDER BY c.id DESC LIMIT 1`,[sessionId,id]));
         return {command:rows.rows[0]??null};
     });
-    app.get(`${root}/checkpoints`, { schema: { querystring: { type: 'object', properties: { before: ID } } } }, async (request, reply) => {
+    app.get(`${root}/checkpoints`, { schema: { querystring: { type: 'object', properties: { before: ULID_SCHEMA } } } }, async (request, reply) => {
         const { id, sessionId } = request.params as any;
         if (!await access(request, id)) return reply.code(403).send({ error: 'forbidden' });
         const db = request.dbClient!;
@@ -155,7 +156,7 @@ export async function workspaceReviewRoutes(app: FastifyInstance) {
             claimToken:{type:'string',minLength:10,maxLength:200},success:{type:'boolean'},result:{type:'object',additionalProperties:false,properties:{
                 error:{type:'string',maxLength:120},message:{type:'string',maxLength:4096},url:{type:'string',maxLength:2048},
                 diff:{type:'string',maxLength:20000},path:{type:'string',maxLength:4096},files:{type:'array',maxItems:30,items:{type:'string',maxLength:4096}},
-                next:{type:['integer','null'],minimum:0,maximum:131072},truncated:{type:'boolean'},branch:{type:'string',maxLength:128},baseSha:SHA,headSha:SHA,sessionId:ID,
+                next:{type:['integer','null'],minimum:0,maximum:131072},truncated:{type:'boolean'},branch:{type:'string',maxLength:128},baseSha:SHA,headSha:SHA,sessionId:ULID_SCHEMA,
                 revision:{type:'string',pattern:'^[0-9a-f]{64}$'},prState:{type:'string',enum:['open','draft','merged','closed']},
                 found:{type:'boolean'},commit:SHA,branches:{type:'array',maxItems:20,items:{type:'string',minLength:1,maxLength:255}},
             }},
