@@ -481,6 +481,7 @@ jobs:
       - run: bash test/install/upgrade-backup.test.sh
       - run: bash test/install/tailnet.test.sh
       - run: bash test/install/db-password.test.sh
+      - run: bash test/install/restore-roles.test.sh
       - run: bash test/install/uninstall.test.sh
       # Adds a docker group to check the installer's group handling, so it needs root
       - run: sudo bash test/install/install.test.sh

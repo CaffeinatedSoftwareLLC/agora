@@ -122,10 +122,13 @@ RLS provides defense-in-depth authorization at the database level, independent o
 
 | Role | Purpose | RLS? |
 |------|---------|------|
-| `accord` | Table owner, used by migration runner and pool connection | Bypasses RLS |
+| `accord` | Table owner, used by the migration runner (and by every service in dev and tests) | Bypasses RLS |
+| `agora_runtime` | Login of every production service except `migrate`: not a superuser, owns nothing, cannot create, alter or truncate tables or change policies or roles. SELECT/INSERT/UPDATE/DELETE on every table (SELECT only on `schema_migrations`), USAGE/SELECT on sequences. Created by `src/db/runtime-role.ts` | Bypasses RLS (`BYPASSRLS`) |
 | `app_user` | Non-login role, set per-request via `SET LOCAL ROLE` | Subject to RLS |
 
-The `app_user` role is granted to the connection role (`GRANT app_user TO current_user`) so that `SET LOCAL ROLE app_user` works within transactions.
+The `app_user` role is granted to the connection role (`GRANT app_user TO current_user`) so that `SET LOCAL ROLE app_user` works within transactions; the runtime role is a member too.
+
+`migrate` (`src/db/migrate.ts`) creates or updates `agora_runtime` after the migrations when `RUNTIME_DB_PASSWORD` is set, and re-applies its rights to every table that exists then, so a new table is covered before any service starts. It gives Postgres a SCRAM-SHA-256 verifier computed in Node, not the password. The production compose file sets the variable on `migrate` only and builds the other services' `DATABASE_URL` from it; dev, tests and external setups leave it unset and connect as the owner. `agora_runtime` keeps `BYPASSRLS` because logins, the gateway, the runner and `asService` read across users, so a taken-over service can still read and write every row; what it cannot do is change the schema or policies, switch row-level security off, become `accord`, or run programs in the database container. `migrate` runs on `compose up`, not on a Docker restart; the role survives a restart. Rolling back to a release whose compose file uses `accord` is safe: the extra role stays unused.
 
 ### Helper function
 

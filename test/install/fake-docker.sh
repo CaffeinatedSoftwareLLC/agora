@@ -258,7 +258,7 @@ case "$1" in
                     pg_dump*) echo '-- fake dump of agora'; exit 0 ;;
                     *to_regclass*) cat "$F/regclass" 2>/dev/null || echo f; exit 0 ;;
                     *"FROM agent_boxes"*) cat "$F/dbboxes" 2>/dev/null; exit 0 ;;
-                    *"-f -"*) cat > "$F/psql-stdin"; exit 0 ;;
+                    *"-f -"*) cat >> "$F/psql-stdin"; exit 0 ;;
                     *" -c "*) exit 0 ;;
                     *) cat > /dev/null; exit 0 ;;
                 esac ;;

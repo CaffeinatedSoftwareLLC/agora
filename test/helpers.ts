@@ -1,3 +1,4 @@
+import { Pool } from 'pg';
 import { buildApp } from '../src/app';
 import supertest from 'supertest';
 import { resetInitializedCache } from '../src/instance/check-initialized';
@@ -6,14 +7,20 @@ import { resetInitializedCache } from '../src/instance/check-initialized';
 // Each test FILE calls this in beforeAll / afterAll.
 // Returns app (Fastify), db (Pool), request (supertest).
 export async function setupTestApp(opts?: Pick<Parameters<typeof buildApp>[0] & {}, 'loginLimits'>) {
-    const { app, db } = await buildApp({
+    const ownerUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
+        ?? 'postgres://accord:accord@localhost:5432/accord_test';
+    // TEST_RUNTIME_DB_URL: the app's own pool logs in as the production runtime role
+    // (agora_runtime, src/db/runtime-role.ts) while `db`, which tests use for set-up and
+    // cleanDatabase, stays on the owner. Unset: one pool on the owner, as always.
+    const runtimeUrl = process.env.TEST_RUNTIME_DB_URL || undefined;
+    const { app, db: appDb } = await buildApp({
         logger: false,
         jwtSecret: 'test-secret-do-not-use-in-prod',
-        dbUrl: process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL
-            ?? 'postgres://accord:accord@localhost:5432/accord_test',
+        dbUrl: runtimeUrl ?? ownerUrl,
         rateLimit: false,
         ...opts,
     });
+    const db = runtimeUrl ? new Pool({ connectionString: ownerUrl }) : appDb;
     await app.ready();
     return {
         app,
@@ -22,6 +29,7 @@ export async function setupTestApp(opts?: Pick<Parameters<typeof buildApp>[0] & 
         async close() {
             await app.close();
             await db.end();
+            if (db !== appDb) await appDb.end();
         },
     };
 }

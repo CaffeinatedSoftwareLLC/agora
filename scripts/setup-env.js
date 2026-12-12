@@ -339,6 +339,8 @@ async function setupProd() {
         AGORA_EDGE_SECRET: hexSecret(),
         // Redis asks for it (docker-compose.prod.yml); hex, because it goes into REDIS_URL
         REDIS_PASSWORD: hexSecret(),
+        // The login every service but migrate uses for Postgres (src/db/runtime-role.ts); hex, because it goes into DATABASE_URL
+        RUNTIME_DB_PASSWORD: hexSecret(),
         AGORA_BOX_VERSION: boxVersion,
         DOMAIN: domain,
         AGORA_HTTP_PORT: String(httpPort),
