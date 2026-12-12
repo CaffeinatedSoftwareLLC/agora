@@ -234,7 +234,6 @@ The mockup is a single monolithic component with hardcoded data. The real implem
 | `MentionAutocomplete` | Works independently of layout |
 | `TypingIndicator` | Just needs style update |
 | `ReactionBar` / `ReactionPicker` | Functional, just needs accent color prop |
-| `UnreadBadge` | May need style tweak for accent colors |
 | All modals | `InviteModal`, `CreateChannelModal`, `NewDMModal`, etc. |
 | All stores | Zustand stores are layout-agnostic |
 
@@ -351,12 +350,12 @@ The redesign should be done in phases to keep the app functional throughout:
 ### Phase 3 — Server view
 - Refactor `ChannelSidebar` to use collapsible categories and accent tinting
 - Replace `MessageInput` with `FloatingMessageInput`
-- Update `ContentArea` for the new header style
+- Update the content area for the new header style (built as `ArcContentArea`; the old `ContentArea` was deleted in #472)
 - Wire members sidebar toggle
 
 ### Phase 4 — Polish
-- Replace `UserPanel` with the gradient-ring version
-- Add accent tinting to `MessageItem`, `ReactionBar`, `UnreadBadge`
+- Replace `UserPanel` with the gradient-ring version (built as `ArcUserPanel`; the old `UserPanel` was deleted in #472)
+- Add accent tinting to `MessageItem`, `ReactionBar`
 - Keyboard shortcuts (`Ctrl+K` for search/quick-switch)
 - Persist open server tabs across sessions
 - Responsive breakpoints / mobile considerations
