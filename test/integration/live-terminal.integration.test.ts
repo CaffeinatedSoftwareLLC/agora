@@ -1388,6 +1388,33 @@ describe('the live CLI presence, and a flip of the mode', () => {
 });
 
 describe('the hub itself', () => {
+    test('a host that connects while the hub is rechecking the connected hosts stays connected', async () => {
+        // The recheck reads the hosts it knew when it started; one that registers while that read is in flight is not in
+        // the answer and must not be taken for a host that was revoked or replaced
+        const hub = liveHub() as any;
+        const other = await makeBox('gamma');
+        let otherHost: FakeHost | null = null;
+        let held = false;
+        const query = hub.db.query.bind(hub.db);
+        const spy = vi.spyOn(hub.db, 'query').mockImplementation(async (...args: any[]) => {
+            const res = await query(...args);
+            if (!held && typeof args[0] === 'string' && args[0].includes('FROM agent_hosts h LEFT JOIN agent_boxes b ON b.id = h.box_id WHERE h.id = ANY($1)')) {
+                held = true;
+                otherHost = await connectHost(other);
+                await until(() => hub.hosts.has(other.id));
+            }
+            return res;
+        });
+        try {
+            await until(() => held && otherHost !== null);
+        } finally { spy.mockRestore(); }
+        // A few more sweeps, each with its own recheck
+        await settle(1200);
+        expect(otherHost!.socket.connected).toBe(true);
+        expect(liveHub()!.hostConnected(other.id)).toBe(true);
+        expect(host.socket.connected).toBe(true);
+    });
+
     test('it fails loudly when the database lacks the columns migration 104 now has', async () => {
         const broken = new LiveHub({ query: async () => { throw new Error('column "hello" does not exist'); } } as any, () => {}, { emitToBot() {} });
         await expect(broken.start()).rejects.toThrow(/recreate this development database/);
