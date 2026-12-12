@@ -13,10 +13,9 @@ afterAll(async () => { await ctx.close(); });
 // Tables app_user can touch with RLS off today. Adding a table here is a deliberate decision.
 const NO_RLS_ALLOWLIST = new Set([
     // reason not checked
-    'ai_capability_routes', 'ai_decision_settings', 'ai_dispatch_log', 'ai_model_agent_settings',
-    'ai_provider_config', 'ai_providers', 'ai_usage_events', 'ai_voice_settings', 'audit_log',
-    'bot_channel_access', 'bot_read_cursors', 'bot_thread_cursors', 'bot_tokens',
-    'channel_member_overrides', 'channel_members', 'channel_role_overrides', 'channel_unreads',
+    'audit_log',
+    'bot_channel_access', 'bot_tokens',
+    'channel_members', 'channel_unreads',
     'exec_run_tokens', 'exec_runs',
     'instance_config', 'instance_settings', 'member_roles',
     'message_mentions', 'messages', 'roles',
