@@ -272,7 +272,7 @@ export class LiveManager {
             });
         }
         const keep = new Set(specs.map(s => s.sessionId));
-        for (const [id, r] of [...this.runs]) if (!keep.has(id)) await this.stop(id);
+        for (const [id] of [...this.runs]) if (!keep.has(id)) await this.stop(id);
         for (const spec of specs) {
             const existing = this.runs.get(spec.sessionId);
             if (existing) { existing.spec = { ...existing.spec, ...spec, cols: existing.spec.cols, rows: existing.spec.rows }; continue; }

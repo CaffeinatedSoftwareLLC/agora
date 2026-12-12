@@ -189,8 +189,8 @@ export function opencodeConfig(model: string, provider: string, boxed = false): 
  * filter for names containing KEY, SECRET or TOKEN is off, and `filters` entries merge by name (a `exclude` array would replace any other). */
 const CODEX_SHELL_NO_SECRETS = ['AGORA_BOT_TOKEN', 'ACCESS_TOKEN', 'CODEX_API_KEY'].flatMap(n => ['-c', `shell_environment_policy.filters.${n}="exclude"`]);
 
-/** `prompt` replaces the wake prompt: a verify fix turn resuming the same conversation (verify.ts). */
 /**
+ * `prompt` replaces the wake prompt: a verify fix turn resuming the same conversation (verify.ts).
  * `active` is every session this host is running (the scheduler's set), so a preview port range
  * held by a running session is never handed to this one; when none is free, preparing fails.
  */
