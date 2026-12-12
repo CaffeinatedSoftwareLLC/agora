@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Client, Pool } from 'pg';
 import { runMigrations } from '../src/db/migrate';
+import { ensureRuntimeRole } from '../src/db/runtime-role';
 
 /**
  * Helpers for tests that run the operator CLI tools (src/tools/*) as child processes.
@@ -39,10 +40,30 @@ export async function createPrivateDb(suffix: string): Promise<string> {
     const pool = new Pool({ connectionString: url.toString() });
     try {
         await runMigrations(pool);
+        // The run with the services' production login (TEST_RUNTIME_DB_URL, see test/helpers.ts):
+        // the tools below then connect as that role, which needs its rights in this database too
+        const runtime = runtimeLogin();
+        if (runtime) await ensureRuntimeRole(pool, runtime.password, { role: runtime.user });
     } finally {
         await pool.end();
     }
     return url.toString();
+}
+
+function runtimeLogin(): { user: string; password: string } | null {
+    if (!process.env.TEST_RUNTIME_DB_URL) return null;
+    const u = new URL(process.env.TEST_RUNTIME_DB_URL);
+    return { user: decodeURIComponent(u.username), password: decodeURIComponent(u.password) };
+}
+
+/** `url` with the runtime role's login when the suite runs as that role, else unchanged. */
+function asRuntimeLogin(url: string): string {
+    const runtime = runtimeLogin();
+    if (!runtime) return url;
+    const u = new URL(url);
+    u.username = runtime.user;
+    u.password = runtime.password;
+    return u.toString();
 }
 
 export async function dropPrivateDb(dbUrl: string): Promise<void> {
@@ -68,6 +89,7 @@ export function startTool(script: string, env: Record<string, string>): { child:
     for (const k of ['DATABASE_URL', 'TEST_DATABASE_URL', 'STORAGE_DIR', 'STORAGE_DRIVER', 'AGORA_ENCRYPTION_KEY', 'AGORA_NEW_ENCRYPTION_KEY',
         'S3_ENDPOINT', 'S3_ACCESS_KEY', 'S3_SECRET_KEY', 'S3_BUCKET', 'S3_REGION', 'MINIO_ENDPOINT', 'MINIO_ROOT_USER', 'MINIO_ROOT_PASSWORD',
         'PORT', 'HOST', 'AGORA_ACCEPT_NEW_ENCRYPTION_KEY']) delete base[k];
+    if (env.DATABASE_URL) env = { ...env, DATABASE_URL: asRuntimeLogin(env.DATABASE_URL) };
     const child = spawn(process.execPath, ['--import', 'tsx', script], {
         cwd: REPO_ROOT,
         env: { ...base, NODE_ENV: 'test', ...env },

@@ -88,6 +88,10 @@ describe.skipIf(process.platform === 'win32')('setup-env --prod (#209)', () => {
         // Redis password: hex (it goes into REDIS_URL), its own value, no placeholder left
         expect(e.REDIS_PASSWORD).toMatch(/^[0-9a-f]{64}$/);
         expect(e.REDIS_PASSWORD).not.toBe(e.AGORA_EDGE_SECRET);
+        // The database login the services use: hex (it goes into DATABASE_URL), not the owner's password
+        expect(e.RUNTIME_DB_PASSWORD).toMatch(/^[0-9a-f]{64}$/);
+        expect(e.RUNTIME_DB_PASSWORD).not.toBe(e.DB_PASSWORD);
+        expect(e.RUNTIME_DB_PASSWORD).not.toBe(e.REDIS_PASSWORD);
         expect(e.AGORA_TELEMETRY).toBe('off');
         expect(e.AGORA_BOX_VERSION).toBe('7');
         expect(e.AGORA_BOX_TARGET).toBeUndefined();

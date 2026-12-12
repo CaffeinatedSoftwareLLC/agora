@@ -91,6 +91,8 @@ check 'upgrade: and its migration' yes "$(yes_if '[ -f "$OLD/src/db/migrations/0
 check 'upgrade: .git is left alone' yes "$(yes_if '[ -f "$OLD/.git/HEAD" ]')"
 check 'upgrade: AGORA_EDGE_SECRET is generated' 1 "$(grep -Ec '^AGORA_EDGE_SECRET=[0-9a-f]{64}$' "$OLD/.env.prod")"
 check 'upgrade: REDIS_PASSWORD is generated (an older install had none)' 1 "$(grep -Ec '^REDIS_PASSWORD=[0-9a-f]{64}$' "$OLD/.env.prod")"
+check 'upgrade: RUNTIME_DB_PASSWORD is generated once (an older install had none)' 1 "$(grep -Ec '^RUNTIME_DB_PASSWORD=[0-9a-f]{64}$' "$OLD/.env.prod")"
+check 'upgrade: RUNTIME_DB_PASSWORD is not the database owner password or the Redis one' 0 "$(grep -E '^RUNTIME_DB_PASSWORD=' "$OLD/.env.prod" | cut -d= -f2 | grep -cxF -e "$DBPW" -e "$(grep '^REDIS_PASSWORD=' "$OLD/.env.prod" | cut -d= -f2)" || true)"
 check 'upgrade: AGORA_BOX_VERSION follows box/VERSION' 1 "$(grep -c '^AGORA_BOX_VERSION=1$' "$OLD/.env.prod")"
 check 'upgrade: the database password is unchanged' 1 "$(grep -c "^DB_PASSWORD=$DBPW\$" "$OLD/.env.prod")"
 check 'upgrade: .env.prod stays 0600' 600 "$(stat -c %a "$OLD/.env.prod")"
@@ -129,8 +131,11 @@ check 'rollback: the image is rebuilt from the old migrations only' '001_core.sq
 check 'rollback: migrate runs with the old migrations only' '001_core.sql' "$(grep "^migrate applied in $OLD:" "$FAKE/log" | tail -n 1 | sed 's/.*: //; s/ *$//')"
 check 'rollback: the restore reads the bundle through the maintenance image' yes "$(yes_if "grep -q 'agora/maintenance:0.9.0 node dist/src/tools/backup-crypt.js extract --name postgres.sql' '$FAKE/log'")"
 check 'rollback: .env.prod is the one from before the upgrade (no edge secret)' 0 "$(grep -c '^AGORA_EDGE_SECRET=' "$OLD/.env.prod" || true)"
+# The bundle is from before them: restore.sh gives its .env.prod new ones (compose refuses to start without), the old compose file ignores them
+check 'rollback (an older bundle): restore.sh generates RUNTIME_DB_PASSWORD and REDIS_PASSWORD' 2 "$(grep -Ec '^(REDIS|RUNTIME_DB)_PASSWORD=[0-9a-f]{64}$' "$OLD/.env.prod" || true)"
 check 'rollback: same database password' 1 "$(grep -c "^DB_PASSWORD=$DBPW\$" "$OLD/.env.prod")"
 check 'rollback: the role gets a SCRAM verifier on psql stdin' yes "$(yes_if "grep -q 'ALTER ROLE accord PASSWORD :.verifier.;' '$FAKE/psql-stdin' && grep -q 'SCRAM-SHA-256' '$FAKE/psql-stdin'")"
+check 'rollback: the roles the dump grants to are created before it loads' yes "$(yes_if "grep -q 'CREATE ROLE app_user NOLOGIN' '$FAKE/psql-stdin' && grep -q 'CREATE ROLE agora_runtime NOLOGIN BYPASSRLS' '$FAKE/psql-stdin'")"
 check 'rollback: psql never sees the password itself' 0 "$(grep -c "$DBPW" "$FAKE/psql-stdin" || true)"
 check 'rollback: the password itself is never in a docker command line' 0 "$(grep -c "$DBPW" "$FAKE/log" || true)"
 check 'rollback: no box-restore-prep for a release without boxes' 0 "$(grep -c 'node dist/src/tools/box-restore-prep.js' "$FAKE/log" || true)"
@@ -183,7 +188,7 @@ cp "$T/agora/.releases"/0.3.0-*/package.json "$LEG/package.json" 2>/dev/null || 
 printf 'services: {old: {}}\n' > "$LEG/docker-compose.prod.yml"
 printf 'FROM node:22-alpine\n' > "$LEG/Dockerfile"
 printf -- '-- core\n' > "$LEG/src/db/migrations/001_core.sql"
-printf 'DB_PASSWORD=%s\nJWT_SECRET=j\nAGORA_ENCRYPTION_KEY=k\nDOCKER_GID=999\n' "$DBPW" > "$LEG/.env.prod"
+printf 'DB_PASSWORD=%s\nJWT_SECRET=j\nAGORA_ENCRYPTION_KEY=k\nDOCKER_GID=999\nRUNTIME_DB_PASSWORD=%s\n' "$DBPW" "$(printf 'b%.0s' $(seq 1 64))" > "$LEG/.env.prod"
 chmod 600 "$LEG/.env.prod"
 printf '%s\n' postgres redis api runner cap-gateway web caddy socket-proxy migrate > "$FAKE/services"
 printf '%s\n' postgres redis api runner cap-gateway web caddy socket-proxy > "$FAKE/running"
@@ -192,6 +197,7 @@ if bash "$NEW/install/upgrade.sh" --dir "$LEG" --passphrase-file "$T/pass" --non
 check 'legacy folder: exit 0' 0 "$code"
 [ "$code" = 0 ] || tail -n 30 "$T/leg.log"
 check 'legacy folder: COMPOSE_PROJECT_NAME pinned to the folder project' 1 "$(grep -c '^COMPOSE_PROJECT_NAME=agora-prod$' "$LEG/.env.prod")"
+check 'legacy folder: an existing RUNTIME_DB_PASSWORD is kept, not regenerated' 1 "$(grep -c "^RUNTIME_DB_PASSWORD=$(printf 'b%.0s' $(seq 1 64))\$" "$LEG/.env.prod")"
 check 'legacy folder: AGORA_INSTANCE pinned to the same name' 1 "$(grep -c '^AGORA_INSTANCE=agora-prod$' "$LEG/.env.prod")"
 
 # A disagreement is refused before anything changes
