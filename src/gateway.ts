@@ -308,7 +308,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     socket.join(`channel:${row.channel_id.trim()}`);
                 }
 
-                const channelIds: string[] = channels.rows.map((r: any) => r.channel_id.trim());
+                const channelIds: string[] = channels.rows.map(r => r.channel_id.trim());
 
                 // Emit simplified BotReady (not human Ready)
                 socket.emit('BotReady', {
@@ -426,7 +426,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                 [userId]
             );
 
-            const serverIds = serversResult.rows.map((s: any) => s.id);
+            const serverIds = serversResult.rows.map(s => s.id);
 
             // Fetch server channels
             let channels: any[] = [];
@@ -466,7 +466,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
             }
 
             // Join only authorized channel rooms
-            const channelRoomIds = channels.map((c: any) => c.id.trim());
+            const channelRoomIds = channels.map(c => c.id.trim());
             for (const ch of channels) {
                 socket.join(`channel:${ch.id.trim()}`);
             }
@@ -482,12 +482,12 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     id: user.id.trim(),
                     username: user.username,
                 },
-                servers: serversResult.rows.map((s: any) => ({
+                servers: serversResult.rows.map(s => ({
                     id: s.id.trim(),
                     name: s.name,
                     ownerId: s.owner_id.trim(),
                 })),
-                channels: channels.map((c: any) => ({
+                channels: channels.map(c => ({
                     id: c.id.trim(),
                     name: c.name,
                     channelType: c.channel_type,
@@ -496,7 +496,7 @@ export async function setupGateway(app: FastifyInstance): Promise<Server> {
                     maxBotHops: hopLimitOf(c.max_bot_hops),
                     maxThreadBotHops: hopLimitOf(c.max_thread_bot_hops),
                 })),
-                unreads: unreadResult.rows.filter((r: any) => channelRoomIds.includes(r.channel_id.trim())).map((r: any) => ({
+                unreads: unreadResult.rows.filter(r => channelRoomIds.includes(r.channel_id.trim())).map(r => ({
                     channelId: r.channel_id.trim(),
                     lastReadId: r.last_read_id ? r.last_read_id.trim() : null,
                     mentionCount: r.mention_count,

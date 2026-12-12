@@ -117,7 +117,7 @@ export async function submitRun(db: Pool, input: SubmitInput): Promise<SubmitRes
         code: input.code,
         codeSha256: codeSha,
         requestedCapabilities: capabilities,
-        enabledCapabilities: routes.rows.map((r: any) => r.capability),
+        enabledCapabilities: routes.rows.map(r => r.capability),
         limits,
         queuedForServer: queued.rows[0].n,
     });
@@ -302,7 +302,7 @@ export async function runtimeMaintenance(db: Pool): Promise<{ pruned: number; ex
     // Their cards say DENIED instead of still offering Approve (#244); published after commit
     if (exp.rows.length > 0) {
         let events: BridgedEvent[] = [];
-        await inOwnTransaction(db, async c => { events = await denyApprovalCards(c, exp.rows.map((r: any) => r.id), 'Approval window expired'); });
+        await inOwnTransaction(db, async c => { events = await denyApprovalCards(c, exp.rows.map(r => r.id), 'Approval window expired'); });
         if (events.length > 0) await publishEvents(runtimeRedis(), events).catch(() => { /* the card catches up on reload */ });
     }
     return { pruned, expired: exp.rowCount ?? 0 };
