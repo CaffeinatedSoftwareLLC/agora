@@ -8,7 +8,7 @@
 # files and every box home volume with the bundle's, and its .env.prod (keeping this
 # machine's ports and DOCKER_GID). The database role gets the bundle's DB_PASSWORD (the cluster
 # is this machine's, the password the bundle's); the roles the dump grants to are created first,
-# and an older bundle without REDIS_PASSWORD or RUNTIME_DB_PASSWORD gets new ones. Before
+# and an older bundle without AGORA_EDGE_SECRET, REDIS_PASSWORD or RUNTIME_DB_PASSWORD gets new ones. Before
 # anything starts, box-restore-prep bumps every box's generation, revokes every box token and
 # expires every pending or allowed edge request, so
 # nothing minted or approved before the backup works afterwards. Then the stack starts and
@@ -100,7 +100,7 @@ for k in AGORA_HTTP_PORT AGORA_HTTPS_PORT AGORA_API_PORT DOCKER_GID AGORA_BOX_TA
 done
 # A bundle from before these existed has no password for them, and compose refuses to start
 # without one; migrate sets the database one on the role when it runs below
-for k in REDIS_PASSWORD RUNTIME_DB_PASSWORD; do
+for k in AGORA_EDGE_SECRET REDIS_PASSWORD RUNTIME_DB_PASSWORD; do
     [ -n "$(env_get "$WORK/env.prod" "$k")" ] || env_set "$WORK/env.prod" "$k" "$(hex64)"
 done
 mv "$WORK/env.prod" "$DIR/$ENV_FILE_NAME"

@@ -85,6 +85,8 @@ export async function ensureRuntimeRole(pool: Pool, password: string, opts: { ro
 
         await client.query(`GRANT USAGE ON SCHEMA public TO ${r}`);
         await client.query(`REVOKE CREATE ON SCHEMA public FROM ${r}`);
+        // For every role of this database: it is Agora's own (only the bundled Postgres sets
+        // RUNTIME_DB_PASSWORD), and PostgreSQL 15 and later start without this right anyway
         await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
 
         // Start from nothing so a right granted by an earlier version (or by hand) does not stay

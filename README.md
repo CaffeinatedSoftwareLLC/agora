@@ -330,7 +330,7 @@ The setup script generates all secrets automatically and walks you through a few
 
 This creates `.env.prod`. To regenerate, run with `--force`.
 
-> **What gets generated:** `DB_PASSWORD`, `JWT_SECRET`, `AGORA_ENCRYPTION_KEY` — all cryptographically random. See the [Environment Variables](#environment-variables) table for details on each. There are no storage credentials: uploads go to a Docker volume.
+> **What gets generated:** `DB_PASSWORD`, `RUNTIME_DB_PASSWORD`, `REDIS_PASSWORD`, `AGORA_EDGE_SECRET`, `JWT_SECRET`, `AGORA_ENCRYPTION_KEY` — all cryptographically random. See the [Environment Variables](#environment-variables) table for details on each. There are no storage credentials: uploads go to a Docker volume.
 >
 > **The domain you enter is written to `.env.prod` as `DOMAIN`.** Caddy requests a certificate for it and the API accepts browser connections from `https://<DOMAIN>`. Press Enter to skip it and serve `https://localhost`. Add `--no-start` to write `.env.prod` without starting Docker.
 >
