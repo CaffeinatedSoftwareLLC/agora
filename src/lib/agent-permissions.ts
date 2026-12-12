@@ -1,6 +1,7 @@
 import type { PoolClient } from 'pg';
 import { generateUlid } from '../utils/ulid';
 import type { Notice } from './agent-runs';
+import type { Queryable } from './db-types';
 import { notifyApproval } from './notifications';
 
 /**
@@ -185,7 +186,7 @@ export async function openLiveRequest(c: PoolClient, run: any, body: { tool: str
  * Expire live requests nobody decided: the host stopped waiting, the run ended, or its session
  * was stopped, shelved or ended (then nothing it was waiting on may run).
  */
-export async function expireLiveRequests(c: PoolClient, where: { runId?: string; sessionIds?: string[]; requestId?: string }, reason: string, notices: Notice[]): Promise<void> {
+export async function expireLiveRequests(c: Queryable, where: { runId?: string; sessionIds?: string[]; requestId?: string }, reason: string, notices: Notice[]): Promise<void> {
     if (!where.runId && !where.sessionIds?.length) return;
     const rows = await c.query(
         `UPDATE agent_tool_requests SET status = 'expired', decided_at = NOW()

@@ -1,5 +1,6 @@
 import { generateUlid } from '../utils/ulid';
 import { postNotice, type Notice } from './agent-runs';
+import type { Queryable } from './db-types';
 
 /**
  * GitHub issues bridge (docs/github-issues.md). A channel links to one repository; a director
@@ -61,7 +62,7 @@ const NOTHING_POSTED = new Set(['gh_not_installed', 'gh_not_signed_in', 'repo_no
  * or no longer the linked one (nothing posted, so the next Check PR retries). Each is said in the
  * card's thread. Runs with the card locked.
  */
-async function settleStaleComments(c: any, cardId: string, linkedHost: string | null): Promise<Notice[]> {
+async function settleStaleComments(c: Queryable, cardId: string, linkedHost: string | null): Promise<Notice[]> {
     const notices: Notice[] = [];
     const expired = (await c.query(
         `UPDATE github_commands SET status = 'failed', result = '{"error":"host_timeout"}', finished_at = NOW()
@@ -82,7 +83,7 @@ async function settleStaleComments(c: any, cardId: string, linkedHost: string | 
  * GitHub, and the assignee's host is never used for it. No usable link to the card's repository:
  * no comment, and a notice says so.
  */
-export async function reportToIssue(c: any, cardId: string): Promise<Notice[]> {
+export async function reportToIssue(c: Queryable, cardId: string): Promise<Notice[]> {
     // The card row lock serialises this with a host confirming a comment (commentPosted)
     const locked = (await c.query(
         `SELECT t.id, g.host_id FROM task_cards t LEFT JOIN channel_github_repos g ON g.channel_id = t.channel_id
@@ -122,7 +123,7 @@ export async function reportToIssue(c: any, cardId: string): Promise<Notice[]> {
  * Only the card's current state is recorded, so a late answer for an older state never moves
  * it backwards and makes the newer state post twice.
  */
-export async function commentPosted(c: any, command: any): Promise<void> {
+export async function commentPosted(c: Queryable, command: any): Promise<void> {
     await c.query(
         `UPDATE task_cards SET issue_reported = $2
          WHERE id = $1 AND $2::text = CASE WHEN pr_state = 'draft' THEN 'open' ELSE pr_state END`,
@@ -134,7 +135,7 @@ export async function commentPosted(c: any, command: any): Promise<void> {
  * Said in the card's thread. If gh may have posted, the state counts as reported so it is
  * never posted twice; if it certainly didn't, the next Check PR tries again.
  */
-export async function commentFailed(c: any, command: any, error: string): Promise<Notice> {
+export async function commentFailed(c: Queryable, command: any, error: string): Promise<Notice> {
     // The rule's "Picked up in Agora" comment has no card state to retry: one notice, never retried
     if (command.payload?.pickup) return postNotice(c, command.channel_id.trim(),
         `Couldn't comment "Picked up in Agora" on GitHub issue ${command.repo}#${command.payload.number} (${error}). It is not retried.`);

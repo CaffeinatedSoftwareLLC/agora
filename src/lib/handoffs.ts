@@ -3,6 +3,7 @@ import { postNotice, threadReplyCounted, type Notice } from './agent-runs';
 import { canViewChannel } from './channel-access';
 import { noticePathList } from './file-reservations';
 import { ownerBotOf, PLAN_OWNER_SQL, planNotice, subscriptionWakesOf, WAKE_AUTH_SQL } from './provider-terms';
+import type { Queryable } from './db-types';
 
 /**
  * Ownership handoffs between agents (#84, docs/agent-sessions.md "Handoffs").
@@ -69,7 +70,7 @@ function offerJson(r: any): Offer {
     };
 }
 
-async function readOffer(db: any, id: string, lock = false): Promise<Offer | null> {
+async function readOffer(db: Queryable, id: string, lock = false): Promise<Offer | null> {
     if (lock) await db.query('SELECT 1 FROM agent_handoffs WHERE id = $1 FOR UPDATE', [id]);
     const row = (await db.query(`${OFFER_SELECT} WHERE h.id = $1`, [id])).rows[0];
     return row ? offerJson(row) : null;
@@ -106,7 +107,7 @@ function cardData(o: Offer) {
 }
 
 /** Rewrite the card for a new status and queue its MessageUpdate. */
-async function updateCard(db: any, o: Offer, notices: Notice[], by?: string) {
+async function updateCard(db: Queryable, o: Offer, notices: Notice[], by?: string) {
     if (!o.messageId) return;
     const content = offerContent(o, by);
     const updated = await db.query(
@@ -117,14 +118,14 @@ async function updateCard(db: any, o: Offer, notices: Notice[], by?: string) {
         event: { id: o.messageId, channelId: o.channelId, threadId: o.threadId, content, editedAt: updated.rows[0].edited_at, systemData: updated.rows[0].system_data } });
 }
 
-async function threadNotice(db: any, o: { channelId: string; threadId: string }, content: string, notices: Notice[]): Promise<Notice> {
+async function threadNotice(db: Queryable, o: { channelId: string; threadId: string }, content: string, notices: Notice[]): Promise<Notice> {
     const notice = await postNotice(db, o.channelId, content, o.threadId);
     notices.push(notice, await threadReplyCounted(db, o.channelId, o.threadId));
     return notice;
 }
 
 /** Mark pending offers past their expiry as expired (in a thread, or one offer). */
-export async function expireStale(db: any, where: { threadId?: string; offerId?: string }, notices: Notice[]): Promise<void> {
+export async function expireStale(db: Queryable, where: { threadId?: string; offerId?: string }, notices: Notice[]): Promise<void> {
     const rows = await db.query(
         `UPDATE agent_handoffs SET status = 'expired', resolved_at = NOW()
          WHERE status = 'pending' AND expires_at <= clock_timestamp()
@@ -142,7 +143,7 @@ export async function expireStale(db: any, where: { threadId?: string; offerId?:
 }
 
 /** The thread must be a live top-level message in this channel. */
-async function checkThread(db: any, channelId: string, threadId: string, open: boolean) {
+async function checkThread(db: Queryable, channelId: string, threadId: string, open: boolean) {
     const row = (await db.query(
         `SELECT thread_closed_at FROM messages WHERE id = $1 AND channel_id = $2 AND thread_id IS NULL AND deleted_at IS NULL`,
         [threadId, channelId]
@@ -155,7 +156,7 @@ async function checkThread(db: any, channelId: string, threadId: string, open: b
  * The caller's session for this thread: the hosted one running now, else its terminal
  * session, else its session scoped to this thread, else its channel session.
  */
-async function senderSession(db: any, botId: string, channelId: string, threadId: string) {
+async function senderSession(db: Queryable, botId: string, channelId: string, threadId: string) {
     const row = (await db.query(
         `SELECT s.* FROM agent_sessions s
          WHERE s.bot_id = $1 AND s.channel_id = $2 AND s.state = 'live' AND (s.thread_id IS NULL OR s.thread_id = $3)
@@ -171,7 +172,7 @@ async function senderSession(db: any, botId: string, channelId: string, threadId
  * The recipient's session for this thread: its session scoped to the thread, else its live
  * terminal session (its hosted channel session takes no wakes meanwhile), else its channel session.
  */
-async function recipientSession(db: any, botId: string, channelId: string, threadId: string) {
+async function recipientSession(db: Queryable, botId: string, channelId: string, threadId: string) {
     return (await db.query(
         `SELECT s.* FROM agent_sessions s
          WHERE s.bot_id = $1 AND s.channel_id = $2 AND s.state = 'live' AND (s.thread_id IS NULL OR s.thread_id = $3)
@@ -182,7 +183,7 @@ async function recipientSession(db: any, botId: string, channelId: string, threa
 }
 
 /** The recipient named by username or profile name, a bot on this server other than the sender. */
-async function resolveRecipient(db: any, serverId: string, name: string, senderBot: string) {
+async function resolveRecipient(db: Queryable, serverId: string, name: string, senderBot: string) {
     const wanted = name.trim().replace(/^@/, '').toLowerCase();
     const row = (await db.query(
         `SELECT u.id, u.username FROM users u
@@ -208,7 +209,7 @@ async function resolveRecipient(db: any, serverId: string, name: string, senderB
  * minted. At offer time `senderTokenId` is the token the offer was made with, and must be that
  * one; at accept time (undefined) the offer already checked it. Returns the refusal, or null.
  */
-async function planRefusal(db: any, fromSessionId: string, toSessionId: string, senderTokenId?: string | null): Promise<HandoffError | null> {
+async function planRefusal(db: Queryable, fromSessionId: string, toSessionId: string, senderTokenId?: string | null): Promise<HandoffError | null> {
     const row = (await db.query(
         `SELECT t.kind, p.name AS profile_name, ${WAKE_AUTH_SQL} AS auth_mode, ${PLAN_OWNER_SQL} AS plan_owner_id,
                 t.started_by AS to_started_by, f.started_by AS from_started_by, srv.subscription_wakes,
@@ -251,7 +252,7 @@ async function planRefusal(db: any, fromSessionId: string, toSessionId: string, 
 }
 
 /** Branch and head of the sender's latest finished run (falls back to the session's record). */
-async function committedHead(db: any, session: any) {
+async function committedHead(db: Queryable, session: any) {
     const run = (await db.query(
         `SELECT branch, head_sha FROM agent_runs WHERE session_id = $1 AND status = 'succeeded' AND head_sha IS NOT NULL
          ORDER BY finished_at DESC NULLS LAST, id DESC LIMIT 1`,
@@ -263,7 +264,7 @@ async function committedHead(db: any, session: any) {
 
 export interface OfferInput { threadId: string; to: string; summary: string; ttlSeconds?: number }
 
-export async function createOffer(db: any, botId: string, channelId: string, input: OfferInput, notices: Notice[], tokenId: string | null = null): Promise<Offer> {
+export async function createOffer(db: Queryable, botId: string, channelId: string, input: OfferInput, notices: Notice[], tokenId: string | null = null): Promise<Offer> {
     const threadId = input.threadId;
     await checkThread(db, channelId, threadId, true);
     const sender = await senderSession(db, botId, channelId, threadId);
@@ -328,13 +329,13 @@ export async function createOffer(db: any, botId: string, channelId: string, inp
     return offer;
 }
 
-async function lockWorkspace(db: any, serverId: string, workspaceId: string) {
+async function lockWorkspace(db: Queryable, serverId: string, workspaceId: string) {
     // Same key as the reservation routes: serializes with reserves in that workspace
     await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`${serverId.trim()}:${workspaceId}`]);
 }
 
 /** Lock both sessions (ID order, as everywhere), then the offer, and read it under the lock. */
-async function lockOffer(db: any, offerId: string, channelId: string): Promise<Offer> {
+async function lockOffer(db: Queryable, offerId: string, channelId: string): Promise<Offer> {
     const found = (await db.query('SELECT from_session_id, to_session_id FROM agent_handoffs WHERE id = $1 AND channel_id = $2', [offerId, channelId])).rows[0];
     if (!found) fail(404, 'offer_not_found');
     await db.query('SELECT 1 FROM agent_sessions WHERE id = ANY($1) ORDER BY id FOR UPDATE', [[found.from_session_id, found.to_session_id].sort()]);
@@ -344,7 +345,7 @@ async function lockOffer(db: any, offerId: string, channelId: string): Promise<O
 export interface AcceptResult { offer: Offer; alreadyAccepted: boolean; transferred: string[]; skipped: string[] }
 
 /** Resolves to a HandoffError (rather than throwing it) for an expired offer, so the expiry commits. */
-export async function acceptOffer(db: any, botId: string, channelId: string, offerId: string, notices: Notice[]): Promise<AcceptResult | HandoffError> {
+export async function acceptOffer(db: Queryable, botId: string, channelId: string, offerId: string, notices: Notice[]): Promise<AcceptResult | HandoffError> {
     const peek = (await db.query('SELECT to_bot_id FROM agent_handoffs WHERE id = $1 AND channel_id = $2', [offerId, channelId])).rows[0];
     if (!peek) fail(404, 'offer_not_found');
     if (peek.to_bot_id.trim() !== botId) fail(403, 'not_recipient', 'Only the agent the offer names can accept it.');
@@ -403,7 +404,7 @@ export async function acceptOffer(db: any, botId: string, channelId: string, off
     return { offer, alreadyAccepted: false, transferred, skipped };
 }
 
-export async function declineOffer(db: any, botId: string, channelId: string, offerId: string, reason: string | undefined, notices: Notice[]): Promise<Offer> {
+export async function declineOffer(db: Queryable, botId: string, channelId: string, offerId: string, reason: string | undefined, notices: Notice[]): Promise<Offer> {
     const peek = (await db.query('SELECT to_bot_id FROM agent_handoffs WHERE id = $1 AND channel_id = $2', [offerId, channelId])).rows[0];
     if (!peek) fail(404, 'offer_not_found');
     if (peek.to_bot_id.trim() !== botId) fail(403, 'not_recipient', 'Only the agent the offer names can decline it.');
@@ -426,7 +427,7 @@ export async function declineOffer(db: any, botId: string, channelId: string, of
 }
 
 /** Cancel a pending offer: its sender, or the owner or a director (`canDirect`). */
-export async function cancelOffer(db: any, userId: string, isBot: boolean, canDirect: boolean, channelId: string, offerId: string, notices: Notice[]): Promise<Offer> {
+export async function cancelOffer(db: Queryable, userId: string, isBot: boolean, canDirect: boolean, channelId: string, offerId: string, notices: Notice[]): Promise<Offer> {
     const peek = (await db.query('SELECT from_bot_id FROM agent_handoffs WHERE id = $1 AND channel_id = $2', [offerId, channelId])).rows[0];
     if (!peek) fail(404, 'offer_not_found');
     const isSender = isBot && peek.from_bot_id.trim() === userId;
@@ -444,7 +445,7 @@ export async function cancelOffer(db: any, userId: string, isBot: boolean, canDi
 }
 
 /** A thread's task owner and its offers, newest first. Expires stale offers on the way. */
-export async function threadHandoffs(db: any, channelId: string, threadId: string, notices: Notice[]) {
+export async function threadHandoffs(db: Queryable, channelId: string, threadId: string, notices: Notice[]) {
     await checkThread(db, channelId, threadId, false);
     await expireStale(db, { threadId }, notices);
     const owner = (await db.query(
@@ -467,7 +468,7 @@ export async function threadHandoffs(db: any, channelId: string, threadId: strin
  * What a claim tells the host about handoffs (agora-host prompt.ts): the offers in this batch
  * addressed to the session, and the handoffs that made it the owner of a thread in the batch.
  */
-export async function claimHandoffs(c: any, sessionId: string, messageIds: string[], threadIds: string[]) {
+export async function claimHandoffs(c: Queryable, sessionId: string, messageIds: string[], threadIds: string[]) {
     if (!messageIds.length && !threadIds.length) return [];
     const rows = (await c.query(
         `${OFFER_SELECT}

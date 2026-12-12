@@ -7,6 +7,7 @@
 import { asService } from './agent-sessions';
 import { sanitizeMessageText } from './sanitize-text';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 
 const ARTIFACT_KINDS = ['html', 'markdown', 'mermaid', 'svg'] as const;
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
@@ -37,7 +38,7 @@ const cleanTitle = (title: string) => sanitizeMessageText(title).replace(/[\x00-
  * Check an artifact post before the message is inserted, so a bad one never posts.
  * Returns an error body, or null when the post may go ahead.
  */
-export async function checkArtifact(db: any, channelId: string, input: ArtifactInput): Promise<{ status: number; error: string } | null> {
+export async function checkArtifact(db: Queryable, channelId: string, input: ArtifactInput): Promise<{ status: number; error: string } | null> {
     if (!sanitizeMessageText(input.content).trim()) return { status: 400, error: 'empty_artifact' };
     if (input.title !== undefined && !cleanTitle(input.title)) return { status: 400, error: 'empty_artifact_title' };
     if (!input.id) return input.title && input.kind ? null : { status: 400, error: 'artifact_title_and_kind_required' };
@@ -46,7 +47,7 @@ export async function checkArtifact(db: any, channelId: string, input: ArtifactI
 }
 
 /** Store the artifact (or its next version) for a message inserted in this transaction. */
-export async function attachArtifact(db: any, p: { channelId: string; messageId: string; authorId: string; input: ArtifactInput }): Promise<ArtifactRef> {
+export async function attachArtifact(db: Queryable, p: { channelId: string; messageId: string; authorId: string; input: ArtifactInput }): Promise<ArtifactRef> {
     const content = sanitizeMessageText(p.input.content);
     const title = p.input.title !== undefined ? cleanTitle(p.input.title) : undefined;
     return asService(db, async () => {
@@ -70,7 +71,7 @@ export async function attachArtifact(db: any, p: { channelId: string; messageId:
 }
 
 /** The artifact each of these messages carries, for message lists. */
-export async function artifactsForMessages(db: any, messageIds: string[]): Promise<Map<string, ArtifactRef>> {
+export async function artifactsForMessages(db: Queryable, messageIds: string[]): Promise<Map<string, ArtifactRef>> {
     const map = new Map<string, ArtifactRef>();
     if (!messageIds.length) return map;
     const rows: any = await asService(db, () => db.query(`SELECT btrim(v.message_id) AS message_id, btrim(v.artifact_id) AS id, v.version, v.title, v.kind,
@@ -81,7 +82,7 @@ export async function artifactsForMessages(db: any, messageIds: string[]): Promi
 }
 
 /** A deleted post takes its version with it; an artifact with no versions left is removed. */
-export async function removeArtifactVersion(db: any, messageId: string): Promise<void> {
+export async function removeArtifactVersion(db: Queryable, messageId: string): Promise<void> {
     await asService(db, async () => {
         const gone = (await db.query('DELETE FROM artifact_versions WHERE message_id = $1 RETURNING artifact_id', [messageId])).rows[0];
         if (!gone) return;

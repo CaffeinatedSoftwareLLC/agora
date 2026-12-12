@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import type { Pool, PoolClient } from 'pg';
 import { generateUlid } from '../utils/ulid';
+import type { Queryable } from './db-types';
 
 /**
  * What every part of the run lifecycle shares: the channel events a transaction queues, the host
@@ -43,7 +44,7 @@ export async function inTx<T>(pool: Pool, fn: (c: PoolClient) => Promise<T>): Pr
  * Insert a system notice in a channel, or as a reply in `threadId`; returns the socket event
  * to emit after commit. A thread reply also needs threadReplyCounted.
  */
-export async function postNotice(c: PoolClient | any, channelId: string, content: string, threadId: string | null = null): Promise<Notice> {
+export async function postNotice(c: Queryable, channelId: string, content: string, threadId: string | null = null): Promise<Notice> {
     const id = generateUlid();
     await c.query(
         `INSERT INTO messages (id, channel_id, author_id, content, system_event, thread_id)
@@ -61,7 +62,7 @@ export async function postNotice(c: PoolClient | any, channelId: string, content
 }
 
 /** A reply was added to a thread: count it on the parent; returns the thread's update event. */
-export async function threadReplyCounted(c: PoolClient | any, channelId: string, threadId: string): Promise<Notice> {
+export async function threadReplyCounted(c: Queryable, channelId: string, threadId: string): Promise<Notice> {
     const parent = await c.query(
         `UPDATE messages SET reply_count = reply_count + 1, last_reply_at = NOW() WHERE id = $1
          RETURNING reply_count, last_reply_at, thread_closed_at`,
@@ -75,12 +76,12 @@ export async function threadReplyCounted(c: PoolClient | any, channelId: string,
 }
 
 /** A session notice: in the session's own thread for a task card or subtask session, else in the channel. */
-export async function postSessionNotice(c: PoolClient | any, channelId: string, threadId: string | null, content: string): Promise<Notice[]> {
+export async function postSessionNotice(c: Queryable, channelId: string, threadId: string | null, content: string): Promise<Notice[]> {
     const notice = await postNotice(c, channelId, content, threadId);
     return threadId ? [notice, await threadReplyCounted(c, channelId, threadId)] : [notice];
 }
 
-export async function sessionUpdate(c: PoolClient, sessionId: string, running: boolean): Promise<Notice> {
+export async function sessionUpdate(c: Queryable, sessionId: string, running: boolean): Promise<Notice> {
     const result = await c.query(`SELECT s.channel_id, s.state, s.end_reason, s.limit_stop, s.sleeping_until, s.kind, s.working, s.tool_calls,
         (SELECT json_build_object('id', btrim(r.id), 'status', r.status, 'startedAt', r.created_at,
             'finishedAt', r.finished_at, 'error', r.error, 'changedPaths', r.changed_paths)

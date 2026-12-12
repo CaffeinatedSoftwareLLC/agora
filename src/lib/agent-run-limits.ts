@@ -3,6 +3,7 @@ import { expireLiveRequests } from './agent-permissions';
 import { budgetShelveNotice, creditShelveNotice, limitOf, type ExhaustedBudget } from './agent-budget-notice';
 import { notifySession, type SessionAlert } from './notifications';
 import { postNotice, sessionUpdate, type Notice } from './agent-run-core';
+import type { Queryable } from './db-types';
 /**
  * Token and wake limits for a session and the subtasks above it, and shelving a session that has
  * reached one (docs/agent-limits.md). Split from agent-runs.ts; its public names are re-exported there.
@@ -17,7 +18,7 @@ interface Spend { id: string; depth: number; budget: number | null; spent: numbe
  * above it (docs/task-board.md). Reads only: never locks a parent, so a child's run can't
  * deadlock with its parent's.
  */
-async function familySpend(c: PoolClient | any, sessionId: string): Promise<Spend[]> {
+async function familySpend(c: Queryable, sessionId: string): Promise<Spend[]> {
     const r = await c.query(
         `WITH RECURSIVE up AS (
              SELECT id, parent_session_id, 0 AS depth FROM agent_sessions WHERE id = $1
@@ -45,20 +46,20 @@ async function familySpend(c: PoolClient | any, sessionId: string): Promise<Spen
  * (its own, or a parent's it spends from). Read from the profile each time, so a limit the owner
  * raises or removes in Settings → Agents applies to sessions that already exist.
  */
-export async function limitReached(c: PoolClient | any, sessionId: string): Promise<ExhaustedBudget | null> {
+export async function limitReached(c: Queryable, sessionId: string): Promise<ExhaustedBudget | null> {
     const w = (await c.query(`SELECT s.wakes_used, p.wake_budget FROM agent_sessions s JOIN agent_profiles p ON p.id = s.profile_id WHERE s.id = $1`, [sessionId])).rows[0];
     const wakeLimit = limitOf(w?.wake_budget);
     if (wakeLimit !== null && w.wakes_used >= wakeLimit) return { sessionId: sessionId.trim(), kind: 'wake', used: w.wakes_used, limit: wakeLimit };
     return exhaustedTokenBudget(c, sessionId);
 }
 
-export async function exhaustedTokenBudget(c: PoolClient | any, sessionId: string): Promise<ExhaustedBudget | null> {
+export async function exhaustedTokenBudget(c: Queryable, sessionId: string): Promise<ExhaustedBudget | null> {
     const spent = (await familySpend(c, sessionId)).find(s => s.budget !== null && s.spent >= s.budget);
     return spent ? { sessionId: spent.id, kind: 'token', used: spent.spent, limit: spent.budget!, source: spent.own ? 'session' : 'agent' } : null;
 }
 
 /** Tokens this session may still spend: the least any limit in its family has left; null when none has a limit. */
-export async function budgetRemaining(c: PoolClient | any, sessionId: string): Promise<number | null> {
+export async function budgetRemaining(c: Queryable, sessionId: string): Promise<number | null> {
     const left = (await familySpend(c, sessionId)).filter(s => s.budget !== null).map(s => s.budget! - s.spent);
     return left.length ? Math.min(...left) : null;
 }

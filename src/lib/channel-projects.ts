@@ -1,5 +1,6 @@
 import { readFileText, type FileReadDeps } from './file-read';
 import { sanitizeMessageText } from './sanitize-text';
+import type { Queryable } from './db-types';
 
 /**
  * Channel project context and verify before yield (docs/project-context.md).
@@ -35,7 +36,7 @@ export interface Project {
 }
 
 /** The channel's project, or an empty one (version 0) when nothing was ever set. */
-export async function readProject(db: any, channelId: string): Promise<Project> {
+export async function readProject(db: Queryable, channelId: string): Promise<Project> {
     const row = (await db.query(
         `SELECT p.instructions, p.version, p.verify_command, p.verify_max_retries, p.updated_at, u.username AS updated_by
          FROM channel_projects p LEFT JOIN users u ON u.id = p.updated_by WHERE p.channel_id = $1`,
@@ -64,7 +65,7 @@ export async function readProject(db: any, channelId: string): Promise<Project> 
 }
 
 /** Which of `fileIds` are live files shared in this channel. */
-export async function channelFileIds(db: any, channelId: string, fileIds: string[]): Promise<Set<string>> {
+export async function channelFileIds(db: Queryable, channelId: string, fileIds: string[]): Promise<Set<string>> {
     if (fileIds.length === 0) return new Set();
     const rows = await db.query(
         `SELECT f.id FROM files f JOIN messages m ON m.id = f.message_id AND m.deleted_at IS NULL
@@ -75,7 +76,7 @@ export async function channelFileIds(db: any, channelId: string, fileIds: string
 }
 
 /** Replace instructions and/or pinned files. Bumps the version. */
-export async function saveProject(db: any, channelId: string, serverId: string, userId: string,
+export async function saveProject(db: Queryable, channelId: string, serverId: string, userId: string,
                                   change: { instructions?: string; fileIds?: string[] }): Promise<void> {
     await db.query(
         `INSERT INTO channel_projects (channel_id, server_id, instructions, instructions_by, version, updated_by, updated_at)
@@ -97,7 +98,7 @@ export async function saveProject(db: any, channelId: string, serverId: string, 
 }
 
 /** Set or clear the verify command. Doesn't change the version: agents don't see it. */
-export async function saveVerify(db: any, channelId: string, serverId: string, userId: string,
+export async function saveVerify(db: Queryable, channelId: string, serverId: string, userId: string,
                                  command: string | null, maxRetries: number | undefined): Promise<void> {
     await db.query(
         `INSERT INTO channel_projects (channel_id, server_id, verify_command, verify_max_retries, updated_by, updated_at)
@@ -114,7 +115,7 @@ export async function saveVerify(db: any, channelId: string, serverId: string, u
  * director may not direct an agent that runs on someone's personal plan, and instructions in
  * every wake would do exactly that. No plan owner (a siwc profile not connected yet): nothing.
  */
-export async function ownerAuthoredProject(db: any, channelId: string, project: Project, planOwnerId: string | null): Promise<Project> {
+export async function ownerAuthoredProject(db: Queryable, channelId: string, project: Project, planOwnerId: string | null): Promise<Project> {
     const row = (await db.query(`SELECT instructions_by FROM channel_projects WHERE channel_id = $1`, [channelId])).rows[0];
     if (!row) return project;
     if (!planOwnerId) return { ...project, instructions: '', files: [] };
