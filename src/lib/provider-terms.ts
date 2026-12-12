@@ -247,7 +247,7 @@ export function runCardText(profile: string, status: string, who?: string, previ
  * Post a run approval card for a session with work waiting. Runs in the claim's
  * transaction with the session locked. Returns false when a pending card already exists.
  */
-export async function requestRunApproval(c: PoolClient, session: { id: string; server_id: string; channel_id: string; profile_name: string },
+async function requestRunApproval(c: PoolClient, session: { id: string; server_id: string; channel_id: string; profile_name: string },
                                          preview: string | null, notices: Notice[]): Promise<boolean> {
     const id = generateUlid();
     const inserted = await c.query(

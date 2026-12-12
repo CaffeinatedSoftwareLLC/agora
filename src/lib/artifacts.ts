@@ -8,10 +8,10 @@ import { asService } from './agent-sessions';
 import { sanitizeMessageText } from './sanitize-text';
 import { generateUlid } from '../utils/ulid';
 
-export const ARTIFACT_KINDS = ['html', 'markdown', 'mermaid', 'svg'] as const;
+const ARTIFACT_KINDS = ['html', 'markdown', 'mermaid', 'svg'] as const;
 export type ArtifactKind = typeof ARTIFACT_KINDS[number];
 /** Characters per version. Fastify's 1 MiB body limit still applies to the whole post. */
-export const MAX_ARTIFACT_CHARS = 200_000;
+const MAX_ARTIFACT_CHARS = 200_000;
 
 /** The `artifact` property of a message post. `id` adds a version to an existing artifact. */
 export const artifactBodySchema = {

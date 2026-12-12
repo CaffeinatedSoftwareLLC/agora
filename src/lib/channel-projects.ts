@@ -20,8 +20,8 @@ const VERIFY_COMMAND_SYNTAX = '^[A-Za-z0-9_./:@=+,-]+( [A-Za-z0-9_./:@=+,-]+)*$'
 /** Plain words, no batch executable: agora-host splits on spaces and runs without a shell. */
 export const VERIFY_COMMAND_PATTERN = '^(?![^ ]*\\.(?:[cC][mM][dD]|[bB][aA][tT])\\.*(?: |$))' + VERIFY_COMMAND_SYNTAX.slice(1);
 /** Pinned file text carried in a claim: per file, and for all of them together. */
-export const DOC_CHARS = 12_000;
-export const TOTAL_DOC_CHARS = 30_000;
+const DOC_CHARS = 12_000;
+const TOTAL_DOC_CHARS = 30_000;
 
 export interface ProjectFile { id: string; name: string; mime: string; size: number }
 export interface Project {

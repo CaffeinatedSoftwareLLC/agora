@@ -10,7 +10,7 @@ import { checkProvenance, noticeEvents, recordRefusal, type ProvenanceCredential
  * Sent by the UI on its own timers (polling). Such requests are not user activity,
  * so they never renew a cookie session; a tab left open does not keep it alive.
  */
-export const BACKGROUND_HEADER = 'x-agora-background';
+const BACKGROUND_HEADER = 'x-agora-background';
 
 // Channel creation, edits and deletion are never on this list: bots don't manage channels
 // (src/routes/channels.ts refuses them as well).

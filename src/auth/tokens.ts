@@ -2,7 +2,7 @@ import jwt from 'jsonwebtoken';
 import { randomBytes } from 'crypto';
 
 /** Lifetime of a login token handed to an API client in the response body (Bearer). */
-export const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
  * Browser (cookie) sessions: a session dies after this long without activity. Each

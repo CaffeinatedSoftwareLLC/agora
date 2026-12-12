@@ -15,7 +15,7 @@ import { notifyApproval } from './notifications';
 
 /** Same as agora-host's TOOL_RULE: a Claude permission rule or a Codex capability word. */
 export const TOOL_RULE = '^[A-Za-z][A-Za-z0-9_]{0,99}(\\([^(),\\r\\n]{1,200}\\))?$';
-export const PRESET_NAME = '^[a-z][a-z0-9_-]{0,31}$';
+const PRESET_NAME = '^[a-z][a-z0-9_-]{0,31}$';
 const toolRule = new RegExp(TOOL_RULE);
 
 export const toolPresetsSchema = { type: 'array', maxItems: 10, uniqueItems: true, items: { type: 'string', pattern: PRESET_NAME } } as const;
@@ -25,7 +25,7 @@ export const deniedToolsSchema = { type: 'array', maxItems: 10, items: { type: '
 /** How long an approval card can be answered. */
 export const REQUEST_TTL_HOURS = 24;
 /** Sleep bounds when the CLI's reset time is missing or implausible. */
-export const DEFAULT_SLEEP_MS = 30 * 60 * 1000;
+const DEFAULT_SLEEP_MS = 30 * 60 * 1000;
 const MIN_SLEEP_MS = 60 * 1000;
 const MAX_SLEEP_MS = 24 * 60 * 60 * 1000;
 
@@ -116,14 +116,14 @@ export const MAX_DETAIL = 8192;
  * (it is agent text: shown as plain text, never markup). Control and format characters other than
  * newlines and tabs are dropped; nothing is shortened.
  */
-export function fullDetail(detail: string | null | undefined): string | null {
+function fullDetail(detail: string | null | undefined): string | null {
     if (typeof detail !== 'string') return null;
     const kept = detail.replace(/[\p{Cf}\u2028\u2029]|[^\P{Cc}\n\t]/gu, '').trim();
     return kept ? kept.slice(0, MAX_DETAIL) : null;
 }
 
 /** A one-line preview for the message text; the card shows the full command. */
-export function detailPreview(detail: string | null | undefined): string | null {
+function detailPreview(detail: string | null | undefined): string | null {
     if (!detail) return null;
     const one = detail.replace(/`/g, "'").replace(/\s+/g, ' ').trim();
     return one.length > 120 ? `${one.slice(0, 119)}…` : one;

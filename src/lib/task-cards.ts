@@ -74,7 +74,7 @@ export async function notifyCardReview(c: any, cardId: string, actorId: string |
  * The line Agora writes about a card in a thread. A card made from a GitHub issue has a title that
  * anyone who can open an issue wrote, so the line says so, in fixed words the title cannot remove.
  */
-export const FROM_GITHUB = '(from GitHub)';
+const FROM_GITHUB = '(from GitHub)';
 export const cardLabel = (title: string, fromIssue: boolean) => (fromIssue ? `${FROM_GITHUB} ${title}` : title);
 
 /**

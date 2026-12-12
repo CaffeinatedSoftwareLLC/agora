@@ -24,9 +24,9 @@ export const NOTIFICATION_TYPES = ['approval', 'mention', 'session', 'review', '
 export type NotificationType = typeof NOTIFICATION_TYPES[number];
 
 /** The NOTIFY channel; payloads are the public notification plus its user id. */
-export const NOTIFY_CHANNEL = 'agora_notifications';
+const NOTIFY_CHANNEL = 'agora_notifications';
 /** A repeat for the same user, type, channel and thread within this window is dropped while unread. */
-export const DEDUPE_SECONDS = 120;
+const DEDUPE_SECONDS = 120;
 
 export interface PublicNotification {
     id: string;
@@ -50,7 +50,7 @@ export function notificationJson(r: any): PublicNotification {
 }
 
 /** The UI path a notification opens: the channel, with the thread panel open for a thread. */
-export function notificationUrl(channelId: string, threadId?: string | null, view?: 'receipts'): string {
+function notificationUrl(channelId: string, threadId?: string | null, view?: 'receipts'): string {
     return `/app/${channelId.trim()}${threadId ? `?thread=${threadId.trim()}${view ? `&view=${view}` : ''}` : ''}`;
 }
 

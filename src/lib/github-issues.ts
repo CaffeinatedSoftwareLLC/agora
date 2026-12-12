@@ -30,7 +30,7 @@ export function issueUrlOk(url: unknown, number: number): url is string {
 }
 
 /** The status line on the issue. Fixed text: nothing a person or agent wrote goes to GitHub. */
-export function commentText(state: IssueState, prUrl: string): string {
+function commentText(state: IssueState, prUrl: string): string {
     if (state === 'open') return `Agora: an agent opened a pull request for this issue: ${prUrl}`;
     if (state === 'merged') return `Agora: the pull request for this issue was merged: ${prUrl}`;
     return `Agora: the pull request for this issue was closed without merging: ${prUrl}`;
@@ -43,7 +43,7 @@ export function issueDescription(issue: ListedIssue): string {
 }
 
 /** The pull request state an issue hears about: a draft counts as opened. */
-export function reportedState(prState: string | null | undefined): IssueState | null {
+function reportedState(prState: string | null | undefined): IssueState | null {
     if (prState === 'open' || prState === 'draft') return 'open';
     if (prState === 'merged' || prState === 'closed') return prState;
     return null;

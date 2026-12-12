@@ -24,10 +24,10 @@ import { ownerBotOf, PLAN_OWNER_SQL, planNotice, subscriptionWakesOf, WAKE_AUTH_
  * Everything here runs as the service role inside the request's transaction (asService).
  */
 
-export const HANDOFF_TTL_DEFAULT = 1800;
+const HANDOFF_TTL_DEFAULT = 1800;
 export const HANDOFF_TTL_MAX = 86400;
 /** Fresh TTL for reservations moved to the recipient (the reservation default). */
-export const TRANSFER_TTL = 900;
+const TRANSFER_TTL = 900;
 
 export class HandoffError extends Error {
     constructor(public status: number, public body: Record<string, unknown>) { super(String(body.error)); }
@@ -76,7 +76,7 @@ async function readOffer(db: any, id: string, lock = false): Promise<Offer | nul
 }
 
 /** `branch @ sha` as people read it: 12 characters of the sha. */
-export function codeRef(branch: string | null, headSha: string | null): string | null {
+function codeRef(branch: string | null, headSha: string | null): string | null {
     return branch && headSha ? `${branch}@${headSha.slice(0, 12)}` : null;
 }
 
@@ -89,7 +89,7 @@ const STATUS_LINE: Record<HandoffStatus, (o: Offer, by?: string) => string> = {
 };
 
 /** The offer card's text. It is what the recipient's wake shows, so it carries the branch and sha. */
-export function offerContent(o: Offer, by?: string): string {
+function offerContent(o: Offer, by?: string): string {
     const code = o.branch && o.headSha
         ? `Code: ${o.branch} @ ${o.headSha} — the last commit Agora made at the end of ${o.from}'s finished turn.`
             + (o.senderRunning ? ` ${o.from} was mid-turn: edits from that turn are not in this commit.` : '')

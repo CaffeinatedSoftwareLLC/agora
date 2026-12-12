@@ -57,7 +57,7 @@ export type FileReadOutcome =
     | { ok: true; body: FileReadResponse }
     | { ok: false; status: number; error: string };
 
-export const READ_DEFAULT_CHARS = 20_000;
+const READ_DEFAULT_CHARS = 20_000;
 export const READ_MAX_CHARS = 50_000;
 
 export async function readFileText(deps: FileReadDeps, input: FileReadInput): Promise<FileReadOutcome> {

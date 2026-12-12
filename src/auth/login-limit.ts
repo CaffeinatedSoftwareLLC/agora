@@ -21,7 +21,7 @@ export interface LoginLimits {
     globalPerMinute: number;  // login attempts per minute across the instance
 }
 
-export const defaultLoginLimits: LoginLimits = config.loginLimits;
+const defaultLoginLimits: LoginLimits = config.loginLimits;
 
 const FAIL_PREFIX = 'login:fail:';
 const GLOBAL_PREFIX = 'login:global:';

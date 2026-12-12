@@ -15,7 +15,7 @@ import type { Notice } from './agent-runs';
  */
 
 /** A host counts as able to check while it polled with `?caps=commit_check` this recently. */
-export const HOST_READY_SECONDS = 120;
+const HOST_READY_SECONDS = 120;
 /** A check nobody claimed in this time is given up, so it never holds the session's command slot. */
 export const QUEUED_EXPIRY_SECONDS = 300;
 

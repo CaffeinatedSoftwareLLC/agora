@@ -40,7 +40,7 @@ export interface CompoundFile {
     head(entry: CfbEntry, max: number): Buffer | null;
 }
 
-export function isCompoundFile(buf: Buffer): boolean {
+function isCompoundFile(buf: Buffer): boolean {
     return buf.length >= 512 && buf.subarray(0, 8).equals(MAGIC);
 }
 

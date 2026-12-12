@@ -39,7 +39,7 @@ export async function insertBotMessage(c: any, input: { channelId: string; botId
 }
 
 /** The first line of a subtask's report in the parent's thread. */
-export function reportHeader(title: string, sessionId: string, branch: string | null, headSha: string | null): string {
+function reportHeader(title: string, sessionId: string, branch: string | null, headSha: string | null): string {
     const where = branch && headSha ? `, ${branch} @ ${headSha.slice(0, 12)}` : '';
     return `Subtask "${title}" finished (session ${sessionId}${where}).`;
 }

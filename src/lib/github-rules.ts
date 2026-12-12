@@ -16,32 +16,32 @@ import { cleanTitle, startCard } from '../routes/task-board';
  * until the owner turns it on.
  */
 
-export const DEFAULT_POLL_MINUTES = 5;
+const DEFAULT_POLL_MINUTES = 5;
 /** Protects GitHub's rate limit and the host: one scan is one `gh issue list` plus up to WATCH_LIMIT `gh issue view`. */
 export const MIN_POLL_MINUTES = 2;
 export const MAX_POLL_MINUTES = 1440;
 /** Open issues one scan looks at (the newest). More than this and the check says so. */
 export const SCAN_LIMIT = 200;
 /** Cards whose issue state one scan re-reads, to notice an issue closed on GitHub. */
-export const WATCH_LIMIT = 10;
+const WATCH_LIMIT = 10;
 /** A scan nobody claimed in this long is dropped: the host is offline. */
-export const SCAN_QUEUE_MINUTES = 10;
+const SCAN_QUEUE_MINUTES = 10;
 /** A host that polled this recently counts as online. */
 const HOST_FRESH_SECONDS = 180;
 /** The one thing Agora ever writes on an issue because of a rule. */
-export const PICKUP_COMMENT = 'Picked up in Agora';
+const PICKUP_COMMENT = 'Picked up in Agora';
 
 export const LABEL_PATTERN = '^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$';
 export const LOGIN_PATTERN = '^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$';
 export const MAX_AUTHORS = 50;
 /** One notice per error code per hour, however often a host flaps between working and failing. */
-export const NOTICE_QUIET_MINUTES = 60;
+const NOTICE_QUIET_MINUTES = 60;
 /** Check now: at most this many per channel (anyone), and this many per person (all channels), in an hour. The 10-second gap between two stays. */
 export const MANUAL_CHECKS_PER_CHANNEL_HOUR = 12;
 export const MANUAL_CHECKS_PER_PERSON_HOUR = 30;
 /** The login is refreshed from the host at least this often while the rule is on. */
 const LOGIN_REFRESH_HOURS = 24;
-export const validLogin = (s: unknown): s is string => typeof s === 'string' && new RegExp(LOGIN_PATTERN).test(s);
+const validLogin = (s: unknown): s is string => typeof s === 'string' && new RegExp(LOGIN_PATTERN).test(s);
 
 export interface ScannedIssue extends ListedIssue { createdAt: string; labels?: string[] }
 
