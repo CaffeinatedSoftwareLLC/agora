@@ -9,6 +9,8 @@ import { MODEL_AGENT_TOOLS } from '../ai/model-agent-tools';
 import { auditAiChange, changedFields } from '../lib/ai-audit';
 import { requireAdmin } from './ai-config';
 import { agentBudgetFromRow, agentPoolToday, loadAgentBudget } from '../ai/model-agent-budget';
+import type { PoolClient } from 'pg';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Model agents (docs/model-agents.md): named bots with their own provider and model,
@@ -17,14 +19,13 @@ import { agentBudgetFromRow, agentPoolToday, loadAgentBudget } from '../ai/model
  * server keeps (encrypted) to act as the bot; deleting the agent deletes the bot.
  */
 
-const ULID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' };
 const nullableInt = (minimum: number) => ({ type: ['integer', 'null'], minimum });
 
 /** A bot name that @mentions resolve (mention parsing matches @[\w-]+). */
 const NAME = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,32}$' };
 
 const settingsProps = {
-    providerId: ULID,
+    providerId: ULID_SCHEMA,
     model: { type: 'string', minLength: 1, maxLength: 200 },
     systemPrompt: { type: ['string', 'null'], maxLength: 8000 },
     tools: { type: 'array', maxItems: MODEL_AGENT_TOOLS.length, uniqueItems: true, items: { type: 'string', enum: [...MODEL_AGENT_TOOLS] } },
@@ -96,12 +97,12 @@ function agentSnapshot(row: any) {
         dailyCostLimitMicros, inputPriceMicrosPerMtok, outputPriceMicrosPerMtok, enabled, hasSystemPrompt: !!systemPrompt };
 }
 
-async function loadAgent(db: any, serverId: string, agentId: string) {
+async function loadAgent(db: PoolClient, serverId: string, agentId: string) {
     return (await db.query(`${AGENT_SELECT} WHERE a.id = $1 AND a.server_id = $2`, [agentId, serverId])).rows[0];
 }
 
 /** The provider must be in this server and its adapter must do function calling. */
-async function providerError(db: any, serverId: string, providerId: string): Promise<{ status: number; error: string } | null> {
+async function providerError(db: PoolClient, serverId: string, providerId: string): Promise<{ status: number; error: string } | null> {
     const res = await db.query('SELECT adapter FROM ai_providers WHERE id = $1 AND server_id = $2', [providerId, serverId]);
     if (res.rows.length === 0) return { status: 404, error: 'Provider not found' };
     const adapter = getAdapter(res.rows[0].adapter);
@@ -112,7 +113,7 @@ async function providerError(db: any, serverId: string, providerId: string): Pro
 }
 
 /** Code runs only through the approval gate: an agent with runtime_exec starts at "approval", never "auto". */
-async function syncRuntimeAccess(db: any, botId: string, tools: string[]) {
+async function syncRuntimeAccess(db: PoolClient, botId: string, tools: string[]) {
     if (tools.includes('runtime_exec')) {
         await db.query("UPDATE users SET runtime_access = 'approval' WHERE id = $1 AND runtime_access = 'none'", [botId]);
     } else {
@@ -121,7 +122,7 @@ async function syncRuntimeAccess(db: any, botId: string, tools: string[]) {
 }
 
 export async function modelAgentRoutes(app: FastifyInstance) {
-    const params = { type: 'object', properties: { serverId: { type: 'string' }, agentId: ULID } };
+    const params = { type: 'object', properties: { serverId: { type: 'string' }, agentId: ULID_SCHEMA } };
 
     // GET /servers/:serverId/ai/agents → the server's model agents, with today's usage
     app.get('/servers/:serverId/ai/agents', { preHandler: [requireAdmin] }, async (request, reply) => {
@@ -143,7 +144,7 @@ export async function modelAgentRoutes(app: FastifyInstance) {
                     name: NAME,
                     ...settingsProps,
                     // Channels to add the bot to now (more can be added later like any bot)
-                    channelIds: { type: 'array', maxItems: 50, uniqueItems: true, items: ULID },
+                    channelIds: { type: 'array', maxItems: 50, uniqueItems: true, items: ULID_SCHEMA },
                 },
             },
         },
@@ -262,7 +263,7 @@ export async function modelAgentRoutes(app: FastifyInstance) {
 
     // ─── Budget mode for all of the server's agents ───
 
-    const budgetView = async (db: any, serverId: string) => ({
+    const budgetView = async (db: PoolClient, serverId: string) => ({
         ...(await loadAgentBudget(db, serverId)),
         today: await agentPoolToday(db, serverId),
     });

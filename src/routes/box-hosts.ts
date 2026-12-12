@@ -3,6 +3,7 @@ import { decryptString } from '../lib/encryption';
 import { config } from '../config';
 import { expireBoxLogins } from './boxes';
 import { loginBlockedHosts } from '../lib/boxes/edge-requests';
+import { LENGTH_ID_SCHEMA } from './shared';
 
 /**
  * The box's agora-host side of a CLI login (docs/agent-boxes.md §8.2). Host token routes, for
@@ -14,7 +15,6 @@ import { loginBlockedHosts } from '../lib/boxes/edge-requests';
  * to the host's own box.
  */
 
-const ID = { type: 'string', minLength: 26, maxLength: 26 } as const;
 const OPEN = ['requested', 'claimed', 'awaiting_user', 'awaiting_code', 'code_sent'];
 
 /** Which reported status may follow which (a wrong code makes Claude ask again: code_sent → awaiting_code). */
@@ -93,7 +93,7 @@ export async function boxHostRoutes(app: FastifyInstance) {
     // POST /agent-hosts/@me/box-login/:id { status, verificationUrl?, userCode?, error? } → 200 { ok }
     app.post('/agent-hosts/@me/box-login/:id', {
         schema: {
-            params: { type: 'object', properties: { id: ID } },
+            params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA } },
             body: {
                 type: 'object', required: ['status'], additionalProperties: false,
                 properties: {
@@ -136,7 +136,7 @@ export async function boxHostRoutes(app: FastifyInstance) {
 
     // GET /agent-hosts/@me/box-login/:id/code → 200 { code } once | 204
     app.get('/agent-hosts/@me/box-login/:id/code', {
-        schema: { params: { type: 'object', properties: { id: ID } } },
+        schema: { params: { type: 'object', properties: { id: LENGTH_ID_SCHEMA } } },
     }, async (request, reply) => {
         const box = await hostBox(request, reply);
         if (!box) return reply;

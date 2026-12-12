@@ -14,6 +14,7 @@ import {
     VOICE_COLUMNS, cacheSpeech, cachedSpeech, loadVoiceSettings, mentionedIds, speakableText,
     voiceEngines, voiceRouteStates, voiceSettingsFromRow, type VoiceSettings,
 } from '../ai/voice';
+import type { PoolClient } from 'pg';
 
 /**
  * Voice in and out (docs/voice.md). Admins choose the engines (the `stt` and `tts`
@@ -22,19 +23,19 @@ import {
  */
 
 /** The Audio API's upload limit; a 10-minute Opus clip is a few MB. */
-export const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 /**
  * Upper bound on the audio a recording of `seconds` can need: 128 KB/s covers 48 kHz 16-bit
  * mono WAV, far above the Opus/AAC a browser records (~4-16 KB/s), plus room for container headers.
  */
 const AUDIO_BYTES_PER_SECOND = 128 * 1024;
 const AUDIO_MARGIN_BYTES = 256 * 1024;
-export function audioByteCap(maxRecordingSeconds: number): number {
+function audioByteCap(maxRecordingSeconds: number): number {
     return Math.min(MAX_AUDIO_BYTES, maxRecordingSeconds * AUDIO_BYTES_PER_SECOND + AUDIO_MARGIN_BYTES);
 }
 
 /** The container the first bytes say this is (webm, ogg, wav, mp3, m4a/aac, flac), or null. */
-export function sniffAudio(b: Buffer): string | null {
+function sniffAudio(b: Buffer): string | null {
     if (b.length < 12) return null;
     if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'webm';
     if (b.toString('latin1', 0, 4) === 'OggS') return 'ogg';
@@ -66,7 +67,7 @@ const settingsSchema = {
     },
 };
 
-async function adminView(db: any, serverId: string, settings: VoiceSettings) {
+async function adminView(db: PoolClient, serverId: string, settings: VoiceSettings) {
     const routes = await voiceRouteStates(db, serverId);
     const warnings: string[] = [];
     if (settings.readAloudServer && !routes.tts.enabled) {
@@ -92,7 +93,7 @@ async function channelForVoice(request: FastifyRequest, reply: FastifyReply, per
 }
 
 /** Resolve a voice route and its budget; replies with the refusal when it can't be used. */
-async function voiceRoute(db: any, reply: FastifyReply, serverId: string, capability: 'stt' | 'tts', opts: { budget?: boolean } = {}): Promise<ResolvedRoute | null> {
+async function voiceRoute(db: PoolClient, reply: FastifyReply, serverId: string, capability: 'stt' | 'tts', opts: { budget?: boolean } = {}): Promise<ResolvedRoute | null> {
     const resolved = await resolveRoute(db, serverId, capability);
     if (!resolved.ok) { reply.status(503).send({ error: resolved.error, code: 'voice_unavailable' }); return null; }
     if (opts.budget !== false && !(await withinBudget(db, reply, resolved.value))) return null;
@@ -100,7 +101,7 @@ async function voiceRoute(db: any, reply: FastifyReply, serverId: string, capabi
 }
 
 /** The route's daily limits; replies 429 when one is spent. */
-async function withinBudget(db: any, reply: FastifyReply, resolved: ResolvedRoute): Promise<boolean> {
+async function withinBudget(db: PoolClient, reply: FastifyReply, resolved: ResolvedRoute): Promise<boolean> {
     const budget = await checkBudget(db, resolved.route);
     if (!budget.ok) { reply.status(429).send({ error: budget.error, code: 'budget_exceeded' }); return false; }
     return true;

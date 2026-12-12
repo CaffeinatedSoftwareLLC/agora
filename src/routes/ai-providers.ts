@@ -8,6 +8,7 @@ import { CAPABILITIES, adapterIds, getAdapter, listAdapters, type Capability } f
 import { allowPrivateBaseUrls, decryptProviderKey } from '../ai/routing';
 import { BAD_KEY, badKey } from '../ai/credentials';
 import { auditAiChange, changedFields, providerSnapshot, recentAiChanges, routeSnapshot } from '../lib/ai-audit';
+import type { PoolClient } from 'pg';
 
 const nullableInt = (minimum: number) => ({ type: ['integer', 'null'], minimum });
 /** Cloudflare account IDs are 32 hex characters; the column allows a little more for other providers. */
@@ -47,7 +48,7 @@ function routeDto(row: any) {
     };
 }
 
-async function validateBaseUrl(db: any, adapterId: string, baseUrl: string | null | undefined): Promise<string | null> {
+async function validateBaseUrl(db: PoolClient, adapterId: string, baseUrl: string | null | undefined): Promise<string | null> {
     if (baseUrl === undefined || baseUrl === null || baseUrl === '') return null;
     const adapter = getAdapter(adapterId)!;
     if (!adapter.supportsBaseUrl) return `${adapter.label} does not accept a custom base URL`;

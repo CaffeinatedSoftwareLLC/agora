@@ -5,6 +5,7 @@ import { generateBotToken } from '../auth/bot-tokens';
 import { loadAndComputePermissions } from './bots';
 import { Permissions } from '../permissions';
 import { config } from '../config';
+import { ULID_SCHEMA } from './shared';
 
 const hashCode = (code: string) => createHash('sha256').update(code).digest('hex');
 
@@ -37,7 +38,7 @@ export async function agentInviteRoutes(app: FastifyInstance) {
             type: 'object', additionalProperties: false,
             oneOf: [{ required: ['botId'] }, { required: ['username'] }],
             properties: {
-                botId: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' },
+                botId: ULID_SCHEMA,
                 username: { type: 'string', minLength: 1, maxLength: 32, pattern: '\\S' },
             },
         } },
@@ -83,7 +84,7 @@ export async function agentInviteRoutes(app: FastifyInstance) {
         config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
         schema: { params: {
             type: 'object', required: ['serverId'],
-            properties: { serverId: { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } },
+            properties: { serverId: ULID_SCHEMA },
         } },
     }, async (request, reply) => {
         const { serverId } = request.params as { serverId: string };

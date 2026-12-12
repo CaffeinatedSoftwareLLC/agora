@@ -10,6 +10,7 @@ import { sanitizeMessageText } from '../lib/sanitize-text';
 import { PLAN_OWNER_ONLY, PLAN_OWNER_ONLY_MESSAGE, SUBSCRIPTION_OWNER_ONLY, SUBSCRIPTION_OWNER_ONLY_MESSAGE, wakeAuthMode } from '../lib/provider-terms';
 import { budgetRefusal, budgetSummary } from '../lib/person-budget';
 import { CommandError, SESSION_SELECT, botInChannel, profileByName, requireBoxCli, sessionJson } from './agent-commands';
+import { ULID_SCHEMA } from './shared';
 
 /**
  * Subtask delegation (docs/task-board.md, src/lib/agent-subtasks.ts).
@@ -28,17 +29,16 @@ import { CommandError, SESSION_SELECT, botInChannel, profileByName, requireBoxCl
  * (src/lib/provider-terms.ts).
  */
 
-const ID = { type: 'string', pattern: '^[0-9A-HJKMNP-TV-Z]{26}$' } as const;
 
 export async function subtaskRoutes(app: FastifyInstance) {
     app.post('/channels/:id/subtasks', {
         schema: { body: { type: 'object', required: ['parentSessionId', 'title', 'brief'], additionalProperties: false, properties: {
-            parentSessionId: ID,
+            parentSessionId: ULID_SCHEMA,
             title: { type: 'string', minLength: 1, maxLength: 200 },
             brief: { type: 'string', minLength: 1, maxLength: 3600 },
             profile: { type: 'string', minLength: 1, maxLength: 32 },
             // Where the summary goes: a thread the parent is working in (default: the parent's own thread, else the channel)
-            reportThreadId: ID,
+            reportThreadId: ULID_SCHEMA,
             tokenBudget: { type: 'integer', minimum: 1, maximum: MAX_LIMIT },
             client_key: { type: 'string', minLength: 1, maxLength: 100 },
         } } },
