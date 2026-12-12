@@ -186,7 +186,8 @@ If the MinIO image is gone from the machine, set `MINIO_IMAGE` to any image you 
 |---|---|---|---|
 | `AGORA_ENCRYPTION_KEY` | Files, AI provider API keys, push handles, and box and model-agent secrets (see [Cryptography](cryptography.md#3-key-rotation)) | 64 hex characters (32 bytes) | Yes |
 | `JWT_SECRET` | Login sessions | any string | Yes |
-| `DB_PASSWORD` | Postgres | any string | Yes |
+| `DB_PASSWORD` | Postgres, the owner login `accord` (used by `migrate` only) | any string | Yes |
+| `RUNTIME_DB_PASSWORD` | Postgres, the `agora_runtime` login every other service uses: not a superuser, owns nothing, cannot change the schema. `migrate` creates the role with this password on every `compose up` | 32 to 200 characters of `A-Za-z0-9._~-` (it goes into `DATABASE_URL`) | Yes |
 
 Generate a key with:
 
@@ -252,17 +253,17 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres 
   pg_restore -U accord -d agora < agora.dump
 ```
 
-`pg_dump` excludes cluster roles, and Agora's row-level security policies are `TO app_user`, so that role must exist before `pg_restore`. On a cluster initialized with `accord`, the roles import can report that `accord` already exists; the `app_user` role must still be restored.
+`pg_dump` excludes cluster roles, and Agora's row-level security policies are `TO app_user` and its grants go to `agora_runtime`, so both roles must exist before `pg_restore`. On a cluster initialized with `accord`, the roles import can report that `accord` already exists; the `app_user` role must still be restored.
 
 If the roles backup is unavailable, create Agora's required role and grant before `pg_restore`:
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T postgres \
   psql -U accord -d postgres -v ON_ERROR_STOP=1 \
-  -c 'CREATE ROLE app_user NOLOGIN; GRANT app_user TO accord;'
+  -c 'CREATE ROLE app_user NOLOGIN; GRANT app_user TO accord; CREATE ROLE agora_runtime NOLOGIN BYPASSRLS;'
 ```
 
-This fallback supplies Agora's default application role only; restore any additional custom roles separately. Restore the matching file store before starting the rest of the stack.
+This fallback supplies Agora's two default roles only; restore any additional custom roles separately. `agora_runtime` gets its login and password from `RUNTIME_DB_PASSWORD` when `migrate` next runs (`docker compose up`); a `roles.sql` that already has it restores its old password, which `migrate` replaces. `install/restore.sh` does all of this itself, and generates `RUNTIME_DB_PASSWORD` for a bundle from before it existed. Restore the matching file store before starting the rest of the stack.
 
 ## Encryption in transit
 

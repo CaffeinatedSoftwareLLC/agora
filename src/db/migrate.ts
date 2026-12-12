@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { Pool } from 'pg';
 import fs from 'fs';
 import path from 'path';
+import { ensureRuntimeRole } from './runtime-role';
 
 export async function runMigrations(pool: Pool): Promise<void> {
     await pool.query(`
@@ -50,6 +51,11 @@ if (require.main === module) {
     });
 
     runMigrations(pool)
+        // The production compose file sets this for the migrate service only (docs/backend-architecture.md);
+        // dev, tests and external setups leave it unset and nothing happens
+        .then(() => process.env.RUNTIME_DB_PASSWORD
+            ? ensureRuntimeRole(pool, process.env.RUNTIME_DB_PASSWORD).then(() => console.log('Runtime database role ready.'))
+            : undefined)
         .then(() => {
             console.log('Migrations complete.');
             return pool.end();

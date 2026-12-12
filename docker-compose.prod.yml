@@ -37,6 +37,8 @@ services:
     command: ["node", "dist/src/db/migrate.js"]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      # Makes the agora_runtime login the services below connect as (src/db/runtime-role.ts)
+      RUNTIME_DB_PASSWORD: ${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}
     depends_on:
       postgres:
         condition: service_healthy
@@ -66,7 +68,7 @@ services:
     ports:
       - "${API_BIND:-127.0.0.1}:${AGORA_API_PORT:-3000}:3000"
     environment:
-      DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      DATABASE_URL: postgres://agora_runtime:${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}@postgres:5432/agora
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.prod}
       HOST: 0.0.0.0
@@ -208,7 +210,7 @@ services:
     # install/backup.sh's quiesce relies on that
     stop_grace_period: 90s
     environment:
-      DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      DATABASE_URL: postgres://agora_runtime:${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}@postgres:5432/agora
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_INSTANCE: ${AGORA_INSTANCE:-agora}
@@ -247,7 +249,7 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges]
     environment:
-      DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      DATABASE_URL: postgres://agora_runtime:${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}@postgres:5432/agora
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_EDGE_SECRET: ${AGORA_EDGE_SECRET:?Set AGORA_EDGE_SECRET in .env.prod (setup-env.js generates it)}
@@ -332,7 +334,7 @@ services:
     # take 10 minutes, limits.ts TIME_PROFILES), so a stop or recreate doesn't cut them off
     stop_grace_period: 11m
     environment:
-      DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      DATABASE_URL: postgres://agora_runtime:${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}@postgres:5432/agora
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_DOCKER_HOST: http://socket-proxy:2375
@@ -368,7 +370,7 @@ services:
     security_opt: [no-new-privileges]
     command: ["node", "dist/src/gateway-main.js"]
     environment:
-      DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
+      DATABASE_URL: postgres://agora_runtime:${RUNTIME_DB_PASSWORD:?Set RUNTIME_DB_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}@postgres:5432/agora
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       # Same volume as the API: files posted by runs are served by the API
       STORAGE_DIR: /data/files

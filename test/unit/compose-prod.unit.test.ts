@@ -62,6 +62,49 @@ describe(`${FILE}: Redis password`, () => {
     });
 });
 
+describe(`${FILE}: database login`, () => {
+    const all = services(FILE);
+    const withDb = () => [...all].filter(([, body]) => body.some(l => /^\s*DATABASE_URL:/.test(l)));
+
+    test('only migrate logs in as the owner; it gets the password it makes the runtime role with', () => {
+        const migrate = all.get('migrate') ?? [];
+        expect(migrate.find(l => /^\s*DATABASE_URL:/.test(l))).toMatch(/DATABASE_URL:\s*postgres:\/\/accord:\$\{DB_PASSWORD\}@postgres:5432\/agora\s*$/);
+        expect(migrate.join('\n')).toMatch(/RUNTIME_DB_PASSWORD:\s*\$\{RUNTIME_DB_PASSWORD:\?/);
+    });
+
+    test('every other service with a database logs in as agora_runtime, and compose requires its password', () => {
+        const others = withDb().filter(([name]) => name !== 'migrate');
+        expect(others.map(([name]) => name).sort()).toEqual(['api', 'box-edge', 'boxd', 'cap-gateway', 'runner']);
+        for (const [name, body] of others) {
+            const line = body.find(l => /^\s*DATABASE_URL:/.test(l))!;
+            expect(line, name).toMatch(/DATABASE_URL:\s*postgres:\/\/agora_runtime:\$\{RUNTIME_DB_PASSWORD:\?[^}]*\}@postgres:5432\/agora\s*$/);
+            expect(body.join('\n'), name).not.toMatch(/RUNTIME_DB_PASSWORD:\s/); // the variable itself goes to migrate only
+        }
+    });
+
+    test('no service gets the owner password except migrate (and postgres, whose password it is)', () => {
+        for (const [name, body] of all) {
+            if (name === 'migrate' || name === 'postgres') continue;
+            expect(body.join('\n'), name).not.toMatch(/\$\{DB_PASSWORD/);
+        }
+    });
+
+    test('the one-shot maintenance file stays on the owner, on purpose', () => {
+        expect(fs.readFileSync(path.join(ROOT, 'docker-compose.minio-migrate.yml'), 'utf8'))
+            .toMatch(/DATABASE_URL:\s*postgres:\/\/accord:\$\{DB_PASSWORD\}@postgres/);
+    });
+
+    test('.env.prod.example lists RUNTIME_DB_PASSWORD, and every generator of a production env writes it', () => {
+        expect(fs.readFileSync(path.join(ROOT, '.env.prod.example'), 'utf8')).toMatch(/^RUNTIME_DB_PASSWORD=/m);
+        expect(fs.readFileSync(path.join(ROOT, 'scripts/setup-env.js'), 'utf8')).toMatch(/RUNTIME_DB_PASSWORD:\s*hexSecret\(\)/);
+        expect(fs.readFileSync(path.join(ROOT, 'scripts/test-boxes.sh'), 'utf8')).toMatch(/^RUNTIME_DB_PASSWORD=\$\(hex\)$/m);
+        expect(fs.readFileSync(path.join(ROOT, 'install/upgrade.sh'), 'utf8')).toMatch(/env_set "\$ENV" RUNTIME_DB_PASSWORD "\$\(hex64\)"/);
+        expect(fs.readFileSync(path.join(ROOT, 'install/restore.sh'), 'utf8')).toMatch(/^fill_missing_secrets /m);
+        expect(fs.readFileSync(path.join(ROOT, 'install/lib/bundle.sh'), 'utf8')).toMatch(/for k in [A-Z_ ]*\bRUNTIME_DB_PASSWORD\b/);
+        expect(fs.readFileSync(path.join(ROOT, 'install/doctor.sh'), 'utf8')).toMatch(/REDIS_PASSWORD RUNTIME_DB_PASSWORD/);
+    });
+});
+
 describe(`${FILE}: mcp service`, () => {
     test('silences agora-mcp\'s plain-http warning for the private compose network', () => {
         const mcp = (services(FILE).get('mcp') ?? []).join('\n');
