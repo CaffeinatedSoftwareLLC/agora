@@ -127,6 +127,9 @@ export function containerEnv(input: BoxSpecInput): string[] {
         `AGORA_BOX_ID=${input.boxId.trim()}`,
         `AGORA_BOX_GENERATION=${input.generation}`,
         `AGORA_INSTANCE_URL=http://${EDGE_HOSTNAME}:${EDGE_AGORA_PORT}`,
+        // The edge is reached over plain http on the box's own private network, by design; agora-mcp
+        // would otherwise print its unencrypted-token warning in every box
+        'AGORA_ALLOW_INSECURE_HTTP=1',
         `AGORA_HOST_TOKEN=${input.hostToken}`,
         `AGORA_RELAY_TOKEN=${input.relayToken}`,
         `AGORA_BOT_ID=${input.botId.trim()}`,

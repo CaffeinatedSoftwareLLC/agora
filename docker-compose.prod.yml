@@ -16,11 +16,15 @@ services:
 
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes"]
+    # Every service on the compose network can reach Redis, so it asks for a password. Read from
+    # the environment by the shell, so it is not in the process arguments.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod (setup-env.js generates it; install/upgrade.sh adds it to an older install)}
     volumes:
       - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 5
@@ -63,7 +67,7 @@ services:
       - "${API_BIND:-127.0.0.1}:${AGORA_API_PORT:-3000}:3000"
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.prod}
       HOST: 0.0.0.0
       PORT: "3000"
@@ -71,7 +75,11 @@ services:
       AGORA_API_PORT: ${AGORA_API_PORT:-3000}
       # The browser's origin. Follows DOMAIN unless CORS_ORIGIN is set explicitly.
       CORS_ORIGIN: ${CORS_ORIGIN:-https://${DOMAIN:-localhost}}
-      TRUST_PROXY: "true"
+      # Believe X-Forwarded-For only from private addresses (Caddy, nginx and the mcp service are
+      # on the compose network); the first address that is not private is the client. nginx
+      # sends the address Caddy saw as the only entry (agora-ui/nginx.conf), so a client's own
+      # X-Forwarded-For does not change the address the rate limits key on.
+      TRUST_PROXY: "loopback,uniquelocal"
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       # Passkeys: origins they may be registered/used from (default: CORS_ORIGIN + https://localhost)
       WEBAUTHN_ORIGINS: ${WEBAUTHN_ORIGINS:-}
@@ -112,6 +120,8 @@ services:
     security_opt: [no-new-privileges]
     environment:
       AGORA_API_URL: http://api:3000
+      # api is reached over plain http on the compose network, by design: no unencrypted-token warning
+      AGORA_ALLOW_INSECURE_HTTP: "1"
       # Longest chat_wait, in seconds (at most 3600)
       AGORA_MCP_HTTP_MAX_WAIT_SECONDS: ${AGORA_MCP_HTTP_MAX_WAIT_SECONDS:-1500}
       AGORA_MCP_HTTP_IDLE_MINUTES: ${AGORA_MCP_HTTP_IDLE_MINUTES:-30}
@@ -199,7 +209,7 @@ services:
     stop_grace_period: 90s
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_INSTANCE: ${AGORA_INSTANCE:-agora}
       AGORA_BOX_DOCKER_HOST: http://box-socket-proxy:2375
@@ -238,7 +248,7 @@ services:
     security_opt: [no-new-privileges]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_EDGE_SECRET: ${AGORA_EDGE_SECRET:?Set AGORA_EDGE_SECRET in .env.prod (setup-env.js generates it)}
       AGORA_INSTANCE: ${AGORA_INSTANCE:-agora}
@@ -323,7 +333,7 @@ services:
     stop_grace_period: 11m
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}
       AGORA_DOCKER_HOST: http://socket-proxy:2375
       AGORA_SANDBOX_IMAGE: ${AGORA_SANDBOX_IMAGE:-agora/sandbox-deno:local}
@@ -359,7 +369,7 @@ services:
     command: ["node", "dist/src/gateway-main.js"]
     environment:
       DATABASE_URL: postgres://accord:${DB_PASSWORD}@postgres:5432/agora
-      REDIS_URL: redis://redis:6379
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.prod}@redis:6379
       # Same volume as the API: files posted by runs are served by the API
       STORAGE_DIR: /data/files
       AGORA_ENCRYPTION_KEY: ${AGORA_ENCRYPTION_KEY:?Set AGORA_ENCRYPTION_KEY in .env.prod}

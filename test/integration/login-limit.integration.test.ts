@@ -184,17 +184,17 @@ describe('instance-wide login budget', () => {
  */
 describe('beta §6.3: a forged X-Forwarded-For does not get around the lock', () => {
     let ctx: Awaited<ReturnType<typeof setupTestApp>>;
-    let trustProxy: boolean;
+    let trustProxy: typeof config.trustProxy;
 
     beforeAll(async () => {
         trustProxy = config.trustProxy;
-        (config as { trustProxy: boolean }).trustProxy = true;
+        (config as { trustProxy: typeof config.trustProxy }).trustProxy = true;
         ctx = await setupTestApp({ loginLimits: { maxFailures: 10, lockSeconds: 15 * 60, globalPerMinute: 1000 } });
         await cleanDatabase(ctx.db);
         await clearLoginKeys();
     });
     afterAll(async () => {
-        (config as { trustProxy: boolean }).trustProxy = trustProxy;
+        (config as { trustProxy: typeof config.trustProxy }).trustProxy = trustProxy;
         await clearLoginKeys();
         await ctx.close();
     });
