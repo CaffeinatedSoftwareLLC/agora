@@ -4,8 +4,8 @@ import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
 import { b64urlJson } from '../crypto.js';
 import { APPROVAL_CATEGORY, PUSH_TTL_SECONDS, type PushMessage, type Sender, type SendResult } from './types.js';
 
-export const APNS_PRODUCTION = 'https://api.push.apple.com';
-export const APNS_SANDBOX = 'https://api.sandbox.push.apple.com';
+const APNS_PRODUCTION = 'https://api.push.apple.com';
+const APNS_SANDBOX = 'https://api.sandbox.push.apple.com';
 
 export interface ApnsConfig {
     keyPem: string;

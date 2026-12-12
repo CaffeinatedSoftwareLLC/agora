@@ -16,7 +16,7 @@ function subscribe(listener: () => void) {
 }
 function notify() { listeners.forEach(listener => listener()); }
 export function isPhone() { return window.matchMedia(queries.phone).matches; }
-export function isCompact() { return window.matchMedia(queries.compact).matches; }
+function isCompact() { return window.matchMedia(queries.compact).matches; }
 export function useShellViewport() {
   const phone = useSyncExternalStore(subscribe, isPhone, () => false);
   const compact = useSyncExternalStore(subscribe, isCompact, () => false);

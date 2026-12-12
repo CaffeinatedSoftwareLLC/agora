@@ -117,7 +117,9 @@ describe('GET /users/search: callers', () => {
                 }
             }
         };
-        expect(fs.existsSync(path.join(root, 'features/servers/UserSearch.tsx'))).toBe(true);
+        // UserSearch.tsx and userApi.searchUsers were removed as dead code (agora-ui clean-up): the guarantee
+        // is still that no UI code imports a UserSearch component, now or if one comes back
+        expect(fs.existsSync(root)).toBe(true);
         walk(root);
         expect(importers).toEqual([]);
     });

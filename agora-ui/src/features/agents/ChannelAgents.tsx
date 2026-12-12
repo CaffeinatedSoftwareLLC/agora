@@ -73,7 +73,7 @@ export function ChannelAgentsControl({ channelId, serverId }: { channelId: strin
   </>;
 }
 
-export function ChannelAgentsDialog({ channelId, onMembershipChange, onClose }: {
+function ChannelAgentsDialog({ channelId, onMembershipChange, onClose }: {
   channelId: string; onMembershipChange?: (id: string, added: boolean) => void; onClose: () => void;
 }) {
   const [bots, setBots] = useState<ChannelAgent[]>([]);
