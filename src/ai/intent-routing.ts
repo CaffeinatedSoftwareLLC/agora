@@ -8,7 +8,8 @@ import type { Queryable } from './routing';
  *
  * With routing switched on and a decision model configured, the model classifies
  * the request. Otherwise, or if the model fails, the rules that predate it decide:
- * the audio overview keywords, else chat. The model only picks among handlers the
+ * the audio overview keywords, then (only when the server has a search route) an
+ * explicit search request at the start of the message, else chat. The model only picks among handlers the
  * caller says are available; it never picks a provider or a model.
  */
 
@@ -24,9 +25,40 @@ interface IntentDecision {
     fallback?: DecideFailure | 'low_confidence' | 'single_handler';
 }
 
-/** The rules used before a decision model existed, and whenever one is not available. */
-export function intentByRules(content: string): AssistantIntent {
-    return isAudioOverviewRequest(content) ? 'audio_overview' : 'chat';
+// "please" / "can you" in front of the request
+const SEARCH_LEAD = /^(?:(?:please|pls|can you|could you|would you|will you)[\s,]+)*/i;
+// The trigger words, which must open the message: "search for", "search the web for", "web search", "look up", "google"
+const SEARCH_TRIGGER = /^(?:search\s+(?:(?:the\s+)?(?:web|internet)\s+|online\s+)?for|(?:web|internet|online)\s+search(?:\s+for)?|look\s+up|google)[:,]?\s+(?=\S)/i;
+// "look up at the sky", "google is down": the words are not a request
+const SEARCH_NOT_A_REQUEST = /^(?:(?:at|to|toward|towards|from|in|into|and|when|if|while|up|over|through)\b|(?:is|was|are|were|has|have|had|does|did|do|will|would|can|could|should|isn't|wasn't|doesn't|didn't|won't|can't)\b)/i;
+// Agora has its own message and file search: a request to search inside Agora stays chat
+const SEARCH_INSIDE_AGORA = /\b(?:(?:in|within|across|through|from)\s+(?:this|the|our|my|all)\s+(?:thread|channel|server|chat|conversation|messages|files)|(?:this|the|our|my)\s+(?:thread|channel|server)\b)|^(?:my|our)\s+(?:files?|messages?)\b/i;
+
+/**
+ * An explicit web search request at the start of the message: "search for X",
+ * "search the web for X", "web search X", "look up X", "google X", with an optional
+ * "please" / "can you" in front. Returns the query with the trigger words cut, or
+ * null when the message is not such a request.
+ */
+export function searchRequestQuery(content: string): string | null {
+    const text = stripMentions(content).replace(/\s+/g, ' ').trim();
+    const afterLead = text.slice(SEARCH_LEAD.exec(text)![0].length);
+    const trigger = SEARCH_TRIGGER.exec(afterLead);
+    if (!trigger) return null;
+    const query = afterLead.slice(trigger[0].length).trim();
+    if (!query || SEARCH_NOT_A_REQUEST.test(query)) return null;
+    // An explicit "web" / "online" request is not about Agora's own content
+    if (!/^(?:search\s+(?:the\s+)?(?:web|internet|online)|(?:web|internet|online)\s+search)/i.test(afterLead) && SEARCH_INSIDE_AGORA.test(query)) return null;
+    return query;
+}
+
+/**
+ * The rules used before a decision model existed, and whenever one is not available.
+ * Search is only a choice when `available` lists it: without a search route the rules never pick it.
+ */
+export function intentByRules(content: string, available: readonly AssistantIntent[] = []): AssistantIntent {
+    if (isAudioOverviewRequest(content)) return 'audio_overview';
+    return available.includes('search') && searchRequestQuery(content) !== null ? 'search' : 'chat';
 }
 
 export async function classifyIntent(db: Queryable, req: {
@@ -38,7 +70,7 @@ export async function classifyIntent(db: Queryable, req: {
     userId?: string;
 }): Promise<IntentDecision> {
     const rules = (fallback?: IntentDecision['fallback']): IntentDecision =>
-        ({ intent: intentByRules(req.content), source: 'rules', ...(fallback ? { fallback } : {}) });
+        ({ intent: intentByRules(req.content, req.available), source: 'rules', ...(fallback ? { fallback } : {}) });
 
     // Nothing to choose between: no call
     const offered = req.available.includes('chat') ? req.available : ['chat' as const, ...req.available];
@@ -60,7 +92,9 @@ export async function classifyIntent(db: Queryable, req: {
     if (answer.type !== 'choice') return rules('invalid_response');
 
     if (answer.confidence < outcome.settings.routingMinConfidence) {
-        return { intent: 'chat', source: 'model', confidence: answer.confidence, fallback: 'low_confidence' };
+        // Not trusted: the keyword rules decide the one thing they can (an explicit search request), else chat
+        const byRules = req.available.includes('search') && searchRequestQuery(req.content) !== null;
+        return { intent: byRules ? 'search' : 'chat', source: byRules ? 'rules' : 'model', confidence: answer.confidence, fallback: 'low_confidence' };
     }
     return { intent: answer.choice as AssistantIntent, source: 'model', confidence: answer.confidence };
 }

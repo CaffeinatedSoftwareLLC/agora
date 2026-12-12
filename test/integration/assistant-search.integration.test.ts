@@ -299,15 +299,60 @@ describe('assistant search', () => {
         expect(usage.rows[0].error).toContain('429');
     });
 
-    test('without routing, a search request is answered as chat and no search is made (there is no keyword trigger)', async () => {
+    test('without routing, "search for X" runs the search handler by keyword, with the trigger words cut from the query', async () => {
         await decisions({ uses: { routing: { enabled: false } } });
         const { fetchMock, calls } = stub();
         const since = await marker();
-        await mention('search the web for the latest gVisor release');
+        await mention('please search the web for the latest gVisor release');
+        const { card } = await outcome(since);
+        expect(card.system_data.query).toBe('the latest gVisor release');
+        expect(calls.filter(c => c.questions.intent)).toHaveLength(0);   // no routing call (screening, still on here, may call)
+        const tavilyCall = fetchMock.mock.calls.find(c => String(c[0]).includes('tavily'))!;
+        expect(JSON.parse((tavilyCall[1] as RequestInit).body as string)).toMatchObject({ query: 'the latest gVisor release' });
+        await decisions({ uses: { routing: { enabled: true } } });
+    });
+
+    test('without routing, an ordinary question is chat, and the chat model is told how search is triggered', async () => {
+        await decisions({ uses: { routing: { enabled: false } } });
+        const { fetchMock, calls } = stub();
+        const since = await marker();
+        await mention('how does search work?');
         expect((await outcome(since)).chat).toBe(CHAT_ANSWER);
         expect(calls).toHaveLength(0);
         expect(urlsOf(fetchMock).some(u => u.includes('tavily'))).toBe(false);
+        const chatCall = fetchMock.mock.calls.find(c => String(c[0]).includes(':streamGenerateContent'))!;
+        const body = JSON.parse((chatCall[1] as RequestInit).body as string);
+        expect(body.systemInstruction.parts[0].text).toBe(
+            'This server has a web search, but you did not search the web for this reply. If the person needs current information from the web, tell them to start their message with "search for" (for example "@assistant search for …").');
         await decisions({ uses: { routing: { enabled: true } } });
+    });
+
+    test('searching inside Agora stays chat', async () => {
+        await decisions({ uses: { routing: { enabled: false } } });
+        const { fetchMock } = stub();
+        const since = await marker();
+        await mention('search this thread for the deploy note');
+        expect((await outcome(since)).chat).toBe(CHAT_ANSWER);
+        expect(urlsOf(fetchMock).some(u => u.includes('tavily'))).toBe(false);
+        await decisions({ uses: { routing: { enabled: true } } });
+    });
+
+    test('a failed decision falls back to the keyword rule', async () => {
+        const { fetchMock } = stubJev(() => jsonResponse({ detail: 'upstream broke' }, 500), providers);
+        const since = await marker();
+        await mention('look up the latest gVisor release');
+        const { card } = await outcome(since);
+        expect(card.system_data.query).toBe('the latest gVisor release');
+        expect(urlsOf(fetchMock).some(u => u.includes('tavily'))).toBe(true);
+    });
+
+    test('a decision model that works still decides: it can send "search for" to chat', async () => {
+        const { calls, fetchMock } = stub('chat');
+        const since = await marker();
+        await mention('search for the best way to explain recursion to my cat');
+        expect((await outcome(since)).chat).toBe(CHAT_ANSWER);
+        expect(calls).toHaveLength(1);
+        expect(urlsOf(fetchMock).some(u => u.includes('tavily'))).toBe(false);
     });
 
     test('with the search route off, search is not offered and no decision call is needed', async () => {
@@ -319,5 +364,18 @@ describe('assistant search', () => {
         // Only chat is left to choose from, so the model is not asked
         expect(calls).toHaveLength(0);
         expect(urlsOf(fetchMock).some(u => u.includes('tavily'))).toBe(false);
+        // The prompt is unchanged: no system prompt is configured, so none is sent
+        const chatCall = fetchMock.mock.calls.find(c => String(c[0]).includes(':streamGenerateContent'))!;
+        expect(JSON.parse((chatCall[1] as RequestInit).body as string).systemInstruction).toBeUndefined();
+
+        // With one configured, it is sent exactly as written
+        await ctx.db.query('UPDATE ai_provider_config SET system_prompt = $1 WHERE server_id = $2', ['Be brief.', serverId]);
+        const { fetchMock: second } = stub();
+        const again = await marker();
+        await mention('search for the latest gVisor release');   // keyword, but there is no search route: chat
+        expect((await outcome(again)).chat).toBe(CHAT_ANSWER);
+        const secondCall = second.mock.calls.find(c => String(c[0]).includes(':streamGenerateContent'))!;
+        expect(JSON.parse((secondCall[1] as RequestInit).body as string).systemInstruction.parts[0].text).toBe('Be brief.');
+        expect(urlsOf(second).some(u => u.includes('tavily'))).toBe(false);
     });
 });
