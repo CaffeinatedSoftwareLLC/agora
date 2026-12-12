@@ -87,23 +87,14 @@ Short summary: everything Agora itself encrypts or hashes uses algorithms NIST d
 
 The tool is `src/tools/rotate-encryption-key.ts`, using `rotateEncryptionKey` in `src/lib/storage-maintenance.ts`. Steps are in [Storage and Encryption](storage-and-encryption.md#rotating-the-encryption-key).
 
-Covered by the tool (checked in code):
+Covered by the tool (checked in code): every value sealed with `AGORA_ENCRYPTION_KEY`.
 
 - Uploaded files (decrypt, re-encrypt, new storage name, then delete the old blob).
-- AI provider API keys (`ai_providers`).
-- Push device handles (`push_devices`).
-- The key fingerprint, switched in the same transaction as the provider keys and push handles.
+- AI provider API keys (`ai_providers`) and push device handles (`push_devices`).
+- Agent box API keys (`agent_boxes`), GitHub tokens for boxes (`box_github_credentials`), pasted box login codes (`box_login_requests`) and model-agent bot tokens (`model_agents`), listed in `OTHER_SEALED_COLUMNS`.
+- The key fingerprint, switched in the same transaction as every re-sealed value.
 
-Not covered today, although the same `AGORA_ENCRYPTION_KEY` seals them. A change that makes the tool cover these four is in progress and not yet merged, so check the tool's output and tests for the current state:
-
-| Value | Table and column | Written in |
-|---|---|---|
-| Agent box API key | `agent_boxes.api_key_enc` | `src/lib/boxes/service.ts` |
-| GitHub token for boxes | `box_github_credentials.token_enc` | `src/routes/boxes.ts` |
-| Pasted box login code | `box_login_requests.pasted_code_enc` | `src/routes/boxes.ts` |
-| Model-agent bot token | `model_agents.token_enc` | `src/routes/model-agents.ts` |
-
-What this means: after a rotation with the current tool, the code reads these values with the new key and the AES-GCM check fails. All four become unusable until they are entered or issued again. Login codes are short-lived. The tool does not list them in its output. No test or document was found that covers this gap.
+`test/integration/key-rotation-coverage.integration.test.ts` reads the schema and fails if a sealed column is added that the tool does not cover.
 
 `JWT_SECRET`, `AGORA_EDGE_SECRET`, `DB_PASSWORD` and the backup passphrase have no rotation tool. Changing `JWT_SECRET` signs everyone out, since sessions are signed with it. That is by design of HS256, not checked by an experiment.
 
@@ -111,10 +102,9 @@ What this means: after a rotation with the current tool, the code reads these va
 
 None of this is done. It is a list of options, not a plan.
 
-1. Finish extending the rotation tool to the four values in section 3 (in progress), with a test that fails if a new `*_enc` column is added without being covered.
-2. Sign the release tarball and its checksum file (for example with a GPG or minisign key, or build-provenance attestation in the release workflow), and check the signature in the installers where the platform allows it.
-3. Check `SHA256SUMS.gpg` for the Ubuntu image in the Linux and macOS installers where `gpg` exists.
-4. Check which Node version and OpenSSL the images use, and whether it offers a hybrid ML-KEM key exchange for outbound HTTPS. Move to an image that does, once the providers support it.
-5. Test that a client offering X25519MLKEM768 negotiates it with the deployed Caddy, and record the result here.
-6. Record which WebAuthn algorithms the instance accepts, and keep the list in line with what authenticators offer.
-7. Keep a versioned format for anything sealed with `AGORA_ENCRYPTION_KEY`, so an algorithm change later does not need a flag day. The backup bundle already has a version byte; the file and string encryption do not.
+1. Sign the release tarball and its checksum file (for example with a GPG or minisign key, or build-provenance attestation in the release workflow), and check the signature in the installers where the platform allows it.
+2. Check `SHA256SUMS.gpg` for the Ubuntu image in the Linux and macOS installers where `gpg` exists.
+3. Check which Node version and OpenSSL the images use, and whether it offers a hybrid ML-KEM key exchange for outbound HTTPS. Move to an image that does, once the providers support it.
+4. Test that a client offering X25519MLKEM768 negotiates it with the deployed Caddy, and record the result here.
+5. Record which WebAuthn algorithms the instance accepts, and keep the list in line with what authenticators offer.
+6. Keep a versioned format for anything sealed with `AGORA_ENCRYPTION_KEY`, so an algorithm change later does not need a flag day. The backup bundle already has a version byte; the file and string encryption do not.
