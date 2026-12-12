@@ -5,6 +5,7 @@ import { setupTestApp, authedUser, createServer, joinViaInvite, cleanDatabase } 
 import { signEdge } from '../../src/lib/boxes/contract';
 import { rotateBoxTokens } from '../../src/lib/boxes/tokens';
 import { LiveHub, liveHub, hostDeliveryText, Ring, RING_BYTES, MAX_TURNS_PER_SESSION } from '../../src/lib/boxes/live-hub';
+import { LIVE_RATE_BYTES } from '../../src/lib/boxes/live-types';
 import { generateUlid as ulid } from '../../src/utils/ulid';
 import { agentPresence } from '../../src/lib/agent-presence';
 import { refreshGatewayAccess } from '../../src/lib/gateway-access';
@@ -902,7 +903,8 @@ describe('a push is not a delivery until the CLI took one', () => {
         // Reached meanwhile (another of its sessions' wakes, a lowered limit)
         await ctx.db.query(`UPDATE agent_sessions SET wakes_used = 1 WHERE id = $1`, [sessionId]);
         hostSays('live:receipt', { messageId: first });
-        await until(async () => await wakes() === 2);
+        // The receipt counts the wake and then marks the message taken, in two steps: wait for both
+        await until(async () => await wakes() === 2 && (await inbox(first)).acked_at !== null);
         expect(await inbox(first)).toMatchObject({ live_wake_counted: true });
         expect((await inbox(first)).acked_at).not.toBeNull();
         await until(() => liveHub()!.isHeld(botOf()));
@@ -1157,8 +1159,15 @@ describe('a host that misbehaves', () => {
     test('a host that keeps ignoring "slow down" is dropped', async () => {
         for (let i = 0; i < 12; i++) hostSays('live:output', { data: Buffer.alloc(200 * 1024, 66) });
         await until(() => host.paced > 0);
-        for (let i = 0; i < 12; i++) { await settle(120); hostSays('live:output', { data: Buffer.alloc(200 * 1024, 66) }); }
-        await until(() => !host.socket.connected, 8000);
+        // Keep sending at twice the allowed rate, measured by the clock rather than by fixed pauses, so that a slow
+        // machine never lets the host catch up with its allowance. The limit only guards against a hang.
+        const start = Date.now();
+        let sent = 0;
+        while (host.socket.connected && Date.now() - start < 15_000) {
+            while (sent < 2 * LIVE_RATE_BYTES * (Date.now() - start) / 1000) { hostSays('live:output', { data: Buffer.alloc(200 * 1024, 66) }); sent += 200 * 1024; }
+            await settle(50);
+        }
+        await until(() => !host.socket.connected, 5000);
     });
 
     test('an old-generation host socket is dropped at the next check, and the box\'s live sessions show stopped', async () => {
